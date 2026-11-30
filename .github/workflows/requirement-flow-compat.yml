@@ -32,8 +32,6 @@ jobs:
       PIP_DISABLE_PIP_VERSION_CHECK: '1'
       EXPECTED_NODE_VERSION: ${{ matrix.node }}
       EXPECTED_PYTHON_VERSION: '3.12'
-      # This is a browser-cache location, not a project dependency installation.
-      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/reader-compat-browsers
 
     steps:
       - name: Checkout the submitted commit
@@ -51,6 +49,16 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
+      # runner context is unavailable in job.env. Set the same cache location
+      # from the actual runner environment after Python is available.
+      - name: Configure the browser cache under runner temp
+        run: >-
+          python -c "import os, pathlib;
+          cache = pathlib.Path(os.environ['RUNNER_TEMP']) / 'reader-compat-browsers';
+          output = open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8');
+          output.write('PLAYWRIGHT_BROWSERS_PATH=' + str(cache) + '\n');
+          output.close()"
 
       # Do not force Bash on Windows: these run steps use the runner's native
       # default shell (PowerShell on Windows, Bash on Linux and macOS).
