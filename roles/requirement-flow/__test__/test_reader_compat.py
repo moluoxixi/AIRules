@@ -49,7 +49,7 @@ class ReaderCompatibilityTest(unittest.TestCase):
     def test_network_guards_fail_closed_before_real_outbound_io(self):
         session = self.session()
         python_log = session.base / 'python-probe.jsonl'
-        python_probe = """import socket, sys
+        python_probe = """import os, socket, subprocess, sys
 from reader_compat_support import install_python_network_guard
 install_python_network_guard(sys.argv[1])
 sock = socket.socket()
@@ -62,13 +62,24 @@ else:
     raise AssertionError('Network guard did not stop connect')
 finally:
     sock.close()
+for command, environment in [
+    ([sys.executable, '-c', 'pass'], dict(os.environ)),
+    (['node', '--version'], dict(os.environ, NODE_OPTIONS='')),
+]:
+    try:
+        subprocess.run(command, env=environment, check=True, timeout=1)
+    except OSError as error:
+        assert 'RF_COMPAT_NETWORK_DENIED' in str(error), repr(error)
+    else:
+        raise AssertionError('Process guard did not reject the child')
 """
         completed = subprocess.run([sys.executable, '-B', '-c', python_probe, str(python_log)],
                                    cwd=session.project, env=session.environment, capture_output=True,
                                    text=True, encoding='utf-8', timeout=5)
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         self.assertEqual([row['api'] for row in read_events(python_log)
-                          if row['event'] == 'network-denied'], ['socket.connect'])
+                          if row['event'] == 'network-denied'],
+                         ['socket.connect', 'unexpected-child:' + sys.executable, 'unguarded-node-child'])
         node_log = session.base / 'node-probe.jsonl'
         environment = {**session.environment, 'RF_COMPAT_NETWORK_LOG': str(node_log)}
         node_probe = """const assert = require('node:assert/strict');

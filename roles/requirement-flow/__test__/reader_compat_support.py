@@ -37,6 +37,48 @@ def _record(path, event):
         handle.write(json.dumps({'pid': os.getpid(), 'runtime': 'python', **event}) + '\n')
 
 
+def audit_process_arguments(executable, argv):
+    """Normalize Popen audit data without trusting an unknown executable."""
+    import os
+
+    if os.name == 'nt' and isinstance(argv, str):
+        # Windows audits the serialized CreateProcess command line and may
+        # leave executable=None. Use its native Unicode parser, not shlex.
+        if not argv.strip() or '\0' in argv:
+            raise ValueError('Empty or invalid Windows command line')
+        import ctypes
+        from ctypes import wintypes
+        shell = ctypes.WinDLL('shell32', use_last_error=True)
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        shell.CommandLineToArgvW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int)]
+        shell.CommandLineToArgvW.restype = ctypes.POINTER(wintypes.LPWSTR)
+        kernel.LocalFree.argtypes = [wintypes.HLOCAL]
+        kernel.LocalFree.restype = wintypes.HLOCAL
+        count = ctypes.c_int()
+        parsed = shell.CommandLineToArgvW(argv, ctypes.byref(count))
+        if not parsed:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            arguments = [parsed[index] for index in range(count.value)]
+        finally:
+            if kernel.LocalFree(ctypes.cast(parsed, wintypes.HLOCAL)):
+                raise ctypes.WinError(ctypes.get_last_error())
+    elif isinstance(argv, (tuple, list)):
+        arguments = [os.fsdecode(value) for value in argv]
+    else:
+        raise ValueError('Unrecognized process audit arguments')
+    if not arguments or not arguments[0]:
+        raise ValueError('Missing process command')
+    if executable is None:
+        if os.name != 'nt':
+            raise ValueError('Missing explicit POSIX executable')
+        executable = arguments[0]
+    executable = os.fsdecode(executable)
+    if not executable or '\0' in executable:
+        raise ValueError('Missing or invalid process executable')
+    return executable, arguments
+
+
 def install_python_network_guard(log):
     """Keep IPv4/IPv6 loopback HTTP possible; reject outbound socket operations."""
     def loopback(host):
@@ -51,7 +93,11 @@ def install_python_network_guard(log):
 
     def audit(event, args):
         if event in {'subprocess.Popen', 'os.posix_spawn', 'os.exec'}:
-            executable = os.fsdecode(args[0])
+            try:
+                executable, _ = audit_process_arguments(args[0], args[1])
+            except (OSError, TypeError, ValueError) as error:
+                _record(log, {'event': 'network-denied', 'api': 'invalid-child-command'})
+                raise OSError('RF_COMPAT_NETWORK_DENIED: invalid child command') from error
             if Path(executable).name.casefold() not in {'node', 'node.exe'}:
                 _record(log, {'event': 'network-denied', 'api': 'unexpected-child:' + executable})
                 raise OSError('RF_COMPAT_NETWORK_DENIED: only the bundled Node parser may be spawned')
@@ -316,6 +362,8 @@ class ReaderSession:
             response = self.opener.open(self.url + route, timeout=HTTP_TIMEOUT)
         except HTTPError as error:
             response = error
+        except Exception as error:
+            raise AssertionError(f'{route} could not complete: {error}\n' + ''.join(self.output)) from error
         with response:
             return response.status, response.read(), response.headers
 

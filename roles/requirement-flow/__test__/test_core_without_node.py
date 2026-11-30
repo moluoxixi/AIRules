@@ -12,6 +12,7 @@ free imports. The existing evidence/Ponytail/reader suites remain mandatory.
 """
 
 import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+from reader_compat_support import audit_process_arguments
 
 
 REPO = Path(os.environ.get("RF_COMPAT_REPO_ROOT", Path(__file__).resolve().parents[3])).resolve()
@@ -52,10 +55,13 @@ def _deny(event, detail):
 
 def _audit(event, args):
     if event == "subprocess.Popen":
-        executable, argv = args[0], args[1]
-        _record("spawn", executable=os.fsdecode(executable), argv=argv)
-        candidate = os.path.normcase(str(Path(os.fsdecode(executable)).resolve()))
-        if candidate != _python or not isinstance(argv, (tuple, list)):
+        try:
+            executable, argv = audit_process_arguments(args[0], args[1])
+        except (OSError, TypeError, ValueError) as error:
+            _deny(event, "invalid child command: " + str(error))
+        _record("spawn", executable=executable, argv=argv)
+        candidate = os.path.normcase(str(Path(executable).resolve()))
+        if candidate != _python:
             _deny(event, executable)
     elif event in ("os.system", "os.exec", "os.posix_spawn", "os.spawn"):
         _deny(event, args)
@@ -66,6 +72,9 @@ def _audit(event, args):
 sys.addaudithook(_audit)
 _record("guard_started", executable=sys.executable)
 '''
+# Embed the same self-contained normalizer. Child processes still load only a
+# standard-library sitecustomize, even with an otherwise empty PATH/PYTHONPATH.
+GUARD = inspect.getsource(audit_process_arguments) + "\n" + GUARD
 
 
 class CoreWithoutNodeTest(unittest.TestCase):
@@ -176,21 +185,34 @@ class CoreWithoutNodeTest(unittest.TestCase):
 
     def test_guard_records_caught_runtime_and_network_attempts(self):
         code = (
-            "import socket,subprocess\n"
+            "import os,socket,subprocess,sys\n"
+            "from sitecustomize import audit_process_arguments\n"
+            "if os.name == 'nt':\n"
+            " fixture = " + repr(["C:\\中文 路径\\python.exe", "a \"quoted\" value", "", "尾部\\"]) + "\n"
+            " serialized = subprocess.list2cmdline(fixture)\n"
+            " assert audit_process_arguments(None,serialized) == (fixture[0],fixture)\n"
+            " assert audit_process_arguments('node',serialized)[0] == 'node'\n"
+            " for invalid in ('', '   ', '\\x00', ' ' + serialized):\n"
+            "  try: audit_process_arguments(None,invalid)\n"
+            "  except (OSError,ValueError): pass\n"
+            "  else: raise AssertionError('Malformed Windows command was accepted')\n"
             "for action in (lambda: subprocess.run(['node','--version']), "
+            "lambda: subprocess.run([sys.executable,'-c','pass'], executable='node'), "
             "lambda: socket.create_connection(('192.0.2.1',443),timeout=1)):\n"
             " try: action()\n"
             " except (OSError,PermissionError): pass\n"
-            "print('both attempts caught')\n"
+            "print('all attempts caught')\n"
         )
         offset = len(self._audit())
         result = self._python(code, permit_denials=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         denied = [row for row in self._audit()[offset:] if row["kind"] == "denied"]
-        self.assertEqual(len(denied), 2, denied)
+        self.assertEqual(len(denied), 3, denied)
         self.assertEqual(denied[0]["event"], "subprocess.Popen")
         self.assertEqual(denied[0]["detail"], "node")
-        self.assertIn(denied[1]["event"], ("socket.getaddrinfo", "socket.connect"))
+        self.assertEqual(denied[1]["event"], "subprocess.Popen")
+        self.assertEqual(denied[1]["detail"], "node")
+        self.assertIn(denied[2]["event"], ("socket.getaddrinfo", "socket.connect"))
 
     def test_core_imports_and_material_reads_have_no_process_or_network_side_effect(self):
         code = (

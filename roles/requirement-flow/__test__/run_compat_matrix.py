@@ -39,6 +39,28 @@ PYTHON_SUITES = [
     ("test_reader.py", 89), ("test_ponytail.py", 22),
 ]
 
+# Keep the existing 60-second Reader deadline. Emit the same 30-second stack
+# dumps as role.test.ts, plus per-test timings, to diagnose native-runner stalls.
+READER_DIAGNOSTIC_RUNNER = r'''
+import faulthandler, json, sys, time, unittest
+class TimedResult(unittest.TextTestResult):
+    def startTest(self, test):
+        self.started = time.monotonic()
+        self.stream.writeln('RF_TEST_START ' + json.dumps(test.id()))
+        super().startTest(test)
+    def stopTest(self, test):
+        self.stream.writeln('RF_TEST_TIMING ' + json.dumps({
+            'id': test.id(), 'seconds': round(time.monotonic() - self.started, 6)}))
+        super().stopTest(test)
+faulthandler.dump_traceback_later(30, repeat=True)
+try:
+    suite = unittest.defaultTestLoader.discover(sys.argv[1], pattern=sys.argv[2])
+    result = unittest.TextTestRunner(verbosity=2, resultclass=TimedResult).run(suite)
+finally:
+    faulthandler.cancel_dump_traceback_later()
+sys.exit(0 if result.wasSuccessful() else 1)
+'''
+
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -290,6 +312,21 @@ class Run:
         self.summary["node"] = probe.stdout.strip()
         self.save()
         probe.check_returncode()
+        if os.name == "nt" and shutil.which("py"):
+            # The unchanged role.test.ts tries `py -3` before `python` on
+            # Windows. Record its actual interpreter separately from this
+            # runner's exact setup-python interpreter; never assume equality.
+            command = [shutil.which("py"), "-3", "-c",
+                       "import json,sys; print(json.dumps({'executable':sys.executable,'version':sys.version})); sys.exit(sys.version_info.major != 3)"]
+            launcher = subprocess.run(
+                command, cwd=REPO, env=self.environment, capture_output=True,
+                text=True, encoding="utf-8", errors="replace", timeout=5,
+            )
+            self.summary["legacy_wrapper_python_probe"] = {
+                "command": command, "exit_code": launcher.returncode,
+                "stdout": launcher.stdout, "stderr": launcher.stderr,
+            }
+            self.save()
         try:
             self.summary["playwright"] = importlib.metadata.version("playwright")
         except importlib.metadata.PackageNotFoundError:
@@ -371,10 +408,13 @@ class Run:
         return record
 
     def python_suite(self, directory, name, minimum, *, existing=False, timeout=60):
+        command = [self.python, "-B", "-m", "unittest", "discover", "-s", directory,
+                   "-p", name, "-v"]
+        if existing and name == "test_reader.py":
+            command = [self.python, "-B", "-c", READER_DIAGNOSTIC_RUNNER, directory, name]
         return self.stage(
             name.removesuffix(".py"),  # Python 3.9 is the declared lower bound.
-            [self.python, "-B", "-m", "unittest", "discover", "-s", directory,
-             "-p", name, "-v"],
+            command,
             timeout, kind="unittest", minimum=minimum,
             platform_skip=existing and name == "test_evidence.py",
         )
