@@ -1,0 +1,19 @@
+{
+  "name": "requirement-flow-reader-assets",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@mermaid-js/tiny": "11.15.0",
+    "dompurify": "3.4.10",
+    "entities": "9.0.0",
+    "marked": "16.4.2",
+    "minisearch": "7.2.0",
+    "parse5": "8.1.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.7"
+  }
+}

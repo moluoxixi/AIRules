@@ -43,12 +43,7 @@ jobs:
         run: pnpm run build
 
       - name: Test
-        run: |
-          PUPPETEER_EXECUTABLE_PATH="$(command -v google-chrome)"
-          export PUPPETEER_EXECUTABLE_PATH
-          test -x "$PUPPETEER_EXECUTABLE_PATH"
-          pnpm test --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest.json"
-          node roles/requirement-flow/__test__/check-browser-results.mjs "$RUNNER_TEMP/vitest.json"
+        run: pnpm test
 
       - name: Verify packed role installation
         run: pnpm run verify:packed-airules
@@ -106,11 +101,20 @@ jobs:
           roles/moluoxixi/__test__/init-project.test.ts
           roles/moluoxixi/__test__/moluoxixi-source.test.ts
           roles/trellis/__test__/trellis-mcp-projection.test.ts
+          roles/trellis/__test__/trellis-dashboard.test.ts
+          roles/trellis/__test__/trellis-role.test.ts
+          roles/trellis/__test__/trellis-knowledge-extension.test.ts
           roles/general/__test__/general-role.test.ts
           roles/development/__test__/development-role.test.ts
           roles/matt/__test__/matt-role.test.ts
           roles/memory-superpowers/__test__/role.test.ts
           roles/requirement-flow/__test__/role.test.ts
+
+      - name: Test Trellis Dashboard on native Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 6
+        run: ./roles/trellis/__test__/dashboard-windows-smoke.ps1 -RepoRoot $env:GITHUB_WORKSPACE
 
   discover-role-packages:
     name: Discover role package workspaces
@@ -200,11 +204,6 @@ jobs:
         with:
           python-version: '3.12'
           cache-dependency-glob: roles/memory-superpowers/**/*.py
-
-      - name: Verify requirement-flow against the pinned Basic Memory index
-        env:
-          AIRULES_TEST_BASIC_MEMORY: '1'
-        run: uv run --no-project --python 3.12 python -B -m unittest discover -s roles/requirement-flow/__test__ -p test_basic_memory.py
 
       - name: Verify real pinned BMAD installation and input preservation
         run: uv run roles/memory-superpowers/__test__/bmad_integration.py

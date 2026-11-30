@@ -9,31 +9,35 @@ There are two installation layers:
 - `airules install <role>` installs user-level assets. It checks out pinned vendors, composes capabilities, projects skills through `~/.agents/skills`, merges host MCP configuration, and installs declared role CLI packages.
 - `init-project` installs project-level assets. It invokes the native role CLI to generate `.moluoxixi/` or `.trellis/`, then adds the AIRules knowledge and Simplified Chinese compatibility extensions.
 
-The AIRules installer handles user-level package setup, asset distribution, and managed skill/MCP verification, but it does not dispatch agents. Each initialized project runs the workflow provided by its selected role.
+The AIRules installer handles user-level package setup, asset distribution, and managed skill/MCP verification, but it does not dispatch agents. The host arranges planning, execution, and collaboration using the selected capabilities; some roles also provide project workflows.
 
 ## `requirement-flow`
 
-This Codex role maps features, API fields, processing steps and verification evidence on a filterable graph.
+For capable models that judge and execute autonomously, this Codex role complements official Ponytail in full mode with business understanding, continuity, and reviewable evidence.
 
 ### Install
 
-Project initialization requires Python 3.9 or newer.
-
 ```bash
 airules install requirement-flow --host codex
+python3 ~/.agents/skills/requirement-flow/scripts/ponytail.py setup --default full
 airules verify requirement-flow --host codex
-python3 ~/.agents/skills/requirement-flow/flow.py --project /path/to/project init
 ```
+
+RF provides one skill. Ponytail is installed and updated through its official plugin mechanism, with full as the default and specialist capabilities used when needed. Review its native hooks when prompted, then open a fresh session. No project initialization is needed; the role guide distinguishes installation checks from runtime verification.
 
 ### Features
 
-One entry point selects among five specialist skills for requirements, API contracts, implementation, verification, and review. Teams can skip work already covered and advance independent stories in parallel. Each requirement has its own graph. Delivery is checked against named scenarios with test output or observed results and attachments, all archived with the requirement. After changing the requirement's overall goal or scope, revisit research conclusions and verify the scenarios that remain in scope.
+Simple work proceeds directly. Add analysis, records, and verification as code, contracts, or observed behavior reveal constraints. Use the project's existing documentation locations. New projects can use `docs/business/index.md` for current operations, key rules, and exceptions, and `docs/changes/<id>.md` for changes that need continuity or review.
 
-Independently reviewed lessons surface in related work within the same project. The graph explains each match and links to the original requirement, scenario, and evidence.
+Keep current rules, proposed changes, and verified results distinct, with sources and scope. Link verification to the actual checks, code, and environment; identify anything still unverified. An optional Python helper captures command output and input fingerprints. A successful command still requires checking whether its assertions establish the intended business outcome.
+
+An optional business reader opens those Markdown files directly, with navigation, search, Mermaid diagrams, source inspection, and links between business pages and task cards. Markdown remains the content source; refreshing reads edits without maintaining a second set of business pages.
 
 ### Usage
 
-Run initialization for each project and repeat it after updating the role. Open the project in Codex or use its local `.agents/skills/requirement-flow/flow.py` to work with requirements. [Role guide](roles/requirement-flow/README.md)
+Describe the work in Codex or invoke `$requirement-flow`. Update with the same install command; business documentation and handoff records remain project-owned. See the [role guide](roles/requirement-flow/README.md).
+
+The [verification record](roles/requirement-flow/VERIFICATION.md) identifies exercised cases, evidence, unresolved limits, and how observed failures were resolved.
 
 ## `general`
 

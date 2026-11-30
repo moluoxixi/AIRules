@@ -1,4 +1,4 @@
 interface:
-  display_name: 需求编排
-  short_description: 把需求、接口、实现和证据连成一张可筛选的图
-  default_prompt: 使用 $requirement-flow 记录当前需求：默认轻量交付，建故事卡、登记实现、按场景采证，交付报告 ready_to_deliver 为 true 才算完成。
+  display_name: 业务与交付上下文
+  short_description: 理解业务规则与变更影响，保留可接续的上下文和可复核的验证依据
+  default_prompt: 使用 $requirement-flow 梳理受影响业务、当前变更和验证依据，保留接手所需的重要决定与下一步。
