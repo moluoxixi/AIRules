@@ -327,6 +327,27 @@ class Run:
                 "stdout": launcher.stdout, "stderr": launcher.stderr,
             }
             self.save()
+            # The Windows launcher can otherwise choose an unrelated newer
+            # installation despite setup-python and PATH. Constrain only this
+            # run's descendants, then prove the unchanged wrapper will use
+            # exactly the same executable as the direct Python regressions.
+            selector = ".".join(map(str, sys.version_info[:2]))
+            self.environment["PY_PYTHON3"] = selector
+            selected = subprocess.run(
+                command, cwd=REPO, env=self.environment, capture_output=True,
+                text=True, encoding="utf-8", errors="replace", timeout=5,
+            )
+            self.summary["selected_wrapper_python_probe"] = {
+                "command": command, "selector": {"PY_PYTHON3": selector},
+                "exit_code": selected.returncode,
+                "stdout": selected.stdout, "stderr": selected.stderr,
+            }
+            self.save()
+            selected.check_returncode()
+            selected_python = json.loads(selected.stdout)["executable"]
+            if (os.path.normcase(str(Path(selected_python).resolve()))
+                    != os.path.normcase(str(Path(self.python).resolve()))):
+                raise AssertionError("Windows wrapper would use a different Python interpreter")
         try:
             self.summary["playwright"] = importlib.metadata.version("playwright")
         except importlib.metadata.PackageNotFoundError:
