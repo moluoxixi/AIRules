@@ -116,7 +116,7 @@ describe('native Trellis role', () => {
   })
 
   it('ships the native initialization entry and declares shared coding MCP servers', () => {
-    expect(fs.readdirSync(roleRoot).sort()).toEqual(['__test__', 'mcp', 'role.yaml', 'skills'])
+    expect(fs.readdirSync(roleRoot).sort()).toEqual(['.gitattributes', '__test__', 'mcp', 'role.yaml', 'skills'])
     expect(fs.readdirSync(path.join(roleRoot, 'skills')).sort()).toEqual(['init-project'])
     expect(fs.statSync(path.join(roleRoot, 'skills', 'init-project', 'scripts', 'inject-readme.mjs')).isFile()).toBe(true)
     expect(fs.statSync(path.join(roleRoot, 'skills', 'init-project', 'scripts', 'install-extension.mjs')).isFile()).toBe(true)

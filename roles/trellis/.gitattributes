@@ -1,0 +1,2 @@
+# Keep hashbang entrypoints importable by Vitest on Windows checkouts.
+skills/**/*.mjs text eol=lf

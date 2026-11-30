@@ -30,6 +30,16 @@ function Write-Utf8([string]$Path, [string]$Text) {
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path)) | Out-Null
     [IO.File]::WriteAllText($Path, $Text, $Utf8)
 }
+function Read-SharedLog([string]$Path) {
+    # Start-Process keeps the redirected log open for writing on Windows.
+    $Stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try {
+        $Reader = [IO.StreamReader]::new($Stream, $Utf8, $true)
+        try { return $Reader.ReadToEnd() }
+        finally { $Reader.Dispose() }
+    }
+    finally { $Stream.Dispose() }
+}
 function Assert-That([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function Listening-Ports {
     , @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in @($Port, ($Port + 1)) })
@@ -52,7 +62,7 @@ function Start-Dashboard([string]$Name) {
         $Process.Refresh()
         if ($Process.HasExited) { throw "Launcher exited early: $($Process.ExitCode). Logs: $Out ; $Err" }
         if (Test-Path -LiteralPath $Out) {
-            $Log = [IO.File]::ReadAllText($Out)
+            $Log = Read-SharedLog $Out
             $Match = [regex]::Match($Log, 'Trellis Dashboard: .* -> http://localhost:(\d+)')
             if ($Match.Success) { return [int]$Match.Groups[1].Value }
         }
@@ -133,13 +143,17 @@ console.log(JSON.stringify({ first, second, ownedConflict: conflict.conflicts },
 }
 catch {
     # Include actual child output in CI logs; preserve the original failure.
-    if (Test-Path -LiteralPath $TestRoot) {
-        foreach ($LogFile in Get-ChildItem -LiteralPath $TestRoot -Filter '*.log' -File) {
-            Write-Host "--- $($LogFile.Name) ---"
-            Write-Host ([IO.File]::ReadAllText($LogFile.FullName))
+    $Failure = $_
+    try {
+        if (Test-Path -LiteralPath $TestRoot) {
+            foreach ($LogFile in Get-ChildItem -LiteralPath $TestRoot -Filter '*.log' -File) {
+                Write-Host "--- $($LogFile.Name) ---"
+                Write-Host (Read-SharedLog $LogFile.FullName)
+            }
         }
     }
-    throw
+    catch { Write-Host "Could not collect child logs: $($_.Exception.Message)" }
+    throw $Failure
 }
 finally {
     # Test cleanup is deliberately forceful. It is not evidence for Ctrl+C behavior.
