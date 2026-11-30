@@ -13,8 +13,8 @@
       "delivery_files": [
         {
           "path": "historical-attachments/peer-review-links-2026-11-27/attachments.zip",
-          "bytes": 144135,
-          "sha256": "2842ad66afdcea0759a68e0132560f5a6091265476faf1256377836e9332de7c",
+          "bytes": 144144,
+          "sha256": "ed8114ce39f157f915a86b51b3eb04d0de42b08b91050a0da756aedff167ffc2",
           "kind": "archive"
         },
         {
@@ -825,8 +825,8 @@
       "delivery_files": [
         {
           "path": "historical-attachments/reader-pair-errors-2026-11-28/attachments.zip",
-          "bytes": 3390558,
-          "sha256": "79e4bf1c85dc6667f7daaf1a3cd92b5724810da270f550ee1149d9dad3b2516b",
+          "bytes": 3390560,
+          "sha256": "9e3404ff67726b90ae94d10add92a6c0769f751ea8bd46a3b7fd567b5b35513e",
           "kind": "archive"
         },
         {
@@ -967,8 +967,8 @@
     },
     {
       "path": "peer-review-links-2026-11-27/peer-review-final.md",
-      "bytes": 8566,
-      "sha256": "a2281328b8bd6e2f132ff2d072c2d721d486fec67a0129442bc4e10d005d0e49",
+      "bytes": 8572,
+      "sha256": "9d3b528ae2774d2917080fcf00385b0013fdcee3ab32577edfaa811aa2cbc76a",
       "original_bytes": 9106,
       "original_sha256": "4c41be54a89bb820c1caa778fb9f4be00356457aae5deca1aca25004ee3550c2",
       "kind": "derived",
@@ -977,7 +977,8 @@
         "historical attachment links made relative",
         "personal home path anonymized",
         "private session navigation removed",
-        "unarchived historical navigation marked unavailable"
+        "unarchived historical navigation marked unavailable",
+        "relative report links repaired against distributed verification root"
       ]
     },
     {
@@ -319907,8 +319908,8 @@
     },
     {
       "path": "reader-pair-errors-2026-11-28/final-report.md",
-      "bytes": 63348,
-      "sha256": "3bae9f6b38b8e3446be22c55af3602bfd9b5598a07004e1ff293dbf48b507c06",
+      "bytes": 63402,
+      "sha256": "f6fb31ca18b6d11d22fb051225ec007b6ee70a91de2812eafdbe50300652996e",
       "original_bytes": 67789,
       "original_sha256": "e1188ca2f3d9c01eabebee6f645af367963ed255cdacc9837bf7d80c6cf2105e",
       "kind": "derived",
@@ -319916,7 +319917,8 @@
       "derivation": [
         "historical attachment links made relative",
         "personal home path anonymized",
-        "private session navigation removed"
+        "private session navigation removed",
+        "relative report links repaired against distributed verification root"
       ]
     },
     {

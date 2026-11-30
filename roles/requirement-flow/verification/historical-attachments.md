@@ -30,15 +30,15 @@
 
 ## 本次复核
 
-复核脚本：`roles/requirement-flow/__test__/verify_historical_attachments.py`。检查全部文件与嵌套包的字节摘要、ZIP CRC、安全相对路径，并将 verification 复制到系统临时目录、解压全部 41 包后验证两份审核报告及 41 README 的导航。合成 fixture 内故意失效的链接不作为人类归档入口检查。临时副本在检查结束后自动清理。
+复核脚本：`roles/requirement-flow/__test__/verify_historical_attachments.py`。检查全部文件与嵌套包的字节摘要、ZIP CRC、安全相对路径，并将 verification 复制到系统临时目录、解压全部 41 包后验证两份审核报告、41 README 及包内 71 份历史报告的导航。合成 fixture 内故意失效的链接不作为人类归档入口检查。临时副本在检查结束后自动清理。
 
-运行：`python3 -B roles/requirement-flow/__test__/verify_historical_attachments.py`。本次结果另存 [新回执](historical-attachments-2026-12-01-check.json)与[新日志](historical-attachments-2026-12-01-check.json.output.txt)，不会覆盖旧回执。此次不重跑历史模型、浏览器或产品测试，不据归档完整性认定历史业务结论仍有效。
+运行：`python3 -B roles/requirement-flow/__test__/verify_historical_attachments.py`。本次结果另存 [最终新回执](historical-attachments-2026-12-01-final-check.json)与[最终新日志](historical-attachments-2026-12-01-final-check.json.output.txt)。[首份新回执](historical-attachments-2026-12-01-check.json)与[日志](historical-attachments-2026-12-01-check.json.output.txt)仍保留；扩大报告导航检查并修复 10 条历史相对链接后，首份回执已不代表最终文件指纹。11 张去重图片均为山水资源或合成业务场景，已检查可见内容。此次不重跑历史模型、浏览器或产品测试，不据归档完整性认定历史业务结论仍有效。
 
 ## 附件目录
 
 | 项 | README | 外层 ZIP 字节数 | 历史候选提交 |
 | --- | --- | ---: | --- |
-| 01 | [peer-review-links-2026-11-27](historical-attachments/peer-review-links-2026-11-27/README.md) | 144135 | unknown |
+| 01 | [peer-review-links-2026-11-27](historical-attachments/peer-review-links-2026-11-27/README.md) | 144144 | unknown |
 | 02 | [peer-review-semantics-2026-11-27](historical-attachments/peer-review-semantics-2026-11-27/README.md) | 163619 | unknown |
 | 03 | [peer-review-boundaries-2026-11-27](historical-attachments/peer-review-boundaries-2026-11-27/README.md) | 180687 | unknown |
 | 04 | [peer-review-visible-2026-11-27](historical-attachments/peer-review-visible-2026-11-27/README.md) | 100226 | unknown |
@@ -75,7 +75,7 @@
 | 35 | [reader-link-description-2026-11-28](historical-attachments/reader-link-description-2026-11-28/README.md) | 3325567 | unknown |
 | 36 | [reader-known-errors-2026-11-28](historical-attachments/reader-known-errors-2026-11-28/README.md) | 3338594 | unknown |
 | 37 | [reader-recovery-copy-2026-11-28](historical-attachments/reader-recovery-copy-2026-11-28/README.md) | 3350731 | unknown |
-| 38 | [reader-pair-errors-2026-11-28](historical-attachments/reader-pair-errors-2026-11-28/README.md) | 3390558 | unknown |
+| 38 | [reader-pair-errors-2026-11-28](historical-attachments/reader-pair-errors-2026-11-28/README.md) | 3390560 | unknown |
 | 39 | [blind-autonomous-2026-11-27](historical-attachments/blind-autonomous-2026-11-27/README.md) | 2464214 | unknown |
 | 40 | [blind-business-decision-2026-11-27](historical-attachments/blind-business-decision-2026-11-27/README.md) | 2460311 | unknown |
 | 41 | [peer-review-fixes-2026-11-27](historical-attachments/peer-review-fixes-2026-11-27/README.md) | 161474 | unknown |

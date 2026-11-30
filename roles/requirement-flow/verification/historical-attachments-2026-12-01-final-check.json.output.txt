@@ -1,0 +1,1 @@
+{"items": 41, "collected": 41, "verified_entries_including_nested_archives": 34370, "navigation_pages": 115, "portable_entry_links": 1386, "archive_crc": "passed", "relocation_and_extraction": "passed", "temporary_copy": "automatically removed"}

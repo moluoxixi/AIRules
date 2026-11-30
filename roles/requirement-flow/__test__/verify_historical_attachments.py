@@ -68,6 +68,8 @@ def verify(root):
         # Fixture links intentionally include failure inputs. Validate human entry points only.
         pages = [copy / n for n in ('peer-review-final.md', 'peer-review-fixes.md', 'historical-attachments.md')]
         pages += [copy / 'historical-attachments' / i['path'] for i in manifest['items'] if i['status'] == 'collected']
+        pages += [copy / 'historical-attachments' / e['path'] for e in manifest['entries']
+                  if '!' not in e['path'] and e['path'].endswith(('/peer-review-final.md', '/peer-review-fixes.md', '/final-report.md'))]
         for p in pages:
             text = re.sub(r'`[^`\n]*`', '', p.read_text())
             for target in re.findall(r'\[[^\]\n]+\]\(([^)\n]+)\)', text):
@@ -77,7 +79,7 @@ def verify(root):
                     dest = (p.parent / unquote(url.path)).resolve()
                     assert dest.is_relative_to(copy.resolve()) and dest.exists(), (p.name, target)
                     links += 1
-        print(json.dumps({'items': len(manifest['items']), 'collected': sum(i['status'] == 'collected' for i in manifest['items']), 'verified_entries_including_nested_archives': len(seen), 'portable_entry_links': links, 'archive_crc': 'passed', 'relocation_and_extraction': 'passed', 'temporary_copy': 'automatically removed'}, ensure_ascii=False))
+        print(json.dumps({'items': len(manifest['items']), 'collected': sum(i['status'] == 'collected' for i in manifest['items']), 'verified_entries_including_nested_archives': len(seen), 'navigation_pages': len(pages), 'portable_entry_links': links, 'archive_crc': 'passed', 'relocation_and_extraction': 'passed', 'temporary_copy': 'automatically removed'}, ensure_ascii=False))
 
 
 if __name__ == '__main__':
