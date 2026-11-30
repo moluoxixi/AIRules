@@ -107,6 +107,20 @@ jobs:
           roles/memory-superpowers/__test__/role.test.ts
           roles/requirement-flow/__test__/role.test.ts
 
+      - name: Test Trellis Dashboard and extension regressions
+        if: ${{ !cancelled() }}
+        run: >-
+          pnpm exec vitest run
+          roles/trellis/__test__/trellis-dashboard.test.ts
+          roles/trellis/__test__/trellis-role.test.ts
+          roles/trellis/__test__/trellis-knowledge-extension.test.ts
+
+      - name: Test Trellis Dashboard on native Windows
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        timeout-minutes: 6
+        run: ./roles/trellis/__test__/dashboard-windows-smoke.ps1 -RepoRoot $env:GITHUB_WORKSPACE
+
   discover-role-packages:
     name: Discover role package workspaces
     runs-on: ubuntu-latest
