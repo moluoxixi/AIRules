@@ -101,17 +101,22 @@ jobs:
           roles/moluoxixi/__test__/init-project.test.ts
           roles/moluoxixi/__test__/moluoxixi-source.test.ts
           roles/trellis/__test__/trellis-mcp-projection.test.ts
-          roles/trellis/__test__/trellis-dashboard.test.ts
-          roles/trellis/__test__/trellis-role.test.ts
-          roles/trellis/__test__/trellis-knowledge-extension.test.ts
           roles/general/__test__/general-role.test.ts
           roles/development/__test__/development-role.test.ts
           roles/matt/__test__/matt-role.test.ts
           roles/memory-superpowers/__test__/role.test.ts
           roles/requirement-flow/__test__/role.test.ts
 
+      - name: Test Trellis Dashboard and extension regressions
+        if: ${{ !cancelled() }}
+        run: >-
+          pnpm exec vitest run
+          roles/trellis/__test__/trellis-dashboard.test.ts
+          roles/trellis/__test__/trellis-role.test.ts
+          roles/trellis/__test__/trellis-knowledge-extension.test.ts
+
       - name: Test Trellis Dashboard on native Windows
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
         shell: pwsh
         timeout-minutes: 6
         run: ./roles/trellis/__test__/dashboard-windows-smoke.ps1 -RepoRoot $env:GITHUB_WORKSPACE

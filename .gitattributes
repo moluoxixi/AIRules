@@ -13,6 +13,9 @@ roles/moluoxixi/__test__/** text eol=lf
 roles/moluoxixi/constants/** text eol=lf
 roles/moluoxixi/role.yaml text eol=lf
 
+# Keep hashbang entrypoints importable by Vitest on Windows checkouts.
+roles/trellis/skills/**/*.mjs text eol=lf
+
 # Trellis: append-only developer journals should merge cleanly across
 # parallel sessions/worktrees — each session only appends a new block, so
 # there is nothing to actually conflict on.
