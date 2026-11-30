@@ -52,6 +52,23 @@ describe('local Trellis Dashboard', () => {
     )
   })
 
+  it.each(['linux', 'win32'])('allows the default browser opener on %s', (platform) => {
+    const cwd = project()
+    const spawn = vi.fn(() => ({ status: 0 }))
+    expect(launchDashboard(['--port', '3780'], { cwd, platform, spawn })).toBe(0)
+    // This checks argument forwarding only. It is not desktop browser evidence.
+    const [command, args] = spawn.mock.calls[0] as unknown as [string, string[]]
+    expect([command, ...args].join(' ')).not.toContain('--no-open')
+    expect([command, ...args].join(' ')).toContain('--port 3780')
+  })
+
+  it('retains an interrupted or failed child result without reporting success', () => {
+    const cwd = project()
+    expect(launchDashboard([], { cwd, spawn: () => ({ status: null, signal: 'SIGINT' }) })).toBe(130)
+    expect(launchDashboard([], { cwd, spawn: () => ({ status: null, signal: 'SIGTERM' }) })).toBe(1)
+    expect(launchDashboard([], { cwd, spawn: () => ({ status: 7 }) })).toBe(7)
+  })
+
   it('does not launch outside a project or on unchecked arguments', () => {
     const cwd = project()
     const spawn = vi.fn()

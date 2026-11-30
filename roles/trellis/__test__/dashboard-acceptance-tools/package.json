@@ -1,0 +1,9 @@
+{
+  "name": "airules-trellis-dashboard-acceptance-tools",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Isolated browser dependencies for opt-in Trellis acceptance tests.",
+  "dependencies": {
+    "playwright": "1.62.1"
+  }
+}

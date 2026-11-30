@@ -121,6 +121,79 @@ jobs:
         timeout-minutes: 6
         run: ./roles/trellis/__test__/dashboard-windows-smoke.ps1 -RepoRoot $env:GITHUB_WORKSPACE
 
+  trellis-dashboard-acceptance:
+    name: Trellis Dashboard browser and Ctrl+C (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install isolated browser test tools
+        id: browser_tools
+        run: |
+          $Tools = "$env:RUNNER_TEMP/trellis-dashboard-tools"
+          New-Item -ItemType Directory -Path $Tools -Force | Out-Null
+          Copy-Item roles/trellis/__test__/dashboard-acceptance-tools/package.json,roles/trellis/__test__/dashboard-acceptance-tools/package-lock.json -Destination $Tools
+          npm ci --prefix $Tools --ignore-scripts --no-audit --no-fund
+          exit $LASTEXITCODE
+
+      - name: Install the pinned Playwright Chromium
+        id: browser_install
+        run: node "$env:RUNNER_TEMP/trellis-dashboard-tools/node_modules/playwright/cli.js" install chromium
+
+      - name: Render and navigate the real Dashboard
+        if: ${{ !cancelled() && steps.browser_install.outcome == 'success' }}
+        timeout-minutes: 4
+        run: node roles/trellis/__test__/dashboard-browser-acceptance.mjs --tools-directory "$env:RUNNER_TEMP/trellis-dashboard-tools" --output "$env:RUNNER_TEMP/trellis-acceptance/browser"
+
+      - name: Check native Ctrl+C, descendants, and port reuse
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: |
+          $FixtureRoot = "$env:RUNNER_TEMP/trellis-acceptance/console-fixture"
+          node roles/trellis/__test__/dashboard-acceptance-fixture.mjs --output $FixtureRoot
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $Fixture = Get-Content -LiteralPath "$FixtureRoot/fixture.json" -Raw | ConvertFrom-Json
+          python roles/trellis/__test__/dashboard-console-acceptance.py --project $Fixture.project --launcher $Fixture.launcher --node (Get-Command node.exe).Source --output "$env:RUNNER_TEMP/trellis-acceptance/console/result.json"
+          exit $LASTEXITCODE
+
+      # Default-browser opening needs an interactive desktop. It stays a separate
+      # dashboard-auto-open.ps1 gate; headless navigation must never close it.
+      - name: Upload acceptance receipts and diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: trellis-dashboard-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/trellis-acceptance/browser/*.json
+            ${{ runner.temp }}/trellis-acceptance/browser/*.log
+            ${{ runner.temp }}/trellis-acceptance/browser/*.png
+            ${{ runner.temp }}/trellis-acceptance/browser/trace.zip
+            ${{ runner.temp }}/trellis-acceptance/console/*.json
+            ${{ runner.temp }}/trellis-acceptance/console/*.log
+            ${{ runner.temp }}/trellis-acceptance/console-fixture/fixture.json
+          if-no-files-found: warn
+          retention-days: 14
+
   discover-role-packages:
     name: Discover role package workspaces
     runs-on: ubuntu-latest
