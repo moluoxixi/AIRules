@@ -289,8 +289,13 @@ class Run:
         temporary.replace(self.directory / "summary.json")
 
     def prepare(self):
-        self.summary["source_commit"] = command_output(["git", "rev-parse", "HEAD"])
-        self.summary["source_status"] = command_output(["git", "status", "--porcelain"])
+        if self.args.candidate_provenance:
+            self.summary["source_origin"] = verify_candidate_provenance(self.args.candidate_provenance)
+            self.summary["source_commit"] = None
+            self.summary["source_status"] = "DIAGNOSTIC SOURCE COPY (uncommitted)"
+        else:
+            self.summary["source_commit"] = command_output(["git", "rev-parse", "HEAD"])
+            self.summary["source_status"] = command_output(["git", "status", "--porcelain"])
         self.summary["inputs_before"] = source_inputs()
         self.node = shutil.which("node")
         if not self.node:
@@ -447,6 +452,9 @@ class Run:
                        90, kind="unittest", minimum=3)
 
     def run_profile(self):
+        if self.args.diagnose_watchdog:
+            run_watchdog_diagnosis(self)
+            return
         if self.args.offline_netns:
             self.run_namespace()
             return
@@ -585,12 +593,480 @@ class Run:
         return 1 if failed else 0
 
 
+"""Isolated diagnostic-only candidate; never apply to an actual checkout.
+
+``apply_candidate(copy_root)`` patches three known diagnostic literals in a
+disposable tracked-file copy. It refuses a directory containing ``.git`` and
+plans every replacement before writing any file. It returns byte SHA-256s and
+the complete unified diff; it does not run tests, extend deadlines, or retry.
+
+The candidate is intentionally ordinary, GIL-enabled CPython code: its frame
+references are owned Python objects and released before stack formatting/I/O.
+It cannot diagnose a C call that holds the GIL forever. The unchanged external
+60-second process deadline still rejects that run.
+"""
+import ast
+import difflib
+import hashlib
+import json
+from pathlib import Path
+
+
+WATCHDOG_SOURCE = r'''import os as _rf_os
+import sys as _rf_sys
+import threading as _rf_threading
+import traceback as _rf_traceback
+
+
+class _RFStackWatchdog:
+    def __init__(self, interval, repeat=False):
+        if interval <= 0:
+            raise ValueError("watchdog interval must be positive")
+        gil_enabled = getattr(_rf_sys, "_is_gil_enabled", None)
+        if gil_enabled is not None and not gil_enabled():
+            raise RuntimeError("This diagnostic candidate requires the GIL")
+        self.interval = interval
+        self.repeat = repeat
+        self.stopped = _rf_threading.Event()
+        self.failure = None
+        self.output = _rf_sys.stderr
+        self.thread = _rf_threading.Thread(
+            target=self._run, name="rf-python-stack-watchdog", daemon=True)
+
+    def start(self):
+        self.thread.start()
+        return self
+
+    def _snapshot(self):
+        # Retain real frame objects while copying immutable metadata. Never
+        # touch f_locals, retain an exception, or clear another thread's frame.
+        frames = None
+        frame = code = None
+        snapshots = []
+        try:
+            frames = _rf_sys._current_frames()
+            identifiers = [key for key in sorted(frames)
+                           if key != _rf_threading.get_ident()]
+            for identifier in identifiers[:100]:
+                frame = frames[identifier]
+                stack = []
+                while frame is not None and len(stack) < 100:
+                    code = frame.f_code
+                    stack.append((code.co_filename[:500], frame.f_lineno,
+                                  code.co_name[:500], ""))
+                    frame = frame.f_back
+                snapshots.append((identifier, stack, frame is not None))
+            return snapshots, max(0, len(identifiers) - 100)
+        finally:
+            # Drop *all* strong frame references before formatting or writing.
+            # In particular, the dictionary also contains this function's frame.
+            frame = code = None
+            if frames is not None:
+                frames.clear()
+            frames = None
+
+    def _dump(self):
+        snapshots, omitted = self._snapshot()
+        lines = ["RF_WATCHDOG_STACKS interval_seconds=" + str(self.interval)
+                 + " threads=" + str(len(snapshots)) + "\n"]
+        for identifier, stack, truncated in snapshots:
+            lines.append("Thread 0x%x (most recent call last):\n" % identifier)
+            # An explicit empty source line prevents linecache/file reads.
+            summary = _rf_traceback.StackSummary.from_list(reversed(stack))
+            lines.extend(summary.format())
+            if truncated:
+                lines.append("  [older frames omitted after 100 frames]\n")
+        if omitted:
+            lines.append("[" + str(omitted) + " additional threads omitted]\n")
+        self.output.write("".join(lines))
+        self.output.flush()
+
+    def _run(self):
+        try:
+            while not self.stopped.wait(self.interval):
+                self._dump()
+                if not self.repeat:
+                    return
+        except BaseException as error:
+            # Save strings only: saving the exception would retain its frames.
+            self.failure = type(error).__name__ + ": " + str(error)
+            self.stopped.set()
+            try:
+                _rf_os.write(2, ("RF_WATCHDOG_ERROR " + self.failure + "\n")
+                             .encode("utf-8", errors="backslashreplace"))
+            except OSError:
+                pass  # close() still makes this diagnostic failure nonzero.
+
+    def close(self):
+        self.stopped.set()
+        # This wait is inside the unchanged external 60-second deadline.
+        self.thread.join(timeout=1.0)
+        if self.thread.is_alive():
+            raise RuntimeError("RF_WATCHDOG_ERROR watchdog did not stop within 1 second")
+        if self.failure is not None:
+            raise RuntimeError("RF_WATCHDOG_ERROR " + self.failure)
+'''
+
+
+ORIGINAL_REGRESSION_RUNNER = "\n".join([
+    "import faulthandler, sys, unittest",
+    "faulthandler.dump_traceback_later(30, repeat=True)",
+    "try:",
+    "    suite = unittest.defaultTestLoader.discover(sys.argv[1], pattern=sys.argv[2])",
+    "    result = unittest.TextTestRunner(verbosity=2).run(suite)",
+    "finally:",
+    "    faulthandler.cancel_dump_traceback_later()",
+    "sys.exit(0 if result.wasSuccessful() else 1)",
+])
+
+ORIGINAL_READER_RUNNER = '''import faulthandler, runpy, sys
+faulthandler.dump_traceback_later(5)
+script = sys.argv.pop(1)
+runpy.run_path(script, run_name="__main__")
+'''
+
+ORIGINAL_DIAGNOSTIC_RUNNER = '''
+import faulthandler, json, sys, time, unittest
+class TimedResult(unittest.TextTestResult):
+    def startTest(self, test):
+        self.started = time.monotonic()
+        self.stream.writeln('RF_TEST_START ' + json.dumps(test.id()))
+        super().startTest(test)
+    def stopTest(self, test):
+        self.stream.writeln('RF_TEST_TIMING ' + json.dumps({
+            'id': test.id(), 'seconds': round(time.monotonic() - self.started, 6)}))
+        super().stopTest(test)
+faulthandler.dump_traceback_later(30, repeat=True)
+try:
+    suite = unittest.defaultTestLoader.discover(sys.argv[1], pattern=sys.argv[2])
+    result = unittest.TextTestRunner(verbosity=2, resultclass=TimedResult).run(suite)
+finally:
+    faulthandler.cancel_dump_traceback_later()
+sys.exit(0 if result.wasSuccessful() else 1)
+'''
+
+
+def regression_runner():
+    """Return the old Vitest wrapper with only its watchdog replaced."""
+    source = ORIGINAL_REGRESSION_RUNNER.replace(
+        "import faulthandler, sys, unittest", "import sys, unittest")
+    source = source.replace("faulthandler.dump_traceback_later(30, repeat=True)",
+                            "_rf_watchdog = _RFStackWatchdog(30, repeat=True).start()")
+    source = source.replace("faulthandler.cancel_dump_traceback_later()",
+                            "_rf_watchdog.close()")
+    return WATCHDOG_SOURCE + "\n" + source
+
+
+def diagnostic_runner():
+    """Preserve every test-start/timing line and the original unittest status."""
+    source = ORIGINAL_DIAGNOSTIC_RUNNER.replace(
+        "import faulthandler, json, sys, time, unittest", "import json, sys, time, unittest")
+    source = source.replace("faulthandler.dump_traceback_later(30, repeat=True)",
+                            "_rf_watchdog = _RFStackWatchdog(30, repeat=True).start()")
+    source = source.replace("faulthandler.cancel_dump_traceback_later()",
+                            "_rf_watchdog.close()")
+    return WATCHDOG_SOURCE + "\n" + source
+
+
+def reader_runner():
+    """Preserve one 5-second diagnostic and the existing runpy invocation."""
+    return WATCHDOG_SOURCE + '''
+import runpy, sys
+_rf_watchdog = _RFStackWatchdog(5).start()
+try:
+    script = sys.argv.pop(1)
+    runpy.run_path(script, run_name="__main__")
+finally:
+    _rf_watchdog.close()
+'''
+
+
+def _ts_literal(source):
+    # JSON string literals are valid JS/TS and escape newlines/backslashes once.
+    return "const regressionRunner = " + json.dumps(source, ensure_ascii=True)
+
+
+def _python_assignment(source, name, original, replacement):
+    """Replace exactly the known string assignment; reject drift before writing."""
+    matches = [node for node in ast.parse(source).body if isinstance(node, ast.Assign)
+               and any(isinstance(target, ast.Name) and target.id == name
+                       for target in node.targets)]
+    if len(matches) != 1 or ast.literal_eval(matches[0].value) != original:
+        raise ValueError("Unexpected or duplicate diagnostic assignment: " + name)
+    node = matches[0]
+    lines = source.splitlines(keepends=True)
+    start, end = sum(map(len, lines[:node.lineno - 1])), sum(map(len, lines[:node.end_lineno]))
+    # Only these constants are replaced; surrounding imports, assertions and
+    # process/timeouts are retained byte-for-byte after newline normalization.
+    return source[:start] + name + " = " + repr(replacement) + "\n" + source[end:]
+
+
+def _newline_style(raw, relative):
+    if b"\r" in raw.replace(b"\r\n", b""):
+        raise ValueError("Bare CR in " + relative)
+    if b"\r\n" in raw and b"\n" in raw.replace(b"\r\n", b""):
+        raise ValueError("Mixed newlines in " + relative)
+    return b"\r\n" if b"\r\n" in raw else b"\n"
+
+
+def candidate_changes(copy_root, include_child_watchdog=True):
+    """Plan all bytes, hashes and diff without mutating anything."""
+    root = Path(copy_root).resolve()
+    prefix = "roles/requirement-flow/__test__/"
+    paths = [prefix + "role.test.ts", prefix + "run_compat_matrix.py"]
+    if include_child_watchdog:
+        paths.append(prefix + "test_reader.py")
+    changes = []
+    for relative in paths:
+        raw = (root / relative).read_bytes()
+        newline = _newline_style(raw, relative)
+        source = raw.replace(b"\r\n", b"\n").decode("utf-8")
+        if relative.endswith("role.test.ts"):
+            start = source.index("const regressionRunner = [\n")
+            end = source.index("\n].join('\\n')", start) + len("\n].join('\\n')")
+            old = source[start:end]
+            expected = "const regressionRunner = [\n" + "\n".join(
+                "  '" + line + "'," for line in ORIGINAL_REGRESSION_RUNNER.splitlines()) + "\n].join('\\n')"
+            if old != expected or source.count("const regressionRunner = ") != 1:
+                raise ValueError("Unexpected Vitest regressionRunner; refusing drift")
+            changed = source[:start] + _ts_literal(regression_runner()) + source[end:]
+        elif relative.endswith("test_reader.py"):
+            changed = _python_assignment(source, "READER_RUNNER", ORIGINAL_READER_RUNNER, reader_runner())
+        else:
+            changed = _python_assignment(source, "READER_DIAGNOSTIC_RUNNER",
+                                         ORIGINAL_DIAGNOSTIC_RUNNER, diagnostic_runner())
+        after = changed.encode("utf-8").replace(b"\n", newline)
+        changes.append({
+            "path": relative,
+            "before_sha256": hashlib.sha256(raw).hexdigest(),
+            "after_sha256": hashlib.sha256(after).hexdigest(),
+            "newline": "CRLF" if newline == b"\r\n" else "LF",
+            "before_bytes": raw, "after_bytes": after,
+            "diff": "".join(difflib.unified_diff(source.splitlines(keepends=True),
+                changed.splitlines(keepends=True), fromfile="a/" + relative, tofile="b/" + relative)),
+        })
+    return changes
+
+
+def apply_candidate(copy_root, include_child_watchdog=True, artifacts_dir=None):
+    """Apply only to a disposable file copy, then return a serializable manifest.
+
+    If ``artifacts_dir`` is supplied, also write candidate-patch.json and
+    candidate.patch there. Defaults preserve the 5-second child diagnostic too;
+    pass False for a controlled two-outer-watchdog comparison.
+    """
+    root = Path(copy_root).resolve()
+    if (root / ".git").exists():
+        raise ValueError("Refusing an actual checkout; use a disposable tracked-file copy")
+    changes = candidate_changes(root, include_child_watchdog=include_child_watchdog)
+    # Check *all* current bytes once more before the first write.
+    for change in changes:
+        if (root / change["path"]).read_bytes() != change["before_bytes"]:
+            raise RuntimeError("Input changed while planning: " + change["path"])
+    for change in changes:
+        (root / change["path"]).write_bytes(change["after_bytes"])
+    manifest = {
+        "kind": "diagnostic-only-python-watchdog-candidate",
+        "include_child_watchdog": include_child_watchdog,
+        "external_deadlines_changed": False,
+        "assertions_or_test_selection_changed": False,
+        "files": [{key: value for key, value in change.items()
+                   if key not in {"before_bytes", "after_bytes", "diff"}} for change in changes],
+        "diff": "".join(change["diff"] for change in changes),
+    }
+    if artifacts_dir is not None:
+        directory = Path(artifacts_dir)
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "candidate-patch.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        (directory / "candidate.patch").write_text(manifest["diff"], encoding="utf-8")
+    return manifest
+
+
+# Embedded into the additive compatibility runner; no existing source is edited.
+def verify_candidate_provenance(path):
+    path = Path(path).resolve()
+    proof = json.loads(path.read_text(encoding='utf-8'))
+    if proof.get('kind') != 'diagnostic-only-source-copy':
+        raise AssertionError('Unrecognized candidate provenance')
+    if Path(proof['source_root']).resolve() != REPO:
+        raise AssertionError('Candidate provenance points to a different source directory')
+    if not re.fullmatch(r'[0-9a-f]{40}', proof['base_commit']):
+        raise AssertionError('Invalid candidate base commit')
+    if sha256(Path(proof['patch_path'])) != proof['patch_sha256']:
+        raise AssertionError('Candidate patch bytes no longer match the manifest')
+    required = {name for name in source_inputs() if not name.startswith('compat-harness/')}
+    if not proof['candidate_file_hashes'] or not required.issubset(proof['candidate_file_hashes']):
+        raise AssertionError('Candidate manifest must cover every declared source input')
+    for name, expected in proof['candidate_file_hashes'].items():
+        target = REPO / name
+        if not target.resolve().is_relative_to(REPO):
+            raise AssertionError('Candidate input escapes the copy')
+        if sha256(target) != expected:
+            raise AssertionError('Candidate source does not match the manifest: ' + name)
+    return {
+        'kind': proof['kind'], 'base_commit': proof['base_commit'],
+        'patch_sha256': proof['patch_sha256'], 'manifest_sha256': sha256(path),
+        'verified_file_count': len(proof['candidate_file_hashes']),
+        'note': 'Uncommitted patched copy; source_commit is deliberately null.'}
+
+
+def run_watchdog_diagnosis(run):
+    import difflib
+    import tempfile
+
+    run.summary['scope'] = 'watchdog-diagnosis'
+    run.summary['interpretation'] = (
+        'Candidate-only investigation; original compatibility gates remain separate. '
+        'A passing candidate does not replace a failed baseline or apply this patch.')
+    run.save()
+    if os.name != 'nt':
+        run.summary['local_diagnostic_only'] = True
+
+    run.summary['standalone_crash_probe'] = {
+        'status': 'not_run',
+        'reason': 'Automatic safety review blocked the additional deliberate interpreter-crash probe. This investigation instead uses the existing real regression suite.'}
+    run.save()
+
+    candidate = Path(tempfile.mkdtemp(prefix='watchdog-candidate-', dir=run.directory))
+    dependency_link = candidate / 'node_modules'
+    archive_files = {}
+    try:
+        listing = subprocess.check_output(['git', 'ls-files', '-z'], cwd=REPO)
+        names = set(listing.decode('utf-8').split('\0')) - {''}
+        # A local review overlay may hold the same seven additive files outside Git.
+        names.update(k for k in source_inputs() if not k.startswith('compat-harness/'))
+        for name in sorted(names):
+            src = REPO / name
+            if not src.is_file():
+                raise AssertionError('Missing tracked source: ' + name)
+            if src.is_symlink():
+                raise AssertionError('Unexpected tracked symlink in diagnostic copy: ' + name)
+            dest = candidate / name
+            if not dest.resolve().is_relative_to(candidate.resolve()):
+                raise AssertionError('Source path escapes the diagnostic copy')
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+            assert sha256(src) == sha256(dest), name
+            archive_files[name] = sha256(src)
+        # Run local overlays using exactly the files uploaded to the test branch.
+        for name in ('run_compat_matrix.py', 'reader_compat_support.py',
+                     'reader_compat_node_guard.cjs', 'test_reader_compat.py',
+                     'test_core_without_node.py', 'browser_compat.py'):
+            src = HERE / name
+            dest = candidate / 'roles/requirement-flow/__test__' / name
+            shutil.copy2(src, dest)
+            archive_files[dest.relative_to(candidate).as_posix()] = sha256(src)
+
+        changes = candidate_changes(candidate, include_child_watchdog=True)
+        apply_candidate(candidate, include_child_watchdog=True, artifacts_dir=run.directory)
+        modified = sorted(change['path'] for change in changes)
+        allowed = sorted([
+            'roles/requirement-flow/__test__/role.test.ts',
+            'roles/requirement-flow/__test__/run_compat_matrix.py',
+            'roles/requirement-flow/__test__/test_reader.py',
+        ])
+        if modified != allowed:
+            raise AssertionError('Candidate must only replace the three diagnostic snippets')
+        patch_parts = []
+        candidate_hashes = dict(archive_files)
+        for change in changes:
+            name = change['path']
+            before = change['before_bytes']
+            after = change['after_bytes']
+            if hashlib.sha256(before).hexdigest() != archive_files[name]:
+                raise AssertionError('Candidate before-bytes mismatch: ' + name)
+            patch_parts.extend(difflib.unified_diff(
+                before.decode('utf-8').splitlines(keepends=True),
+                after.decode('utf-8').splitlines(keepends=True),
+                fromfile='a/' + name, tofile='b/' + name))
+            candidate_hashes[name] = hashlib.sha256(after).hexdigest()
+        for name, expected in candidate_hashes.items():
+            if sha256(candidate / name) != expected:
+                raise AssertionError('Unexpected copied-source change: ' + name)
+        patch = run.directory / 'watchdog-candidate.patch'
+        patch.write_text(''.join(patch_parts), encoding='utf-8', newline='')
+        run.summary['candidate'] = {
+            'base_commit': run.summary['source_commit'],
+            'patch': patch.name, 'patch_sha256': sha256(patch),
+            'modified_files': modified, 'copied_file_hashes': archive_files,
+            'candidate_file_hashes': candidate_hashes,
+            'note': 'Copies preserve actual checkout bytes, including Windows CRLF; only diagnostics are patched.'}
+        provenance = run.directory / 'candidate-provenance.json'
+        provenance.write_text(json.dumps({
+            'kind': 'diagnostic-only-source-copy',
+            'source_root': str(candidate), 'base_commit': run.summary['source_commit'],
+            'patch_path': str(patch), 'patch_sha256': sha256(patch),
+            'candidate_file_hashes': candidate_hashes,
+        }, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        run.summary['candidate']['provenance_sha256'] = sha256(provenance)
+        run.save()
+
+        # A dependency directory link avoids reinstalling or changing the lockfile.
+        # Windows directory junctions do not require symlink privileges.
+        if os.name == 'nt':
+            result = subprocess.run(
+                ['cmd', '/d', '/c', 'mklink', '/J', str(dependency_link), str(REPO / 'node_modules')],
+                capture_output=True, text=True, timeout=10)
+            if result.returncode:
+                raise RuntimeError('Cannot create candidate dependency junction: ' + result.stderr)
+        else:
+            dependency_link.symlink_to(REPO / 'node_modules', target_is_directory=True)
+        if not (dependency_link / 'vitest/vitest.mjs').is_file():
+            raise AssertionError('Candidate Vitest dependency is missing')
+
+        old_root = run.environment['RF_COMPAT_REPO_ROOT']
+        run.environment['RF_COMPAT_REPO_ROOT'] = str(candidate)
+        report = run.directory / 'candidate-results'
+        try:
+            stage = run.stage('candidate_full_compatibility', [
+                run.python, '-B', candidate / 'roles/requirement-flow/__test__/run_compat_matrix.py',
+                '--report-dir', report, '--expected-node', run.args.expected_node,
+                '--expected-python', run.args.expected_python,
+                '--candidate-provenance', provenance,
+            ], 660)
+        finally:
+            run.environment['RF_COMPAT_REPO_ROOT'] = old_root
+        # The outer envelope covers all eight sequential stages; the original
+        # Reader limit remains 60s in the child, and all original counts apply.
+        child = json.loads((report / 'summary.json').read_text(encoding='utf-8'))
+        if child['source_commit'] is not None or child['source_origin']['manifest_sha256'] != sha256(provenance):
+            raise AssertionError('Candidate must not claim to be an unmodified Git commit')
+        run.summary['candidate']['result'] = child['status']
+        if len(child['stages']) != 8:
+            raise AssertionError('Candidate did not execute all eight stages')
+        reader = [s for s in child['stages'] if s['name'] == 'test_reader']
+        if len(reader) != 1 or reader[0]['timeout_seconds'] != 60 or reader[0]['minimum_tests'] != 89:
+            raise AssertionError('Candidate changed the Reader deadline or test-count gate')
+        if child['inputs_changed']:
+            raise AssertionError('Candidate inputs changed during tests')
+        for name, expected in candidate_hashes.items():
+            if sha256(candidate / name) != expected:
+                raise AssertionError('Candidate execution changed source: ' + name)
+        run.summary['candidate']['source_bytes_unchanged_after_run'] = True
+        if child['status'] != 'passed' and stage['status'] == 'passed':
+            raise AssertionError('Candidate exit status hid a failed stage')
+        run.save()
+    finally:
+        if dependency_link.exists() or dependency_link.is_symlink():
+            if os.name == 'nt':
+                os.rmdir(dependency_link)
+            else:
+                dependency_link.unlink()
+        shutil.rmtree(candidate)
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report-dir", required=True)
     parser.add_argument("--expected-node", required=True)
     parser.add_argument("--expected-python", required=True)
+    parser.add_argument("--candidate-provenance",
+                        help="Validated manifest for a disposable patched copy, never a Git commit")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--diagnose-watchdog", action="store_true",
+                      help="Run an isolated diagnostic-only candidate; preserve baseline results")
     mode.add_argument("--python-only", action="store_true")
     mode.add_argument("--offline-netns", action="store_true")
     mode.add_argument("--netns-child", action="store_true", help=argparse.SUPPRESS)
