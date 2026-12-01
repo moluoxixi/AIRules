@@ -215,12 +215,16 @@ it('projects one Codex skill and updates it without changing project documentati
 it.each(['test_evidence.py', 'test_second_projects.py', 'test_reader.py', 'test_ponytail.py'])('runs the role regressions in %s', (name) => {
   expect(existsSync(path.join(tests, name))).toBe(true)
   const py = python()
+  // The 651-task reader fixture's Windows temporary-tree cleanup can exceed
+  // 60 seconds on hosted runners. Keep the test bounded and retain the
+  // 30-second stack watchdog rather than weakening or skipping its assertions.
+  const timeout = process.platform === 'win32' && name === 'test_reader.py' ? 90_000 : 60_000
   try {
     execFileSync(py.command, [...py.prefix, '-c', regressionRunner, tests, name], {
       cwd: repo,
       env: { ...process.env, PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1' },
       stdio: 'pipe',
-      timeout: 60_000,
+      timeout,
     })
   }
   catch (error) {
@@ -231,4 +235,4 @@ it.each(['test_evidence.py', 'test_second_projects.py', 'test_reader.py', 'test_
       process.stderr.write(output.stderr)
     throw error
   }
-}, 65_000)
+}, process.platform === 'win32' ? 95_000 : 65_000)
