@@ -204,6 +204,7 @@ jobs:
             ${{ runner.temp }}/trellis-acceptance/console-fixture/fixture.json
             ${{ runner.temp }}/trellis-acceptance/AIRules-auto-open-*/result.json
             ${{ runner.temp }}/trellis-acceptance/AIRules-auto-open-*/*.uia.json
+            ${{ runner.temp }}/trellis-acceptance/AIRules-auto-open-*/*.png
             ${{ runner.temp }}/trellis-acceptance/AIRules-auto-open-*/*.log
           if-no-files-found: warn
           retention-days: 14

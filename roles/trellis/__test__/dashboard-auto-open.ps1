@@ -149,7 +149,7 @@ try {
 param([int]$Port, [string]$Marker, [string]$Mode, [int]$Seconds, [string]$Output)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$Result = [ordered]@{ result = 'BLOCKED'; reason = $null; supportedWindows = 0; addressBars = 0; targetUrls = 0; visibleDocuments = 0; markerElements = 0; browserInvocationUrl = $false; projectMarkerVisible = $false; browser = $null; browserVersion = $null }
+$Result = [ordered]@{ result = 'BLOCKED'; reason = $null; supportedWindows = 0; addressBars = 0; targetUrls = 0; visibleDocuments = 0; markerElements = 0; browserInvocationUrl = $false; markerTextMatches = 0; projectMarkerVisible = $false; browser = $null; browserVersion = $null }
 function Is-TestUrl([string]$Value) {
     $Candidate = $Value.Trim()
     if ($Candidate -notmatch '^https?://') { $Candidate = "http://$Candidate" }
@@ -176,15 +176,22 @@ try {
         return $false
     }
     $Deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+    $NextCommandLineProbe = [DateTime]::MinValue
+    $LastBrowserWindow = $null
     do {
         $Browsers = @{}
         Get-Process -Name @('msedge', 'chrome', 'firefox') -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId } | ForEach-Object { $Browsers[$_.Id] = $_ }
         $Windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
         $Result.supportedWindows = 0; $Result.addressBars = 0; $Result.targetUrls = 0; $Result.visibleDocuments = 0; $Result.markerElements = 0
+        if ($Mode -ne 'baseline' -and -not $Result.browserInvocationUrl -and $Browsers.Count -gt 0 -and [DateTime]::UtcNow -ge $NextCommandLineProbe) {
+            $Result.browserInvocationUrl = Has-BrowserInvocationUrl $Browsers
+            $NextCommandLineProbe = [DateTime]::UtcNow.AddSeconds(2)
+        }
         foreach ($Window in $Windows) {
             $BrowserId = $Window.Current.ProcessId
             if (-not $Browsers.ContainsKey($BrowserId) -or $Window.Current.IsOffscreen) { continue }
             $Result.supportedWindows++
+            $LastBrowserWindow = $Window
             $UrlMatched = $false
             foreach ($Edit in $Window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $EditCondition)) {
                 if ($Edit.Current.IsOffscreen) { continue }
@@ -208,6 +215,17 @@ try {
             foreach ($Doc in $Window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $DocCondition)) {
                 if ($Doc.Current.IsOffscreen -or $Doc.Current.BoundingRectangle.IsEmpty) { continue }
                 $Result.visibleDocuments++
+                # Some Chromium accessibility providers expose only a Document
+                # TextPattern, not an individually named heading element.
+                try {
+                    $TextPattern = $null
+                    if ($Doc.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$TextPattern)) {
+                        $DocText = ([System.Windows.Automation.TextPattern]$TextPattern).DocumentRange.GetText(-1)
+                        if ($DocText -and $DocText.Contains($Marker)) {
+                            $Result.markerTextMatches++; $MarkerVisible = $true; break
+                        }
+                    }
+                } catch { } # Do not persist private document text or provider errors.
                 foreach ($Heading in $Doc.FindAll([System.Windows.Automation.TreeScope]::Descendants, $MarkerCondition)) {
                     $Result.markerElements++
                     if ($Heading.Current.IsOffscreen -or $Heading.Current.BoundingRectangle.IsEmpty -or $Heading.Current.BoundingRectangle.Width -le 0 -or $Heading.Current.BoundingRectangle.Height -le 0) { continue }
@@ -219,7 +237,7 @@ try {
                 if ($UrlMatched -or $MarkerVisible) { $Result.result = 'TARGET_ALREADY_OPEN'; break }
                 continue
             }
-            if ($MarkerVisible -and -not $UrlMatched -and (Has-BrowserInvocationUrl $Browsers)) {
+            if ($MarkerVisible -and -not $UrlMatched -and $Result.browserInvocationUrl) {
                 $UrlMatched = $true
                 $Result.browserInvocationUrl = $true
                 $Result.targetUrls++
@@ -242,6 +260,24 @@ try {
         Start-Sleep -Milliseconds 500
     } while ([DateTime]::UtcNow -lt $Deadline)
     if ($Result.result -eq 'BLOCKED' -and $null -eq $Result.reason) { $Result.reason = 'The test URL and visible project heading could not both be observed. Use -Manual; no automatic launch is certified.' }
+    # On disposable CI VMs only, retain the launched browser window pixels
+    # for troubleshooting. Do not capture private local browsing sessions.
+    if ($Mode -eq 'observe' -and $env:GITHUB_ACTIONS -eq 'true' -and $null -ne $LastBrowserWindow) {
+        try {
+            Add-Type -AssemblyName System.Drawing
+            $Rect = $LastBrowserWindow.Current.BoundingRectangle
+            $Width = [Math]::Min(1920, [int]$Rect.Width)
+            $Height = [Math]::Min(1080, [int]$Rect.Height)
+            if ($Width -gt 100 -and $Height -gt 100) {
+                $Bitmap = [System.Drawing.Bitmap]::new($Width, $Height)
+                $Graphics = [System.Drawing.Graphics]::FromImage($Bitmap)
+                try {
+                    $Graphics.CopyFromScreen([System.Drawing.Point]::new([int]$Rect.X, [int]$Rect.Y), [System.Drawing.Point]::Empty, [System.Drawing.Size]::new($Width, $Height))
+                    $Bitmap.Save([IO.Path]::ChangeExtension($Output, '.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+                } finally { $Graphics.Dispose(); $Bitmap.Dispose() }
+            }
+        } catch { } # Diagnostic capture must never affect the gate verdict.
+    }
 } catch {
     $Result.result = 'BLOCKED'; $Result.reason = 'UI Automation is unavailable or a provider could not be inspected. Use -Manual.'
 }
