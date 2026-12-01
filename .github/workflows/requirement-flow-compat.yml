@@ -115,19 +115,6 @@ jobs:
           --expected-node ${{ matrix.node }}
           --expected-python 3.12
 
-      # Investigate the Windows interpreter crash on a disposable source copy.
-      # The original eight-stage gate above still determines the baseline result.
-      # The candidate replaces only stack-diagnostic code and preserves every
-      # assertion, test count, fixture size and original per-stage deadline.
-      - name: Validate the diagnostic-only candidate on native Windows
-        if: ${{ !cancelled() && runner.os == 'Windows' && matrix.node == '20.19.0' }}
-        run: >-
-          python roles/requirement-flow/__test__/run_compat_matrix.py
-          --diagnose-watchdog
-          --report-dir artifacts/reader-compat/watchdog-diagnosis
-          --expected-node 20.19.0
-          --expected-python 3.12
-
       - name: Upload logs and machine-readable compatibility evidence
         if: always()
         uses: actions/upload-artifact@v4
