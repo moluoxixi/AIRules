@@ -37,6 +37,7 @@ VITEST_FILES = [
 PYTHON_SUITES = [
     ("test_evidence.py", 23), ("test_second_projects.py", 6),
     ("test_reader.py", 89), ("test_ponytail.py", 22),
+    ("test_workflow_conflicts.py", 22),
 ]
 
 # Keep the existing 60-second Reader deadline. Emit the same 30-second stack
@@ -555,7 +556,7 @@ class Run:
                  *[str(ORIGINAL / name) for name in VITEST_FILES]],
                 180, kind="vitest", minimum=309, minimum_files=6,
             )
-        # Successful Vitest wrappers suppress Python stderr. Execute all four
+        # Successful Vitest wrappers suppress Python stderr. Execute all five
         # suites directly to retain exact skip identities and enforce the same
         # strict compatibility gate on every platform. Each stays within 60 s.
         for name, minimum in PYTHON_SUITES:

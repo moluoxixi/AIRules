@@ -1,0 +1,221 @@
+import contextlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "skills" / "requirement-flow" / "scripts" / "workflow_conflicts.py"
+SPEC = importlib.util.spec_from_file_location("workflow_conflicts", SCRIPT)
+workflow_conflicts = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(workflow_conflicts)
+
+
+def write(root, name, content):
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def snapshot(root):
+    return {
+        "files": {
+            path.relative_to(root).as_posix(): path.read_bytes()
+            for path in root.rglob("*") if path.is_file() and not path.is_symlink()
+        },
+        "directories": sorted(
+            path.relative_to(root).as_posix()
+            for path in root.rglob("*") if path.is_dir() and not path.is_symlink()
+        ),
+    }
+
+
+class WorkflowConflictScannerTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="airules-workflow-conflicts-")
+        self.project = Path(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_detects_mandatory_legacy_workflow_instruction(self):
+        write(self.project, "AGENTS.md", "每个任务必须先使用 Trellis task start，再按 Plan -> Execute -> Finish 阶段推进。\n")
+        report = workflow_conflicts.scan_project(self.project)
+        findings = [item for item in report["findings"] if item["category"] == "legacy_workflow_instruction"]
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["severity"], "high")
+        self.assertEqual(findings[0]["status"], "declared")
+        self.assertEqual(findings[0]["path"], "AGENTS.md")
+        self.assertEqual(findings[0]["line"], 1)
+
+    def test_detects_registered_codex_hook_without_claiming_runtime_activation(self):
+        hooks = {
+            "hooks": {
+                "SessionStart": [{"hooks": [{"type": "command", "command": "python3 .trellis/scripts/workflow-state.py"}]}]
+            }
+        }
+        write(self.project, ".codex/hooks.json", json.dumps(hooks))
+        report = workflow_conflicts.scan_project(self.project)
+        findings = [item for item in report["findings"] if item["category"] == "legacy_hook_command"]
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["severity"], "high")
+        self.assertEqual(findings[0]["status"], "configured")
+        self.assertEqual(findings[0]["event"], "SessionStart")
+        self.assertFalse(report["runtime_activation_verified"])
+
+    def test_detects_toml_hook_command(self):
+        write(self.project, ".codex/config.toml", "[[hooks.SessionStart]]\ncommand = \"python3 .moluoxixi/scripts/subagent-context.py\"\n")
+        report = workflow_conflicts.scan_project(self.project)
+        findings = [item for item in report["findings"] if item["category"] == "legacy_hook_command"]
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["line"], 2)
+        self.assertIn("subagent-context", findings[0]["evidence"])
+
+    def test_legacy_workflow_file_is_possible_not_confirmed_conflict(self):
+        write(self.project, ".trellis/workflow.md", "# Old workflow\nPlan then Execute then Finish.\n")
+        report = workflow_conflicts.scan_project(self.project)
+        findings = [item for item in report["findings"] if item["category"] == "legacy_workflow_definition"]
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["severity"], "medium")
+        self.assertEqual(findings[0]["status"], "present_unconfirmed")
+
+    def test_detects_legacy_skill_even_when_not_referenced(self):
+        write(self.project, ".agents/skills/trellis-start/SKILL.md", "---\nname: trellis-start\n---\n")
+        report = workflow_conflicts.scan_project(self.project)
+        findings = [item for item in report["findings"] if item["category"] == "legacy_skill_or_agent"]
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["status"], "available_unconfirmed")
+
+    def test_detects_generic_mandatory_phase_gate(self):
+        write(self.project, "AGENTS.md", "Every task must pass through fixed workflow phases before code changes.\n")
+        report = workflow_conflicts.scan_project(self.project)
+        findings = [item for item in report["findings"] if item["category"] == "mandatory_orchestration_instruction"]
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["severity"], "medium")
+
+    def test_does_not_flag_knowledge_hook(self):
+        hooks = {
+            "hooks": {
+                "SessionStart": [{"hooks": [{"type": "command", "command": "python3 .trellis/scripts/knowledge-hook.py"}]}]
+            }
+        }
+        write(self.project, ".codex/hooks.json", json.dumps(hooks))
+        report = workflow_conflicts.scan_project(self.project)
+        self.assertEqual(report["findings"], [])
+
+    def test_does_not_flag_historical_task_logs_or_knowledge(self):
+        write(self.project, ".trellis/tasks/old-task/plan.md", "Every task must use Trellis task start.\n")
+        write(self.project, ".trellis/logs/old.md", "Must use Trellis workflow.\n")
+        write(self.project, ".trellis/knowledge/business.md", "必须按 Trellis 固定阶段审批。\n")
+        write(self.project, ".moluoxixi/tasks/old-task/README.md", "Must create task cards.\n")
+        report = workflow_conflicts.scan_project(self.project)
+        self.assertEqual(report["findings"], [])
+
+    def test_detects_multiline_toml_hook_command_array(self):
+        write(self.project, ".codex/config.toml", "[[hooks.SessionStart]]\ncommand = [\n  \"python3\",\n  \".trellis/scripts/workflow-state.py\"\n]\n")
+        report = workflow_conflicts.scan_project(self.project)
+        findings = [item for item in report["findings"] if item["category"] == "legacy_hook_command"]
+        self.assertEqual(len(findings), 1)
+        self.assertIn("workflow-state", findings[0]["evidence"])
+        self.assertFalse(report["incomplete"])
+
+    def test_does_not_flag_descriptive_readme_reference(self):
+        write(self.project, "README.md", "Trellis was used in the past. The project now uses RF + Ponytail full.\nThis tool helps migrate from old Trellis / Moluoxixi workflows.\n")
+        report = workflow_conflicts.scan_project(self.project)
+        self.assertEqual(report["findings"], [])
+
+    def test_ignores_code_fence_examples(self):
+        write(self.project, "AGENTS.md", "Example only:\n```text\nMust use Trellis task start.\n```\n")
+        report = workflow_conflicts.scan_project(self.project)
+        self.assertEqual(report["findings"], [])
+
+    def test_ignores_explicitly_disabled_legacy_instruction(self):
+        write(self.project, "AGENTS.md", "Do not use Trellis task start; the old workflow is disabled.\n")
+        report = workflow_conflicts.scan_project(self.project)
+        self.assertEqual(report["findings"], [])
+
+    def test_reports_invalid_hooks_json_as_incomplete(self):
+        write(self.project, ".codex/hooks.json", "{ invalid json")
+        report = workflow_conflicts.scan_project(self.project)
+        self.assertTrue(report["incomplete"])
+        self.assertEqual(report["findings"], [])
+        self.assertEqual(report["warnings"][0]["path"], ".codex/hooks.json")
+
+    def test_redacts_command_secrets_from_evidence(self):
+        hooks = {
+            "hooks": {
+                "SessionStart": [{"hooks": [{"type": "command", "command": "python .trellis/workflow-state.py TOKEN=do-not-print"}]}]
+            }
+        }
+        write(self.project, ".codex/hooks.json", json.dumps(hooks))
+        report = workflow_conflicts.scan_project(self.project)
+        evidence = report["findings"][0]["evidence"]
+        self.assertNotIn("do-not-print", evidence)
+        self.assertIn("<redacted>", evidence)
+
+    def test_scanning_does_not_change_project_files_or_create_outputs(self):
+        write(self.project, "AGENTS.md", "Must use Trellis task start.\n")
+        write(self.project, ".trellis/tasks/old.md", "historical\n")
+        before = snapshot(self.project)
+        workflow_conflicts.scan_project(self.project)
+        after = snapshot(self.project)
+        self.assertEqual(after, before)
+
+    def test_refuses_to_read_explicit_candidate_through_symlink_parent(self):
+        outside = Path(self.temp.name).parent / (Path(self.temp.name).name + "-outside")
+        outside.mkdir(exist_ok=True)
+        try:
+            write(outside, "hooks.json", json.dumps({"hooks": {"SessionStart": [{"command": "python .trellis/workflow-state.py"}]}}))
+            try:
+                (self.project / ".codex").symlink_to(outside, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks are unavailable on this platform")
+            report = workflow_conflicts.scan_project(self.project)
+            self.assertTrue(report["incomplete"])
+            self.assertEqual(report["findings"], [])
+        finally:
+            for path in outside.rglob("*"):
+                if path.is_file():
+                    path.unlink()
+            outside.rmdir()
+
+    def test_cli_exit_code_distinguishes_conflicts(self):
+        write(self.project, ".trellis/workflow.md", "# legacy\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = workflow_conflicts.main(["--project", str(self.project), "--format", "json"])
+        self.assertEqual(result, 1)
+
+
+    def test_ignores_commented_toml_hook_command(self):
+        write(self.project, ".codex/config.toml", "[[hooks.SessionStart]]\n# command = 'python .trellis/scripts/workflow-state.py'\nmatcher = 'all' # command = 'trellis task start'\n")
+        report = workflow_conflicts.scan_project(self.project)
+        self.assertEqual(report["findings"], [])
+        self.assertFalse(report["incomplete"])
+
+    def test_detects_codex_toml_agent_definition(self):
+        write(self.project, ".codex/agents/trellis-implement.toml", 'name = "trellis-implement"\n')
+        report = workflow_conflicts.scan_project(self.project)
+        self.assertEqual(len([item for item in report["findings"] if item["category"] == "legacy_skill_or_agent"]), 1)
+
+    def test_preserves_line_number_after_markdown_comment(self):
+        write(self.project, "AGENTS.md", "<!-- hidden\nMust use Trellis task start.\n-->\nMust use Trellis task start.\n")
+        report = workflow_conflicts.scan_project(self.project)
+        self.assertEqual([item["line"] for item in report["findings"]], [4])
+
+    def test_invalid_utf8_is_incomplete(self):
+        (self.project / "AGENTS.md").write_bytes(b"\xff")
+        report = workflow_conflicts.scan_project(self.project)
+        self.assertTrue(report["incomplete"])
+        self.assertEqual(report["scanned_files"], 0)
+
+    def test_discovers_suffixless_cursor_rules(self):
+        write(self.project, ".cursorrules", "Must use Trellis task start.\n")
+        report = workflow_conflicts.scan_project(self.project)
+        self.assertEqual([item["path"] for item in report["findings"]], [".cursorrules"])
+
+
+if __name__ == "__main__":
+    unittest.main()
