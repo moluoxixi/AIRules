@@ -99,22 +99,37 @@ pwsh -NoProfile -File roles/trellis/__test__/dashboard-auto-open.ps1 -RepoRoot .
 
 CI 通过 `-EvidenceParent` 将独立的 `result.json`、UIA 观察结果、进程日志和安装日志上传为工件，方便追查。`PASS_MANUAL` 不能在 CI 中使用；CI 必须取得 `PASS`。
 
-## 本轮结果与参考
+## 最新验收回执（2026-12-01，PR #21）
 
-本补丁基于 `d50728ac1586cf694f9041a72c65d017e670cbd8`。本轮真实页面测试是在 Linux、Node v24.22.3、Playwright 1.62.1、Chromium 158.0.8127.0 执行，8 个检查通过。原生 Windows 的新增测试和桌面默认浏览器测试尚未执行；PowerShell 只做了语法解析与代码复核。
+PR #21 已于 2026-12-01 合并到 `main`，合并提交为 `77cb68b236aa1012c28c2c3bb93feb27ac4a36b1`。早期版本中关于 Windows 原生测试和桌面自动打开的待验收说明已过期；PR #21 合入后，这两项均已取得实际 Windows CI PASS 回执，当前结论以本节为准。
 
-本轮环境的 Playwright 浏览器下载受到限制，实际浏览器来自临时安装的 `@sparticuz/chromium@158.0.0`；源码通过通用 `--browser-executable` / `--browser-arg` 支持指定浏览器，并如实记录版本。没有把该 Linux 结果写成 Windows 结果。
+**结论：三项验收全部通过。** 证据来自 GitHub Actions run [46556731289](https://github.com/moluoxixi/AIRules/actions/runs/46556731289)，其中 Windows 验收 job [142333587645](https://github.com/moluoxixi/AIRules/actions/runs/46556731289/job/142333587645) 的浏览器、Ctrl+C、默认浏览器自动打开步骤均为 `success`；该次 CI 共 9/9 个 job 成功。
 
-来源：
+| 验收项 | 结果 | 实际回执 |
+| --- | --- | --- |
+| 真实浏览器页面与导航 | **PASS** | 原生 Windows runner；Playwright 1.62.1、Chromium Headless Shell 151.0.7922.34；8/8 项检查通过，覆盖真实包启动、页面渲染、任务/PRD、规范搜索、工作区和历史导航、查看不改写项目文件、状态更新与深链接重载，以及浏览器/网络错误检查。 |
+| Windows Ctrl+C 与端口释放 | **PASS** | Windows Server 2025（build 10.0.26100）、Node.js 22.23.5、Python 3.12.10；通过真实 `GenerateConsoleCtrlEvent(CTRL_C_EVENT)` 发送控制台事件。Launcher 与已观察到的后代全部退出，IPv4/IPv6 均无监听，同一 IPv4 端口独占重新绑定成功；`forcedCleanup=false`。 |
+| 系统默认浏览器自动打开 | **PASS** | Windows Server 2025（build 10.0.26100）、PowerShell 7.6.10；启动时未传 `--no-open`，未手动打开 URL。UI Automation 观察到 Microsoft Edge 158.0.4370.33、地址栏目标 URL 匹配、可见网页文档及本次唯一项目标记文本，`projectMarkerVisible=true`。启动前基线为 `NO_VISIBLE_TARGET`。 |
 
-- [PR #19](https://github.com/moluoxixi/AIRules/pull/19)
-- [指定 Windows Job 141948143740](https://github.com/moluoxixi/AIRules/actions/runs/46447266945/job/141948143740)
-- [后续 main Windows Job 141958011998](https://github.com/moluoxixi/AIRules/actions/runs/46450113456/job/141958011998)
+### 回执边界
+
+- 浏览器测试证明 Chromium 中的实际页面渲染与交互；它不是对所有用户浏览器版本的覆盖。
+- Ctrl+C 测试验证 Windows 控制台事件和进程/端口退出结果，不验证不同终端软件的物理键盘快捷键映射；轮询只能覆盖已观察到的进程后代。
+- 默认浏览器测试在 GitHub-hosted 一次性 Windows 桌面上通过，实际打开的是该 runner 的系统默认 Edge。它不等于已在用户自己的 Windows 电脑上复验。
+- 默认浏览器脚本结束时会清理本次测试服务进程；该清理不是 Ctrl+C 证据。回执记录清理无错误（`errors=[]`），浏览器进程未被终止。
+- GitHub-hosted runner 为跳过 Edge 首次运行向导，在一次性 VM 的当前用户范围设置了 `HideFirstRunExperience=1`。这不修改默认浏览器关联，也不代表测试覆盖了用户首次配置 Edge 的向导流程；详见下节。
+
+### CI 证据工件
+
+- [PR #21](https://github.com/moluoxixi/AIRules/pull/21)
+- [CI run 46556731289](https://github.com/moluoxixi/AIRules/actions/runs/46556731289)
+- [Windows 验收 job 142333587645](https://github.com/moluoxixi/AIRules/actions/runs/46556731289/job/142333587645)
+- [合并提交 77cb68b](https://github.com/moluoxixi/AIRules/commit/77cb68b236aa1012c28c2c3bb93feb27ac4a36b1)
+- 工件：`trellis-dashboard-acceptance-46556731289-1`（Artifact ID `15443247877`），SHA-256：`080c319aa9eec30df87dcbaad4fc6525ad6a23256ce2245a002cb62664e51bb3`；GitHub 保留至 2026-12-15。
 - [Windows GenerateConsoleCtrlEvent 规则](https://learn.microsoft.com/en-us/windows/console/generateconsolectrlevent)
 - [Windows 进程创建标志](https://learn.microsoft.com/en-us/windows/win32/procthread/process-creation-flags)
 
 Ctrl+C 不能通过非零 process group ID 定向发送，`CREATE_NEW_PROCESS_GROUP` 还会改变 Ctrl+C 行为；因此测试使用独立新 console，辅助进程附着后发送 `CTRL_C_EVENT(0, 0)`。这些 API 的投递成功不等于进程已经退出，后续退出和端口断言仍不可省略。
-
 
 ### GitHub 托管 Windows 测试机的 Edge 首次运行界面
 
