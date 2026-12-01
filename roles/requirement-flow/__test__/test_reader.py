@@ -17,16 +17,151 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlsplit
-from urllib.request import build_opener, ProxyHandler, Request
+from urllib.request import (HTTPDefaultErrorHandler, HTTPErrorProcessor, HTTPHandler,
+                            HTTPRedirectHandler, OpenerDirector, ProxyHandler,
+                            Request, UnknownHandler)
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "skills/requirement-flow/scripts/reader.py"
 PREPARE_EXAMPLE = Path(__file__).resolve().parent / "prepare_reader_example.py"
-READER_RUNNER = """import faulthandler, runpy, sys
-faulthandler.dump_traceback_later(5)
-script = sys.argv.pop(1)
-runpy.run_path(script, run_name="__main__")
-"""
+READER_RUNNER = r'''import os as _rf_os
+import sys as _rf_sys
+import threading as _rf_threading
+import traceback as _rf_traceback
+
+
+class _RFStackWatchdog:
+    def __init__(self, interval, repeat=False):
+        if interval <= 0:
+            raise ValueError("watchdog interval must be positive")
+        gil_enabled = getattr(_rf_sys, "_is_gil_enabled", None)
+        if gil_enabled is not None and not gil_enabled():
+            raise RuntimeError("This diagnostic candidate requires the GIL")
+        self.interval = interval
+        self.repeat = repeat
+        self.stopped = _rf_threading.Event()
+        self.failure = None
+        self.output = _rf_sys.stderr
+        self.thread = _rf_threading.Thread(
+            target=self._run, name="rf-python-stack-watchdog", daemon=True)
+
+    def start(self):
+        self.thread.start()
+        return self
+
+    def _snapshot(self):
+        # Retain real frame objects while copying immutable metadata. Never
+        # touch f_locals, retain an exception, or clear another thread's frame.
+        frames = None
+        frame = code = None
+        snapshots = []
+        try:
+            frames = _rf_sys._current_frames()
+            identifiers = [key for key in sorted(frames)
+                           if key != _rf_threading.get_ident()]
+            for identifier in identifiers[:100]:
+                frame = frames[identifier]
+                stack = []
+                while frame is not None and len(stack) < 100:
+                    code = frame.f_code
+                    stack.append((code.co_filename[:500], frame.f_lineno,
+                                  code.co_name[:500], ""))
+                    frame = frame.f_back
+                snapshots.append((identifier, stack, frame is not None))
+            return snapshots, max(0, len(identifiers) - 100)
+        finally:
+            # Drop *all* strong frame references before formatting or writing.
+            # In particular, the dictionary also contains this function's frame.
+            frame = code = None
+            if frames is not None:
+                frames.clear()
+            frames = None
+
+    def _dump(self):
+        snapshots, omitted = self._snapshot()
+        lines = ["RF_WATCHDOG_STACKS interval_seconds=" + str(self.interval)
+                 + " threads=" + str(len(snapshots)) + "\n"]
+        for identifier, stack, truncated in snapshots:
+            lines.append("Thread 0x%x (most recent call last):\n" % identifier)
+            # An explicit empty source line prevents linecache/file reads.
+            summary = _rf_traceback.StackSummary.from_list(reversed(stack))
+            lines.extend(summary.format())
+            if truncated:
+                lines.append("  [older frames omitted after 100 frames]\n")
+        if omitted:
+            lines.append("[" + str(omitted) + " additional threads omitted]\n")
+        self.output.write("".join(lines))
+        self.output.flush()
+
+    def _run(self):
+        try:
+            while not self.stopped.wait(self.interval):
+                self._dump()
+                if not self.repeat:
+                    return
+        except BaseException as error:
+            # Save strings only: saving the exception would retain its frames.
+            self.failure = type(error).__name__ + ": " + str(error)
+            self.stopped.set()
+            try:
+                _rf_os.write(2, ("RF_WATCHDOG_ERROR " + self.failure + "\n")
+                             .encode("utf-8", errors="backslashreplace"))
+            except OSError:
+                pass  # close() still makes this diagnostic failure nonzero.
+
+    def close(self):
+        self.stopped.set()
+        # This wait is inside the unchanged external 60-second deadline.
+        self.thread.join(timeout=1.0)
+        if self.thread.is_alive():
+            raise RuntimeError("RF_WATCHDOG_ERROR watchdog did not stop within 1 second")
+        if self.failure is not None:
+            raise RuntimeError("RF_WATCHDOG_ERROR " + self.failure)
+
+import runpy, sys
+_rf_watchdog = _RFStackWatchdog(5).start()
+try:
+    script = sys.argv.pop(1)
+    runpy.run_path(script, run_name='__main__')
+finally:
+    _rf_watchdog.close()
+'''
+
+
+
+class _LoopbackHTTPHandler(HTTPHandler):
+    """Exercise real loopback HTTP without contacting external hosts."""
+
+    def http_open(self, request):
+        if urlsplit(request.full_url).hostname not in ("127.0.0.1", "::1", "localhost"):
+            raise ValueError("Reader test requests must stay on loopback HTTP")
+        return super().http_open(request)
+
+
+def local_http_opener():
+    """Preserve standard HTTP status/redirect handling without Windows TLS store scans."""
+    opener = OpenerDirector()
+    for handler in (ProxyHandler({}), UnknownHandler(), _LoopbackHTTPHandler(),
+                    HTTPDefaultErrorHandler(), HTTPRedirectHandler(),
+                    HTTPErrorProcessor()):
+        opener.add_handler(handler)
+    return opener
+
+
+class LoopbackHTTPTest(unittest.TestCase):
+    def test_reader_http_client_skips_tls_store_without_weakening_http_errors(self):
+        # HTTPS handlers load the entire Windows certificate store, even when
+        # no HTTPS URL is requested. The reader tests only local HTTP.
+        with patch("ssl.create_default_context",
+                   side_effect=AssertionError("test client must not load TLS certificates")):
+            opener = local_http_opener()
+        self.assertFalse(any(hasattr(handler, "https_open") for handler in opener.handlers))
+        with self.assertRaisesRegex(ValueError, "loopback HTTP"):
+            opener.open("http://example.invalid/")
+        from urllib.error import URLError
+        with self.assertRaises(URLError):
+            opener.open("https://127.0.0.1/")
+
 
 
 class ReaderTest(unittest.TestCase):
@@ -63,7 +198,7 @@ class ReaderTest(unittest.TestCase):
         self.write("src/never.py", "NOT_A_REAL_REFERENCE = True\n")
         self.write("src/unrelated.py", "UNRELATED = True\n")
         self.write(".env", "FIXTURE_ONLY_DO_NOT_RENDER\n")
-        self.opener = build_opener(ProxyHandler({}))
+        self.opener = local_http_opener()
         self.start_server()
 
     def start_server(self, entry="docs/business/index.md", tasks=None):
@@ -1073,7 +1208,7 @@ class ReaderServerTest(unittest.TestCase):
             with module.create_server(reader, 0) as server:
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
-                opener = build_opener(ProxyHandler({}))
+                opener = local_http_opener()
 
                 def get(target):
                     try:
@@ -1174,7 +1309,7 @@ class ReaderServerTest(unittest.TestCase):
             with module.create_server(reader, 0) as server:
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
-                opener = build_opener(ProxyHandler({}))
+                opener = local_http_opener()
 
                 def get(route):
                     try:
@@ -1468,7 +1603,7 @@ class ReaderServerTest(unittest.TestCase):
                 with module.create_server(reader, 0) as server:
                     thread = threading.Thread(target=server.serve_forever, daemon=True)
                     thread.start()
-                    opener = build_opener(ProxyHandler({}))
+                    opener = local_http_opener()
                     try:
                         for name in targets:
                             try:
@@ -2010,7 +2145,7 @@ class ReaderServerTest(unittest.TestCase):
             with module.create_server(reader, 0) as server:
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
-                opener = build_opener(ProxyHandler({}))
+                opener = local_http_opener()
                 try:
                     for route in routes:
                         with self.subTest(route=route, state="limited"):
@@ -2064,7 +2199,7 @@ class ReaderServerTest(unittest.TestCase):
                 model_sha = hashlib.sha256((project / model).read_bytes()).hexdigest()
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
-                opener = build_opener(ProxyHandler({}))
+                opener = local_http_opener()
 
                 def get(route):
                     try:
@@ -2147,7 +2282,7 @@ class ReaderServerTest(unittest.TestCase):
             with module.create_server(reader, 0) as server:
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
-                opener = build_opener(ProxyHandler({}))
+                opener = local_http_opener()
 
                 def get(route):
                     try:
@@ -3189,7 +3324,7 @@ class ReaderServerTest(unittest.TestCase):
                     worker = threading.Thread(target=server.serve_forever, daemon=True)
                     worker.start()
                     try:
-                        opener = build_opener(ProxyHandler({}))
+                        opener = local_http_opener()
                         with opener.open(f"http://127.0.0.1:{server.server_port}/api/catalog", timeout=5) as response:
                             self.assertEqual(response.status, 200)
                             self.assertEqual(json.load(response)["entry"], "docs/business/index.md")
