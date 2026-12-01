@@ -114,3 +114,8 @@ CI 通过 `-EvidenceParent` 将独立的 `result.json`、UIA 观察结果、进�
 - [Windows 进程创建标志](https://learn.microsoft.com/en-us/windows/win32/procthread/process-creation-flags)
 
 Ctrl+C 不能通过非零 process group ID 定向发送，`CREATE_NEW_PROCESS_GROUP` 还会改变 Ctrl+C 行为；因此测试使用独立新 console，辅助进程附着后发送 `CTRL_C_EVENT(0, 0)`。这些 API 的投递成功不等于进程已经退出，后续退出和端口断言仍不可省略。
+
+
+### GitHub 托管 Windows 测试机的 Edge 首次运行界面
+
+原生 Windows CI 已证明默认 Edge 进程收到本次唯一的 `http://localhost:<port>`，但空白用户配置会先显示“Make Microsoft Edge your own”首次运行向导，盖住页面。为让默认浏览器打开功能可重复自动验收，CI 在 **GitHub-hosted 一次性虚拟机** 的当前用户范围内设置 Microsoft Edge 官方策略 `HKCU:\\Software\\Policies\\Microsoft\\Edge / HideFirstRunExperience=1`，跳过该首次运行向导。此策略不改变 Windows 默认浏览器关联、不指定额外浏览器，也不影响 AIRules 安装用户。CI 仍必须观察到真实 Edge 的正确 URL 与唯一项目标题才会 PASS；仅看到 Edge 欢迎页不会通过。该 CI 不宣称覆盖首次打开完全未配置的 Edge 向导操作。微软文档：https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/hidefirstrunexperience

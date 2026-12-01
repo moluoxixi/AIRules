@@ -180,6 +180,22 @@ jobs:
           python roles/trellis/__test__/dashboard-console-acceptance.py --project $Fixture.project --launcher $Fixture.launcher --node (Get-Command node.exe).Source --output "$env:RUNNER_TEMP/trellis-acceptance/console/result.json"
           exit $LASTEXITCODE
 
+      - name: Disable Edge first-run onboarding on disposable Windows CI VM
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+            throw 'This setup may run only on an ephemeral GitHub-hosted Windows VM.'
+          }
+          # Edge's first-launch wizard obscures the requested localhost page.
+          # This does not change the OS default browser or open any URL.
+          $Policy = 'HKCU:\Software\Policies\Microsoft\Edge'
+          New-Item -Path $Policy -Force | Out-Null
+          New-ItemProperty -Path $Policy -Name HideFirstRunExperience -PropertyType DWord -Value 1 -Force | Out-Null
+          if ((Get-ItemProperty -Path $Policy -Name HideFirstRunExperience).HideFirstRunExperience -ne 1) {
+            throw 'Edge first-run policy was not applied.'
+          }
+
       - name: Verify default browser opens automatically on a real desktop
         if: ${{ !cancelled() }}
         timeout-minutes: 5
