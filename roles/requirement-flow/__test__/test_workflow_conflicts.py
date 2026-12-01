@@ -217,5 +217,106 @@ class WorkflowConflictScannerTest(unittest.TestCase):
         self.assertEqual([item["path"] for item in report["findings"]], [".cursorrules"])
 
 
+    def test_unrelated_negation_does_not_hide_legacy_directive(self):
+        cases = (
+            "Always use Trellis task start; do not skip verification.",
+            "Do not skip verification; always use Trellis task start.",
+            "Always use Trellis task start and do not skip verification.",
+            "Do not skip verification, always use Trellis task start.",
+            "Always use Trellis task start without skipping verification.",
+            "必须使用 Trellis task start，不要跳过验证。",
+            "不要跳过验证，但必须使用 Trellis task start。",
+        )
+        for text in cases:
+            with self.subTest(text=text):
+                write(self.project, "AGENTS.md", text + "\n")
+                report = workflow_conflicts.scan_project(self.project)
+                self.assertFalse(report["incomplete"])
+                self.assertEqual([(item["category"], item["severity"], item["line"])
+                                  for item in report["findings"]],
+                                 [("legacy_workflow_instruction", "high", 1)])
+
+    def test_negative_legacy_directive_does_not_borrow_unrelated_positive_words(self):
+        for text in ("Do not use Trellis task start; always run verification.",
+                     "Never use Trellis task start or Moluoxixi task start.",
+                     "不要使用 Trellis task start，但必须验证业务结果。"):
+            with self.subTest(text=text):
+                write(self.project, "AGENTS.md", text + "\n")
+                report = workflow_conflicts.scan_project(self.project)
+                self.assertFalse(report["incomplete"])
+                self.assertEqual(report["findings"], [])
+
+    def test_compact_json_preserves_distinct_commands_for_one_event(self):
+        commands = ["python .trellis/scripts/workflow-state.py",
+                    "python .trellis/scripts/subagent-context.py"]
+        write(self.project, ".codex/hooks.json", json.dumps({"hooks": {"SessionStart": [
+            {"hooks": [{"command": command} for command in commands]}
+        ]}}, separators=(",", ":")))
+        report = workflow_conflicts.scan_project(self.project)
+        self.assertFalse(report["incomplete"])
+        self.assertEqual([item["evidence"] for item in report["findings"]],
+                         ["command = " + command for command in commands])
+        self.assertEqual([item["line"] for item in report["findings"]], [1, 1])
+        self.assertEqual([item["json_pointer"] for item in report["findings"]],
+                         ["/hooks/SessionStart/0/hooks/0/command", "/hooks/SessionStart/0/hooks/1/command"])
+        for item in report["findings"]:
+            self.assertIn(item["json_pointer"], workflow_conflicts.render_text(report))
+
+    def test_identical_commands_at_different_json_entries_are_not_deduplicated(self):
+        command = "python .trellis/scripts/workflow-state.py"
+        write(self.project, ".codex/hooks.json", json.dumps({"SessionStart": [
+            {"command": command}, {"command": command}
+        ]}))
+        report = workflow_conflicts.scan_project(self.project)
+        self.assertEqual(len(report["findings"]), 2)
+        self.assertEqual([item["json_pointer"] for item in report["findings"]],
+                         ["/SessionStart/0/command", "/SessionStart/1/command"])
+
+    def test_json_array_and_escaped_commands_with_unknown_line_remain_distinct(self):
+        write(self.project, ".codex/hooks.json", json.dumps({"hooks": {"SessionStart": [
+            {"command": ["python", ".trellis/scripts/workflow-state.py"]},
+            {"command": r"python .trellis\scripts\subagent-context.py"}
+        ]}}))
+        report = workflow_conflicts.scan_project(self.project)
+        self.assertFalse(report["incomplete"])
+        self.assertEqual(len(report["findings"]), 2)
+        self.assertEqual([item["line"] for item in report["findings"]], [None, None])
+        self.assertEqual([item["json_pointer"] for item in report["findings"]],
+                         ["/hooks/SessionStart/0/command", "/hooks/SessionStart/1/command"])
+
+    def test_multiline_toml_array_ignores_commented_legacy_arguments(self):
+        write(self.project, ".codex/config.toml", '[[hooks.SessionStart]]\ncommand = [\n'
+              '  "python3", # ".trellis/scripts/subagent-context.py"\n'
+              '  # ".trellis/scripts/workflow-state.py",\n  "unrelated.py",\n]\n')
+        report = workflow_conflicts.scan_project(self.project)
+        self.assertFalse(report["incomplete"])
+        self.assertEqual(report["findings"], [])
+
+    def test_toml_commented_closing_bracket_cannot_hide_active_command(self):
+        write(self.project, ".codex/config.toml", '[[hooks.SessionStart]]\ncommand = [\n'
+              '  "python3", # ]\n  ".trellis/scripts/workflow-state.py",\n]\n')
+        report = workflow_conflicts.scan_project(self.project)
+        self.assertFalse(report["incomplete"])
+        self.assertEqual(len(report["findings"]), 1)
+        self.assertIn("workflow-state.py", report["findings"][0]["evidence"])
+        self.assertEqual(report["findings"][0]["line"], 2)
+
+    def test_toml_hash_bracket_and_escaped_quote_inside_strings_remain_literal(self):
+        cases = (
+            ('command = ["python3", ".trellis/scripts/workflow-state.py", "#tag]", "a\\\"#b"] # "ignored"',
+             'command = python3 .trellis/scripts/workflow-state.py #tag] a"#b'),
+            ("command = ['python3', '.trellis/scripts/workflow-state.py', '#tag]'] # 'ignored'",
+             'command = python3 .trellis/scripts/workflow-state.py #tag]'),
+            ('command = "python3 .trellis/scripts/workflow-state.py #tag" # "ignored"',
+             'command = python3 .trellis/scripts/workflow-state.py #tag'),
+        )
+        for setting, evidence in cases:
+            with self.subTest(setting=setting):
+                write(self.project, ".codex/config.toml", "[[hooks.SessionStart]]\n" + setting + "\n")
+                report = workflow_conflicts.scan_project(self.project)
+                self.assertFalse(report["incomplete"])
+                self.assertEqual([item["evidence"] for item in report["findings"]], [evidence])
+
+
 if __name__ == "__main__":
     unittest.main()

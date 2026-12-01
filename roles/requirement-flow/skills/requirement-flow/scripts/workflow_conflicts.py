@@ -269,7 +269,24 @@ def markdown_visible_lines(content):
             yield number, raw
 
 
+# Split independent directives, not path dots or shared lists of negated objects.
+CLAUSE_BOUNDARY_RE = re.compile(
+    r"(?i)[;；。！？!?]|\.(?=\s|$)|\b(?:but|however|yet)\b|(?<!不)(?:但是|但)(?=必须|应|请|不要|不得|不再|始终|一律)"
+    r"|(?:[,，]\s*|\b(?:and|then|while)\s+|并且|同时|然后)(?=(?:\b(?:always|must|required|never|do not|don't|no longer|avoid|please)\b|必须|始终|一律|不要|不得|不再|无需|不需要|禁止|请使用))"
+    r"|(?=\bwithout\b)"
+)
+
+
 def classify_instruction_line(path, kind, line):
+    # Negation applies to its own clause. Do not combine unrelated positive
+    # words and legacy mentions across clauses into a new instruction either.
+    matches = [classify_instruction_clause(clause) for clause in CLAUSE_BOUNDARY_RE.split(line)]
+    return max((match for match in matches if match), key=lambda match: (
+        match["severity"] == "high", match["category"] == "legacy_workflow_instruction"
+    ), default=None)
+
+
+def classify_instruction_clause(line):
     if NEGATION_RE.search(line):
         return None
     legacy_entry = bool(LEGACY_ENTRY_RE.search(line))
@@ -333,64 +350,95 @@ def hook_event(trail):
     return "未识别事件"
 
 
+TOML_STRING_PATTERN = r"\"(?:\\.|[^\"\\\r\n])*\"|'[^'\r\n]*'"
+TOML_STRING_RE = re.compile(TOML_STRING_PATTERN)
+TOML_ARRAY_RE = re.compile(
+    r"\[\s*(?:(?:" + TOML_STRING_PATTERN + r")(?:\s*,\s*(?:" + TOML_STRING_PATTERN + r"))*\s*,?\s*)?\]"
+)
+
+
+def toml_code_line(line):
+    """Return comment-free code and structural characters outside ordinary strings."""
+    quote = None
+    escaped = False
+    outside = []
+    for index, char in enumerate(line):
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif quote == '"' and char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char == "#":
+            return line[:index], "".join(outside)
+        elif char in ('"', "'"):
+            quote = char
+        else:
+            outside.append(char)
+    return line, "".join(outside)
+
+
+def toml_string_value(raw):
+    if raw.startswith('"'):
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return raw[1:-1]
+    return raw[1:-1]
+
+
 def toml_hook_commands(content):
     lines = content.splitlines()
     section = ""
     index = 0
     while index < len(lines):
-        line = lines[index]
+        line, outside = toml_code_line(lines[index])
         stripped = line.strip()
-        if stripped.startswith("#"):
-            index += 1
-            continue
-        if stripped.startswith("[") and "]" in stripped:
+        if stripped.startswith("[") and "]" in outside:
             section = stripped.split("]", 1)[0].casefold()
         if "hook" not in section:
             index += 1
             continue
-        match = re.search(r"(?i)^\s*command\s*=\s*(\"(?:\\.|[^\"])*\"|'[^']*'|\[[^\]]*\])", line)
+        match = re.match(r"(?i)^\s*command\s*=\s*(.*)$", line)
         if not match:
-            if re.search(r"(?i)^\s*command\s*=\s*\[", line) and "]" not in line:
-                start_line = index + 1
-                combined = line
-                while index + 1 < len(lines) and "]" not in combined:
-                    index += 1
-                    combined += " " + lines[index]
-                if "]" not in combined:
-                    yield start_line, "", section, "多行 command 数组未闭合，无法安全解析"
-                    index += 1
-                    continue
-                match = re.search(r"(?i)^\s*command\s*=\s*(\[[^\]]*\])", combined)
-                if not match:
-                    yield start_line, "", section, "多行 command 数组无法解析"
-                    index += 1
-                    continue
-                raw = match.group(1)
-                values = re.findall(r"\"((?:\\.|[^\"])*)\"|'([^']*)'", raw)
-                command = " ".join(first or second for first, second in values)
-                if command:
-                    yield start_line, command, section, None
-                index += 1
-                continue
             index += 1
             continue
-        raw = match.group(1)
-        if raw.startswith('"'):
-            try:
-                command = json.loads(raw)
-            except ValueError:
-                command = raw[1:-1]
-        elif raw.startswith("'"):
-            command = raw[1:-1]
+        start_line = index + 1
+        raw = match.group(1).strip()
+        if raw.startswith("["):
+            fragments = [raw]
+            while "]" not in outside and index + 1 < len(lines):
+                index += 1
+                code, outside = toml_code_line(lines[index])
+                fragments.append(code)
+            if "]" not in outside:
+                yield start_line, "", section, "多行 command 数组未闭合，无法安全解析"
+                index += 1
+                continue
+            raw = " ".join(fragments).strip()
+            if not TOML_ARRAY_RE.fullmatch(raw):
+                yield start_line, "", section, "command 数组不是受支持的字符串数组，无法安全解析"
+                index += 1
+                continue
+            command = " ".join(toml_string_value(value.group(0)) for value in TOML_STRING_RE.finditer(raw))
+        elif TOML_STRING_RE.fullmatch(raw):
+            command = toml_string_value(raw)
         else:
-            values = re.findall(r"\"((?:\\.|[^\"])*)\"|'([^']*)'", raw)
-            command = " ".join(first or second for first, second in values)
+            yield start_line, "", section, "command 不是受支持的字符串或数组，无法安全解析"
+            index += 1
+            continue
         if command:
-            yield index + 1, command, section, None
+            yield start_line, command, section, None
         index += 1
 
 
-def add_finding(report, *, path, line=None, severity, status, category, evidence, reason, next_step, event=None):
+def json_pointer(trail):
+    return "".join("/" + part.replace("~", "~0").replace("/", "~1") for part in trail)
+
+
+def add_finding(report, *, path, line=None, severity, status, category, evidence, reason, next_step, event=None,
+                pointer=None):
     finding = {
         "path": path,
         "line": line,
@@ -403,6 +451,8 @@ def add_finding(report, *, path, line=None, severity, status, category, evidence
     }
     if event:
         finding["event"] = event
+    if pointer is not None:
+        finding["json_pointer"] = pointer
     report["findings"].append(finding)
 
 
@@ -436,19 +486,20 @@ def scan_project(project):
                 add_warning(report, relpath, "hooks.json 不是有效 JSON：" + str(error))
                 continue
             hook_data = parsed.get("hooks") if isinstance(parsed, dict) else None
+            trail_prefix = ("hooks",) if hook_data is not None else ()
             if hook_data is None and isinstance(parsed, dict):
                 hook_keys = {str(key).casefold() for key in parsed}
                 if hook_keys.intersection({"sessionstart", "userpromptsubmit", "pretooluse", "posttooluse", "subagentstart"}):
                     hook_data = parsed
-            for command, trail in iter_json_commands(hook_data if hook_data is not None else {}):
+            for command, trail in iter_json_commands(hook_data if hook_data is not None else {}, trail_prefix):
                 if hook_command_conflict(command):
                     add_finding(
-                        report, path=relpath, line=content[:content.find(command)].count("\n") + 1 if command in content else None,
+                        report, path=relpath, line=content[:content.find(command)].count("\n") + 1 if content.count(command) == 1 else None,
                         severity="high", status="configured", category="legacy_hook_command",
                         evidence="command = " + command,
                         reason="Codex 项目 Hook 配置了旧工作流脚本或命令；对应事件触发时可能自动注入/执行旧编排。静态扫描不能证明当前会话已加载该配置。",
                         next_step="核对该 Hook 的事件、命令和目标文件；只处理冲突的旧 Hook 条目，保留 Ponytail、知识库及其他无关 Hook。",
-                        event=hook_event(trail),
+                        event=hook_event(trail), pointer=json_pointer(trail),
                     )
             continue
 
@@ -494,13 +545,14 @@ def scan_project(project):
                     **classification,
                 )
 
-    # Deterministic order and duplicate suppression for repeated references on the same line.
+    # Keep each JSON hook entry, even when its line, event or redacted evidence is identical.
     seen = set()
     findings = []
     for finding in sorted(report["findings"], key=lambda item: (
         item["path"], item.get("line") or 0, item["category"], item.get("event", "")
     )):
-        key = (finding["path"], finding.get("line"), finding["category"], finding.get("event"))
+        key = (finding["path"], finding.get("line"), finding["category"], finding.get("event"),
+               finding.get("json_pointer"))
         if key not in seen:
             seen.add(key)
             findings.append(finding)
@@ -540,6 +592,8 @@ def render_text(report):
         location = item["path"] + (":" + str(item["line"]) if item.get("line") else "")
         if item.get("event"):
             location += " [" + item["event"] + "]"
+        if item.get("json_pointer"):
+            location += " " + item["json_pointer"]
         lines.extend([
             "[{}] {} — {} ({})".format(label, location, item["category"], item["status"]),
             "  证据：" + item["evidence"],
