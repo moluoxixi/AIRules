@@ -17,7 +17,9 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlsplit
-from urllib.request import build_opener, ProxyHandler, Request
+from urllib.request import (HTTPDefaultErrorHandler, HTTPErrorProcessor, HTTPHandler,
+                            HTTPRedirectHandler, OpenerDirector, ProxyHandler,
+                            Request, UnknownHandler)
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "skills/requirement-flow/scripts/reader.py"
@@ -126,6 +128,42 @@ finally:
 '''
 
 
+
+class _LoopbackHTTPHandler(HTTPHandler):
+    """Exercise real loopback HTTP without contacting external hosts."""
+
+    def http_open(self, request):
+        if urlsplit(request.full_url).hostname not in ("127.0.0.1", "::1", "localhost"):
+            raise ValueError("Reader test requests must stay on loopback HTTP")
+        return super().http_open(request)
+
+
+def local_http_opener():
+    """Preserve standard HTTP status/redirect handling without Windows TLS store scans."""
+    opener = OpenerDirector()
+    for handler in (ProxyHandler({}), UnknownHandler(), _LoopbackHTTPHandler(),
+                    HTTPDefaultErrorHandler(), HTTPRedirectHandler(),
+                    HTTPErrorProcessor()):
+        opener.add_handler(handler)
+    return opener
+
+
+class LoopbackHTTPTest(unittest.TestCase):
+    def test_reader_http_client_skips_tls_store_without_weakening_http_errors(self):
+        # HTTPS handlers load the entire Windows certificate store, even when
+        # no HTTPS URL is requested. The reader tests only local HTTP.
+        with patch("ssl.create_default_context",
+                   side_effect=AssertionError("test client must not load TLS certificates")):
+            opener = local_http_opener()
+        self.assertFalse(any(hasattr(handler, "https_open") for handler in opener.handlers))
+        with self.assertRaisesRegex(ValueError, "loopback HTTP"):
+            opener.open("http://example.invalid/")
+        from urllib.error import URLError
+        with self.assertRaises(URLError):
+            opener.open("https://127.0.0.1/")
+
+
+
 class ReaderTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="requirement-flow-reader-test-")
@@ -160,7 +198,7 @@ class ReaderTest(unittest.TestCase):
         self.write("src/never.py", "NOT_A_REAL_REFERENCE = True\n")
         self.write("src/unrelated.py", "UNRELATED = True\n")
         self.write(".env", "FIXTURE_ONLY_DO_NOT_RENDER\n")
-        self.opener = build_opener(ProxyHandler({}))
+        self.opener = local_http_opener()
         self.start_server()
 
     def start_server(self, entry="docs/business/index.md", tasks=None):
@@ -1170,7 +1208,7 @@ class ReaderServerTest(unittest.TestCase):
             with module.create_server(reader, 0) as server:
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
-                opener = build_opener(ProxyHandler({}))
+                opener = local_http_opener()
 
                 def get(target):
                     try:
@@ -1271,7 +1309,7 @@ class ReaderServerTest(unittest.TestCase):
             with module.create_server(reader, 0) as server:
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
-                opener = build_opener(ProxyHandler({}))
+                opener = local_http_opener()
 
                 def get(route):
                     try:
@@ -1565,7 +1603,7 @@ class ReaderServerTest(unittest.TestCase):
                 with module.create_server(reader, 0) as server:
                     thread = threading.Thread(target=server.serve_forever, daemon=True)
                     thread.start()
-                    opener = build_opener(ProxyHandler({}))
+                    opener = local_http_opener()
                     try:
                         for name in targets:
                             try:
@@ -2107,7 +2145,7 @@ class ReaderServerTest(unittest.TestCase):
             with module.create_server(reader, 0) as server:
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
-                opener = build_opener(ProxyHandler({}))
+                opener = local_http_opener()
                 try:
                     for route in routes:
                         with self.subTest(route=route, state="limited"):
@@ -2161,7 +2199,7 @@ class ReaderServerTest(unittest.TestCase):
                 model_sha = hashlib.sha256((project / model).read_bytes()).hexdigest()
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
-                opener = build_opener(ProxyHandler({}))
+                opener = local_http_opener()
 
                 def get(route):
                     try:
@@ -2244,7 +2282,7 @@ class ReaderServerTest(unittest.TestCase):
             with module.create_server(reader, 0) as server:
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
-                opener = build_opener(ProxyHandler({}))
+                opener = local_http_opener()
 
                 def get(route):
                     try:
@@ -3286,7 +3324,7 @@ class ReaderServerTest(unittest.TestCase):
                     worker = threading.Thread(target=server.serve_forever, daemon=True)
                     worker.start()
                     try:
-                        opener = build_opener(ProxyHandler({}))
+                        opener = local_http_opener()
                         with opener.open(f"http://127.0.0.1:{server.server_port}/api/catalog", timeout=5) as response:
                             self.assertEqual(response.status, 200)
                             self.assertEqual(json.load(response)["entry"], "docs/business/index.md")
