@@ -101,7 +101,7 @@ CI 通过 `-EvidenceParent` 将独立的 `result.json`、UIA 观察结果、进�
 
 ## 最新验收回执（2026-12-01，PR #21）
 
-PR #21 已于 2026-12-01 合并到 `main`，合并提交为 `77cb68b236aa1012c28c2c3bb93feb27ac4a36b1`。此前“原生 Windows 的新增测试和桌面默认浏览器测试尚未执行”是 PR #21 合并前的历史状态，现已被本节的实际 CI 回执取代。
+PR #21 已于 2026-12-01 合并到 `main`，合并提交为 `77cb68b236aa1012c28c2c3bb93feb27ac4a36b1`。早期版本中关于 Windows 原生测试和桌面自动打开的待验收说明已过期；PR #21 合入后，这两项均已取得实际 Windows CI PASS 回执，当前结论以本节为准。
 
 **结论：三项验收全部通过。** 证据来自 GitHub Actions run [46556731289](https://github.com/moluoxixi/AIRules/actions/runs/46556731289)，其中 Windows 验收 job [142333587645](https://github.com/moluoxixi/AIRules/actions/runs/46556731289/job/142333587645) 的浏览器、Ctrl+C、默认浏览器自动打开步骤均为 `success`；该次 CI 共 9/9 个 job 成功。
 
@@ -116,7 +116,7 @@ PR #21 已于 2026-12-01 合并到 `main`，合并提交为 `77cb68b236aa1012c28
 - 浏览器测试证明 Chromium 中的实际页面渲染与交互；它不是对所有用户浏览器版本的覆盖。
 - Ctrl+C 测试验证 Windows 控制台事件和进程/端口退出结果，不验证不同终端软件的物理键盘快捷键映射；轮询只能覆盖已观察到的进程后代。
 - 默认浏览器测试在 GitHub-hosted 一次性 Windows 桌面上通过，实际打开的是该 runner 的系统默认 Edge。它不等于已在用户自己的 Windows 电脑上复验。
-- 默认浏览器脚本结束时会清理本次测试服务进程；该清理不是 Ctrl+C 证据。该次回执的清理无错误，浏览器进程未被终止。
+- 默认浏览器脚本结束时会清理本次测试服务进程；该清理不是 Ctrl+C 证据。回执记录清理无错误（`errors=[]`），浏览器进程未被终止。
 - GitHub-hosted runner 为跳过 Edge 首次运行向导，在一次性 VM 的当前用户范围设置了 `HideFirstRunExperience=1`。这不修改默认浏览器关联，也不代表测试覆盖了用户首次配置 Edge 的向导流程；详见下节。
 
 ### CI 证据工件
