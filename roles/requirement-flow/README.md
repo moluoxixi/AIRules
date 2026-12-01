@@ -38,6 +38,12 @@ RF 不增加固定阶段、任务卡门禁或审查循环。官方 full 自带�
 - 保留历史任务、日志和项目规范。停用旧流程不等于删除整个 `.trellis/`，也不应自动改写旧任务的状态或批准记录。
 - 修改前保存原配置，便于回退；迁移后开启新会话核对实际生效的入口。Ponytail 的原生 hook 审阅与配置检查仍按上面的安装说明完成。
 
+迁移前可按需运行[工作流冲突只读检查](skills/requirement-flow/references/workflow-conflicts.md)，列出候选冲突及需要人工核对的入口。不自动迁移，也不增加日常开发的必经步骤。
+
+```bash
+python3 ~/.agents/skills/requirement-flow/scripts/workflow_conflicts.py --project .
+```
+
 ## 项目里保留什么
 
 优先复用已有文档、issue 和 PR。只有需要长期理解或接续上下文而没有约定时，才使用下列普通文件：

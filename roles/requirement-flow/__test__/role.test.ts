@@ -186,11 +186,12 @@ it('projects one Codex skill and updates it without changing project documentati
       path.join('scripts', 'evidence.py'),
       path.join('scripts', 'ponytail.py'),
       path.join('scripts', 'reader.py'),
+      path.join('scripts', 'workflow_conflicts.py'),
       path.join('reader', 'index.html'),
       path.join('reader', 'metadata.mjs'),
       ...['ink-landscape-light.jpg', 'ink-landscape-dark.jpg'].map(name => path.join('reader', 'assets', name)),
       ...['reader.js', 'reader.css', 'search.js', 'vendor/marked.umd.js', 'vendor/purify.min.js', 'vendor/mermaid.tiny.js', 'vendor/minisearch.umd.js', 'vendor/parse5.cjs'].map(name => path.join('reader', 'assets', name)),
-      ...['business', 'work', 'verification', 'reader'].map(name => path.join('references', `${name}.md`)),
+      ...['business', 'work', 'verification', 'reader', 'workflow-conflicts'].map(name => path.join('references', `${name}.md`)),
     ]
     for (const relative of assets) {
       expect(readFileSync(path.join(userHome, skill, relative))).toEqual(readFileSync(path.join(checkout, 'skills', role, relative)))
@@ -212,7 +213,7 @@ it('projects one Codex skill and updates it without changing project documentati
   }
 }, 60_000)
 
-it.each(['test_evidence.py', 'test_second_projects.py', 'test_reader.py', 'test_ponytail.py'])('runs the role regressions in %s', (name) => {
+it.each(['test_evidence.py', 'test_second_projects.py', 'test_reader.py', 'test_ponytail.py', 'test_workflow_conflicts.py'])('runs the role regressions in %s', (name) => {
   expect(existsSync(path.join(tests, name))).toBe(true)
   const py = python()
   // The 651-task reader fixture's Windows temporary-tree cleanup can exceed
