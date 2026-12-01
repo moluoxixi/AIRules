@@ -4,6 +4,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$RepoRoot,
+    [string]$EvidenceParent,
     [switch]$Manual,
     [ValidateRange(30, 600)][int]$StartupSeconds = 120,
     [ValidateRange(10, 180)][int]$ObserveSeconds = 45,
@@ -12,7 +13,8 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $RunId = [guid]::NewGuid().ToString('N')
-$TestRoot = Join-Path ([IO.Path]::GetTempPath()) "AIRules 自动打开 $RunId"
+$EvidenceBase = if ([string]::IsNullOrWhiteSpace($EvidenceParent)) { [IO.Path]::GetTempPath() } else { [IO.Path]::GetFullPath($EvidenceParent) }
+$TestRoot = Join-Path $EvidenceBase "AIRules-auto-open-$RunId"
 $Fixture = Join-Path $TestRoot 'project with spaces 中文'
 $TaskTitle = "自动打开验收 $RunId"
 $ProjectName = "AIRules-auto-open-$RunId"
@@ -119,7 +121,9 @@ try {
     [IO.Directory]::CreateDirectory($TestRoot) | Out-Null
     if ($PSVersionTable.PSVersion -lt [version]'7.3' -or -not $IsWindows) { Block 'Native Windows and PowerShell 7.3+ are required; WSL is not Windows evidence.' }
     if (-not [Environment]::UserInteractive -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0) { Block 'An interactive Windows desktop is required, not a service or ordinary CI runner.' }
-    if ($env:GITHUB_ACTIONS -eq 'true') { Block 'Run this desktop acceptance locally, outside GitHub Actions.' }
+    # CI is allowed only when it really provides an interactive desktop;
+    # a service/Session-0 runner must return BLOCKED rather than claiming PASS.
+    if ($Manual -and $env:GITHUB_ACTIONS -eq 'true') { Block 'CI must use unattended UIA; manual confirmation cannot count as a CI PASS.' }
     if (-not [string]::IsNullOrWhiteSpace($env:BROWSER)) { Block 'BROWSER is set. Remove that override yourself before testing the system default browser.' }
     $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
     $NodeCommand = Get-Command node.exe -ErrorAction SilentlyContinue

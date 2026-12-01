@@ -176,8 +176,15 @@ jobs:
           python roles/trellis/__test__/dashboard-console-acceptance.py --project $Fixture.project --launcher $Fixture.launcher --node (Get-Command node.exe).Source --output "$env:RUNNER_TEMP/trellis-acceptance/console/result.json"
           exit $LASTEXITCODE
 
-      # Default-browser opening needs an interactive desktop. It stays a separate
-      # dashboard-auto-open.ps1 gate; headless navigation must never close it.
+      - name: Verify default browser opens automatically on a real desktop
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: >-
+          ./roles/trellis/__test__/dashboard-auto-open.ps1
+          -RepoRoot $env:GITHUB_WORKSPACE
+          -EvidenceParent "$env:RUNNER_TEMP/trellis-acceptance"
+          -ObserveSeconds 30
+
       - name: Upload acceptance receipts and diagnostics
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
@@ -191,6 +198,9 @@ jobs:
             ${{ runner.temp }}/trellis-acceptance/console/*.json
             ${{ runner.temp }}/trellis-acceptance/console/*.log
             ${{ runner.temp }}/trellis-acceptance/console-fixture/fixture.json
+            ${{ runner.temp }}/trellis-acceptance/AIRules-auto-open-*/result.json
+            ${{ runner.temp }}/trellis-acceptance/AIRules-auto-open-*/*.uia.json
+            ${{ runner.temp }}/trellis-acceptance/AIRules-auto-open-*/*.log
           if-no-files-found: warn
           retention-days: 14
 

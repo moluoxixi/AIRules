@@ -71,7 +71,7 @@ python roles/trellis/__test__/dashboard-console-acceptance.py --project $Dashboa
 
 ## 3. 默认浏览器自动打开
 
-在本机未锁屏、具有交互桌面的 Windows 上执行：
+在未锁屏、具有交互桌面的 Windows 上执行（CI 也允许执行，但不能跳过桌面环境检查）：
 
 ```powershell
 pwsh -NoProfile -File roles/trellis/__test__/dashboard-auto-open.ps1 -RepoRoot .
@@ -95,7 +95,9 @@ pwsh -NoProfile -File roles/trellis/__test__/dashboard-auto-open.ps1 -RepoRoot .
 
 `.github/workflows/ci.yml` 新增独立 Windows job：安装临时测试工具、真实 Chromium 页面测试、原生 console Ctrl+C 测试，最后无论成功失败都上传回执、日志、截图和 trace。沿用原有 push / pull_request 触发，没有新增发布动作。
 
-默认浏览器需要本机交互桌面，不放进普通 hosted CI。新 job 全绿后，仍要看默认浏览器的独立回执，不能据此宣布三项全过。
+自动打开浏览器现在也接入 Windows CI 的 **非人工 UI Automation 验收**，与原有两个测试一起构成强制检查。脚本不修改默认浏览器设置，也不主动打开 URL。若 GitHub-hosted runner 没有可用的交互桌面，测试将返回 `BLOCKED`（退出码 2），**CI 会显示失败**；不能因为其它检查通过就合并。此时应在有未锁定交互桌面的 Windows runner 上执行相同的测试并取得 PASS 回执，再决定是否合并。
+
+CI 通过 `-EvidenceParent` 将独立的 `result.json`、UIA 观察结果、进程日志和安装日志上传为工件，方便追查。`PASS_MANUAL` 不能在 CI 中使用；CI 必须取得 `PASS`。
 
 ## 本轮结果与参考
 
