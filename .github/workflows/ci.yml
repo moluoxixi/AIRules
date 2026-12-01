@@ -60,6 +60,11 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
 
+    env:
+      # The Windows py launcher otherwise picks the newest registered Python,
+      # which can differ from the Python version exercised by the compatibility matrix.
+      PY_PYTHON3: '3.12'
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -75,6 +80,18 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify Python 3.12 is selected
+        run: python -c "import sys; assert sys.version_info[:2] == (3, 12), sys.version"
+
+      - name: Verify Windows Python launcher uses 3.12
+        if: runner.os == 'Windows'
+        run: py -3 -c "import sys; assert sys.version_info[:2] == (3, 12), sys.version"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
