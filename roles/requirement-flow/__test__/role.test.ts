@@ -109,11 +109,22 @@ class _RFStackWatchdog:
         if self.failure is not None:
             raise RuntimeError("RF_WATCHDOG_ERROR " + self.failure)
 
-import sys, unittest
+import sys, time, unittest
+
+class _RFReaderTimedResult(unittest.TextTestResult):
+    def startTest(self, test):
+        self._rf_started = time.perf_counter()
+        super().startTest(test)
+
+    def stopTest(self, test):
+        super().stopTest(test)
+        print(f"RF_READER_TEST {test.id()} seconds={time.perf_counter() - self._rf_started:.6f}", flush=True)
+
 _rf_watchdog = _RFStackWatchdog(30, repeat=True).start()
 try:
     suite = unittest.defaultTestLoader.discover(sys.argv[1], pattern=sys.argv[2])
-    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    runner = unittest.TextTestRunner(verbosity=2, resultclass=_RFReaderTimedResult if sys.argv[2] == "test_reader.py" else None)
+    result = runner.run(suite)
 finally:
     _rf_watchdog.close()
 sys.exit(0 if result.wasSuccessful() else 1)`
@@ -221,12 +232,19 @@ it.each(['test_evidence.py', 'test_second_projects.py', 'test_reader.py', 'test_
   // 30-second stack watchdog rather than weakening or skipping its assertions.
   const timeout = process.platform === 'win32' && name === 'test_reader.py' ? 90_000 : 60_000
   try {
-    execFileSync(py.command, [...py.prefix, '-c', regressionRunner, tests, name], {
+    const output = execFileSync(py.command, [...py.prefix, '-c', regressionRunner, tests, name], {
       cwd: repo,
       env: { ...process.env, PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1' },
       stdio: 'pipe',
+      encoding: 'utf8',
       timeout,
     })
+    if (name === 'test_reader.py') {
+      for (const line of output.split(/\r?\n/)) {
+        if (line.startsWith('RF_READER_'))
+          process.stdout.write(`${line}\n`)
+      }
+    }
   }
   catch (error) {
     const output = error as { stdout?: string | Uint8Array, stderr?: string | Uint8Array }
