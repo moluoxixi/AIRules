@@ -149,7 +149,7 @@ try {
 param([int]$Port, [string]$Marker, [string]$Mode, [int]$Seconds, [string]$Output)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$Result = [ordered]@{ result = 'BLOCKED'; reason = $null; supportedWindows = 0; addressBars = 0; targetUrls = 0; projectMarkerVisible = $false; browser = $null; browserVersion = $null }
+$Result = [ordered]@{ result = 'BLOCKED'; reason = $null; supportedWindows = 0; addressBars = 0; targetUrls = 0; visibleDocuments = 0; markerElements = 0; browserInvocationUrl = $false; projectMarkerVisible = $false; browser = $null; browserVersion = $null }
 function Is-TestUrl([string]$Value) {
     $Candidate = $Value.Trim()
     if ($Candidate -notmatch '^https?://') { $Candidate = "http://$Candidate" }
@@ -162,12 +162,25 @@ try {
     $EditCondition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
     $DocCondition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)
     $MarkerCondition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $Marker)
+    function Has-BrowserInvocationUrl($Browsers) {
+        # Read the launcher's URL from a browser process command line only as
+        # a fallback when the native address bar is not exposed to UIA.
+        # Never save command lines or inspect unrelated process content.
+        foreach ($Proc in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -in @('msedge.exe', 'chrome.exe', 'firefox.exe') })) {
+            if (-not $Browsers.ContainsKey([int]$Proc.ProcessId)) { continue }
+            foreach ($Match in [regex]::Matches([string]$Proc.CommandLine, 'https?://localhost:\d+[^\s"''<>]*')) {
+                if (Is-TestUrl $Match.Value) { return $true }
+            }
+        }
+        return $false
+    }
     $Deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
     do {
         $Browsers = @{}
         Get-Process -Name @('msedge', 'chrome', 'firefox') -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId } | ForEach-Object { $Browsers[$_.Id] = $_ }
         $Windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
-        $Result.supportedWindows = 0; $Result.addressBars = 0; $Result.targetUrls = 0
+        $Result.supportedWindows = 0; $Result.addressBars = 0; $Result.targetUrls = 0; $Result.visibleDocuments = 0; $Result.markerElements = 0
         foreach ($Window in $Windows) {
             $BrowserId = $Window.Current.ProcessId
             if (-not $Browsers.ContainsKey($BrowserId) -or $Window.Current.IsOffscreen) { continue }
@@ -189,24 +202,39 @@ try {
                 $Result.addressBars++
                 if (Is-TestUrl ([System.Windows.Automation.ValuePattern]$Pattern).Current.Value) { $UrlMatched = $true; $Result.targetUrls++ }
             }
-            if (-not $UrlMatched) { continue }
-            if ($Mode -eq 'baseline') { $Result.result = 'TARGET_ALREADY_OPEN'; break }
+            # Inspect rendered web content even if Edge hides the address bar
+            # from UIA. A browser process alone never proves page rendering.
+            $MarkerVisible = $false
             foreach ($Doc in $Window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $DocCondition)) {
                 if ($Doc.Current.IsOffscreen -or $Doc.Current.BoundingRectangle.IsEmpty) { continue }
+                $Result.visibleDocuments++
                 foreach ($Heading in $Doc.FindAll([System.Windows.Automation.TreeScope]::Descendants, $MarkerCondition)) {
+                    $Result.markerElements++
                     if ($Heading.Current.IsOffscreen -or $Heading.Current.BoundingRectangle.IsEmpty -or $Heading.Current.BoundingRectangle.Width -le 0 -or $Heading.Current.BoundingRectangle.Height -le 0) { continue }
-                    $Result.projectMarkerVisible = $true; $Result.browser = $Browsers[$BrowserId].ProcessName
-                    $Result.browserVersion = $Browsers[$BrowserId].MainModule.FileVersionInfo.ProductVersion
-                    $Result.result = 'PASS'; break
+                    $MarkerVisible = $true; break
                 }
-                if ($Result.projectMarkerVisible) { break }
+                if ($MarkerVisible) { break }
             }
-            if ($Result.projectMarkerVisible) { break }
+            if ($Mode -eq 'baseline') {
+                if ($UrlMatched -or $MarkerVisible) { $Result.result = 'TARGET_ALREADY_OPEN'; break }
+                continue
+            }
+            if ($MarkerVisible -and -not $UrlMatched -and (Has-BrowserInvocationUrl $Browsers)) {
+                $UrlMatched = $true
+                $Result.browserInvocationUrl = $true
+                $Result.targetUrls++
+            }
+            if ($MarkerVisible -and $UrlMatched) {
+                $Result.projectMarkerVisible = $true; $Result.browser = $Browsers[$BrowserId].ProcessName
+                try { $Result.browserVersion = $Browsers[$BrowserId].MainModule.FileVersionInfo.ProductVersion } catch { $Result.browserVersion = $null }
+                $Result.result = 'PASS'; break
+            }
         }
         if ($Mode -eq 'baseline') {
             if ($Result.result -ne 'TARGET_ALREADY_OPEN') {
-                if ($Result.supportedWindows -gt 0 -and $Result.addressBars -eq 0) { $Result.reason = 'Browser address bars are not exposed to UI Automation.' }
-                else { $Result.result = 'NO_VISIBLE_TARGET' }
+                # The port is reserved and the project marker is unique. Another
+                # browser window with no UIA address bar is not our target.
+                $Result.result = 'NO_VISIBLE_TARGET'
             }
             break
         }

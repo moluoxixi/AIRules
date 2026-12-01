@@ -143,12 +143,27 @@ class Windows:
     def open(self, pid):
         # Keep the exact process handle through the test, including cleanup.
         # This protects against PID reuse and lets us observe exited orphans.
-        handle = self.k.OpenProcess(0x100000 | 0x1000 | 0x0001, False, pid)
+        # Observation must not request PROCESS_TERMINATE: Windows can deny
+        # that privilege for a console host even when querying is allowed.
+        handle = self.k.OpenProcess(0x100000 | 0x1000, False, pid)
         if not handle:
             if ctypes.get_last_error() == 87:  # Already exited before OpenProcess.
                 return None
             raise ctypes.WinError(ctypes.get_last_error())
         return handle
+
+    def terminate_owned(self, item):
+        # Elevate access only for emergency cleanup, after verifying identity
+        # on a fresh handle; never terminate a reused PID.
+        handle = self.k.OpenProcess(0x0001 | 0x1000 | 0x100000, False, item["pid"])
+        if not handle:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            if self.times(handle)[0] != item["createdFiletime"]:
+                raise RuntimeError("PID identity changed before cleanup")
+            self.check(self.k.TerminateProcess(handle, 1))
+        finally:
+            self.k.CloseHandle(handle)
 
     def times(self, handle):
         values = [self.w.FILETIME() for _ in range(4)]
@@ -250,7 +265,7 @@ class ProcessTree:
         self.scan()
         for item in self.items:
             if self.api.alive(item["handle"]):
-                self.api.check(self.api.k.TerminateProcess(item["handle"], 1))
+                self.api.terminate_owned(item)
                 killed.append({"pid": item["pid"], "createdFiletime": item["createdFiletime"]})
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
@@ -259,7 +274,7 @@ class ProcessTree:
             if not living:
                 return killed
             for item in living:
-                self.api.check(self.api.k.TerminateProcess(item["handle"], 1))
+                self.api.terminate_owned(item)
                 identity = {"pid": item["pid"], "createdFiletime": item["createdFiletime"]}
                 if identity not in killed:
                     killed.append(identity)

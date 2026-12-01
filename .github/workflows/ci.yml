@@ -165,6 +165,10 @@ jobs:
         timeout-minutes: 4
         run: node roles/trellis/__test__/dashboard-browser-acceptance.mjs --tools-directory "$env:RUNNER_TEMP/trellis-dashboard-tools" --output "$env:RUNNER_TEMP/trellis-acceptance/browser"
 
+      - name: Assert Ctrl+C process-state safeguards
+        if: ${{ !cancelled() }}
+        run: python roles/trellis/__test__/dashboard-console-acceptance.test.py
+
       - name: Check native Ctrl+C, descendants, and port reuse
         if: ${{ !cancelled() }}
         timeout-minutes: 4
