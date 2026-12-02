@@ -409,25 +409,13 @@ class Run:
         probe.check_returncode()
         if os.name == "nt" and shutil.which("py"):
             # The unchanged role.test.ts tries `py -3` before `python` on
-            # Windows. Record its actual interpreter separately from this
-            # runner's exact setup-python interpreter; never assume equality.
-            command = [shutil.which("py"), "-3", "-c",
-                       "import json,sys; print(json.dumps({'executable':sys.executable,'version':sys.version})); sys.exit(sys.version_info.major != 3)"]
-            launcher = subprocess.run(
-                command, cwd=REPO, env=self.environment, capture_output=True,
-                text=True, encoding="utf-8", errors="replace", timeout=5,
-            )
-            self.summary["legacy_wrapper_python_probe"] = {
-                "command": command, "exit_code": launcher.returncode,
-                "stdout": launcher.stdout, "stderr": launcher.stderr,
-            }
-            self.save()
-            # The Windows launcher can otherwise choose an unrelated newer
-            # installation despite setup-python and PATH. Constrain only this
-            # run's descendants, then prove the unchanged wrapper will use
-            # exactly the same executable as the direct Python regressions.
+            # Windows. Pin the selector before the first launcher process:
+            # setup-python and PATH alone do not constrain the Windows launcher.
+            # Probe once, with the same environment as the wrapper descendants.
             selector = ".".join(map(str, sys.version_info[:2]))
             self.environment["PY_PYTHON3"] = selector
+            command = [shutil.which("py"), "-3", "-c",
+                       "import json,sys; print(json.dumps({'executable':sys.executable,'version':sys.version})); sys.exit(sys.version_info.major != 3)"]
             selected = subprocess.run(
                 command, cwd=REPO, env=self.environment, capture_output=True,
                 text=True, encoding="utf-8", errors="replace", timeout=5,
@@ -561,6 +549,7 @@ class Run:
         # strict compatibility gate on every platform. Each stays within 60 s.
         for name, minimum in PYTHON_SUITES:
             self.python_suite(ORIGINAL, name, minimum, existing=True)
+        self.python_suite(HERE, "test_compat_runner.py", 7)
         self.python_suite(HERE, "test_reader_compat.py", 8)
         self.python_suite(HERE, "test_core_without_node.py", 9)
         if not self.args.python_only:
