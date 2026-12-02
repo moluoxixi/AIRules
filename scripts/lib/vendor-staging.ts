@@ -380,7 +380,7 @@ function expandRoleAssets(roleRoot: string, vendorId: string, setup: NonNullable
   return requireNoTargetConflicts(roleAssets, 'Canonical role-assets target conflict')
 }
 
-function buildStagingPlan(
+export function buildStagingPlan(
   manifest: VendorManifest,
   homeDir: string,
   role: string,

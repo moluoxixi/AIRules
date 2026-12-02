@@ -287,6 +287,41 @@ class IntegrationTests(unittest.TestCase):
             self.verify(root, dest)
         self.assertEqual((dest / 'user.txt').read_text(encoding='utf-8'), 'preserve')
 
+    def test_losing_the_destination_creation_race_keeps_the_winners_files(self):
+        root = make_fixture(self.base)
+        dest = self.base / 'shared'
+        marker = dest / 'other-export.txt'
+        resolve = Path.resolve
+
+        def claim_before_copy(path, *args, **kwargs):
+            if path == dest and not dest.exists():
+                dest.mkdir()
+                marker.write_bytes(b'other export')
+            return resolve(path, *args, **kwargs)
+
+        with patch.object(Path, 'resolve', claim_before_copy), patch.object(mod.shutil, 'rmtree') as cleanup:
+            with self.assertRaises((mod.EvidenceError, FileExistsError)):
+                self.verify(root, dest)
+        cleanup.assert_not_called()
+        self.assertEqual(marker.read_bytes(), b'other export')
+
+    def test_failed_export_preserves_a_replacement_directory(self):
+        root = make_fixture(self.base)
+        dest = self.base / 'export'
+        marker = dest / 'other-export.txt'
+
+        def replace_during_check(*args):
+            dest.rename(self.base / 'moved export')
+            dest.mkdir()
+            marker.write_bytes(b'other export')
+            raise mod.EvidenceError('failed verification')
+
+        with patch.object(mod, '_check_sha', side_effect=replace_during_check), patch.object(mod.shutil, 'rmtree') as cleanup:
+            with self.assertRaisesRegex(mod.EvidenceError, 'failed verification'):
+                self.verify(root, dest)
+        cleanup.assert_not_called()
+        self.assertEqual(marker.read_bytes(), b'other export')
+
     def test_refuses_destination_nested_in_source(self):
         root = make_fixture(self.base)
         with self.assertRaisesRegex(mod.EvidenceError, 'outside'):

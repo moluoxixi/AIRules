@@ -37,6 +37,16 @@ SYNC_NOTES = {
 TASK_PAGE_CSP = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
                  "style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; "
                  "base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+TASK_EMBED = b"""<style>.app-head>header{display:none!important}</style>
+<script>
+document.addEventListener('click', event => {
+  const link = event.target.closest('a[href]');
+  if (!link || link.origin !== location.origin || !link.pathname.toLowerCase().endsWith('.pdf')) return;
+  event.preventDefault();
+  parent.postMessage({type: 'requirement-flow:pdf-source', href: link.getAttribute('href'),
+                      request: new URLSearchParams(location.search).get('embed_request')}, '*');
+});
+</script>"""
 TEXT_TYPES = MARKDOWN | {'.txt', '.json', '.py', '.js', '.mjs', '.cjs', '.ts', '.tsx',
                          '.jsx', '.vue', '.css', '.html', '.yaml', '.yml', '.toml',
                          '.ini', '.sql', '.sh', '.go', '.java', '.rs', '.kt', '.dart',
@@ -180,6 +190,8 @@ def panorama_references(root, page, work, sources, discover_pair):
         try:
             name, parsed, kind = link_target(root, page['path'], href)
             item.update(target=name, kind=kind)
+            if kind != 'external' and name.lower().endswith('.pdf'):
+                item['canvas_href'] = href
             if kind != 'external' and PurePosixPath(name).name in TASK_FILES:
                 if discover_pair(name) and PurePosixPath(name).name == 'handbook.html':
                     item.update(kind='task-page', query=parsed.query, fragment=parsed.fragment)
@@ -1021,21 +1033,13 @@ def create_server(reader, port=0):
         def log_message(self, *_args):
             pass
 
-        def pdf_notice(self, name, location, page_hash, model_hash, query, historical, embedded):
+        def pdf_notice(self, name, location, historical):
             heading = '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>下载 PDF 原件</title><main><h1>下载 PDF 原件</h1>'
             body = heading + '<p><code>' + html_escape(name) + '</code></p>'
             if historical:
                 body += '<p>历史观察未保存原件摘要，仅可查看当前文件。</p>'
-            if embedded:
-                message = {'type': 'requirement-flow:pdf-source', 'path': name, 'sha256': page_hash,
-                           'model_sha256': model_hash, 'observation': query.get('rf_observation', [None])[0]}
-                data = json.dumps(message, ensure_ascii=True).replace('<', r'\u003c').replace('>', r'\u003e')
-                body += ('<button onclick="showSource()">在阅读器中下载</button> <button onclick="history.back()">返回原页</button>'
-                         '<script>function showSource(){parent.postMessage(' + data + ', "*")}showSource()</script>')
-                policy = TASK_PAGE_CSP
-            else:
-                body += '<p><a download href="' + html_escape(location, quote=True) + '">下载此版本的 PDF</a></p>'
-                policy = "sandbox allow-downloads; default-src 'none'"
+            body += '<p><a download href="' + html_escape(location, quote=True) + '">下载此版本的 PDF</a></p>'
+            policy = "sandbox allow-downloads; default-src 'none'"
             self.answer(200, (body + '</main></html>').encode(), 'text/html; charset=utf-8', policy)
 
         def answer(self, status, body, mime='application/json; charset=utf-8', csp=None, download=None):
@@ -1094,7 +1098,7 @@ def create_server(reader, port=0):
                     data = reader.task_page_content(name, page_hash, model_hash)
                     mime = 'application/json' if PurePosixPath(name).name == 'model.json' else 'text/html'
                     if mime == 'text/html' and query.get('embed', [None])[0] == '1':
-                        data += b'<style>.app-head>header{display:none!important}</style>'
+                        data += TASK_EMBED
                     self.answer(200, data, mime + '; charset=utf-8', TASK_PAGE_CSP)
                 elif route.startswith('/content/'):
                     name = route[len('/content/'):]
@@ -1122,7 +1126,7 @@ def create_server(reader, port=0):
                 historical = isinstance(citation, HistoricalSourceNotice)
                 destination = self.headers.get('Sec-Fetch-Dest')
                 if name.lower().endswith('.pdf') and destination in ('iframe', 'document'):
-                    self.pdf_notice(name, location, page_hash, model_hash, query, historical, destination == 'iframe')
+                    self.pdf_notice(name, location, historical)
                     return
                 if historical:
                     page = ('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>当前引用文件</title>'

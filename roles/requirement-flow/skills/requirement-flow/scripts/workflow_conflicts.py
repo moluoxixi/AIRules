@@ -78,7 +78,9 @@ HOOK_RUNTIME_RE = re.compile(
     r"\b(?:trellis|moluoxixi)\s+(?:task|workflow|channel|spawn|start|continue|check|finish)\b|"
     r"\b(?:trellis|moluoxixi)-(?:start|before[-_]dev|continue|check|finish|channel)\b)"
 )
-KNOWLEDGE_ONLY_RE = re.compile(r"(?i)(?:knowledge[-_]hook|\b(?:trellis|moluoxixi)-knowledge\b)")
+KNOWLEDGE_HOOK_PATH_RE = re.compile(
+    r"(?i)\.(?:trellis|moluoxixi)[/\\]scripts[/\\]knowledge[-_]hook\.py(?![\w./\\-])"
+)
 SECRET_RE = re.compile(
     r"(?i)(\b(?:token|secret|password|api[_-]?key|authorization)\b\s*[:=]\s*)([^\s,;]+)"
 )
@@ -319,9 +321,7 @@ def classify_instruction_clause(line):
 
 
 def hook_command_conflict(command):
-    if KNOWLEDGE_ONLY_RE.search(command) and not re.search(r"(?i)(workflow[-_]state|subagent[-_]context|\b(?:trellis|moluoxixi)\s+(?:task|workflow|channel|spawn))", command):
-        return False
-    return bool(HOOK_RUNTIME_RE.search(command))
+    return bool(HOOK_RUNTIME_RE.search(KNOWLEDGE_HOOK_PATH_RE.sub("", command)))
 
 
 def iter_json_commands(value, trail=()):

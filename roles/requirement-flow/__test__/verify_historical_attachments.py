@@ -190,7 +190,7 @@ def verify(root, extract_to=None):
                         check(path + '!' + info.filename, _read_member(nested, info, state), depth + 1)
 
     def do_work(copy):
-        shutil.copytree(root, copy)
+        shutil.copytree(root, copy, dirs_exist_ok=True)
         extracted_paths = {}
         delivery_paths = set()
         for item in items:
@@ -297,14 +297,23 @@ def verify(root, extract_to=None):
             result = do_work(Path(tmp) / 'moved-verification')
     else:
         destination = Path(extract_to).absolute()
-        require(not destination.exists(), 'refusing to overwrite destination: ' + str(destination))
         require(not destination.resolve().is_relative_to(root),
                 'destination must be outside the source root')
         try:
+            destination.mkdir(parents=True, exist_ok=False)
+        except FileExistsError as exc:
+            raise EvidenceError('refusing to overwrite destination: ' + str(destination)) from exc
+        owner = destination.lstat()
+        try:
             result = do_work(destination)
         except BaseException:
-            if destination.exists():
-                shutil.rmtree(destination)
+            try:
+                current = destination.lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                if os.path.samestat(owner, current):
+                    shutil.rmtree(destination)
             raise
     print(json.dumps(result, ensure_ascii=False))
     return result

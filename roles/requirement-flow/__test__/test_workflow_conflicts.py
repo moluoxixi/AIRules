@@ -106,6 +106,18 @@ class WorkflowConflictScannerTest(unittest.TestCase):
         report = workflow_conflicts.scan_project(self.project)
         self.assertEqual(report["findings"], [])
 
+    def test_knowledge_hook_does_not_hide_a_second_command(self):
+        knowledge = "python3 .moluoxixi/scripts/knowledge-hook.py --airules-knowledge-hook"
+        legacy = r"python3 .trellis\scripts\task.py"
+        for command in (knowledge + " && " + legacy, legacy + " | " + knowledge):
+            with self.subTest(command=command):
+                write(self.project, ".codex/hooks.json", json.dumps(
+                    {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": command}]}]}}
+                ))
+                report = workflow_conflicts.scan_project(self.project)
+                self.assertEqual([item["category"] for item in report["findings"]], ["legacy_hook_command"])
+                self.assertFalse(report["incomplete"])
+
     def test_does_not_flag_historical_task_logs_or_knowledge(self):
         write(self.project, ".trellis/tasks/old-task/plan.md", "Every task must use Trellis task start.\n")
         write(self.project, ".trellis/logs/old.md", "Must use Trellis workflow.\n")

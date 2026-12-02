@@ -13,7 +13,7 @@ import { resolveRoleManifestPath } from './roles.js'
 import { cleanupEmptyVendorSkillDirectories, rebuildVendorAssets } from './vendor-staging.js'
 import { ensureVendorRepo, verifyVendorRepoRevision } from './vendor-sync.js'
 import { loadVendorManifest } from './vendors.js'
-import { verifyGlobalAgentSkills, verifyHost } from './verify.js'
+import { verifyGlobalAgentSkills, verifyHost, verifyInstalledRole } from './verify.js'
 
 export interface ToolPaths {
   repoRoot: string
@@ -189,6 +189,7 @@ export async function verifyHosts(options: VerifyOptions): Promise<string[]> {
   const targets = resolveHostTargets(options.host, roleSupportedHosts(paths, manifest))
   const failedHosts: string[] = []
 
+  verifyInstalledRole(manifest, paths.moluoHome, paths.userHome, paths.role)
   if (!await verifyGlobalAgentSkills(paths.moluoHome, paths.userHome))
     throw new Error('Mandatory global Agent skills verification failed')
 

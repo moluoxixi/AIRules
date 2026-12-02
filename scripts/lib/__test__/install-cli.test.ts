@@ -127,7 +127,7 @@ it('accepts help without a role', () => {
   expect(result.stdout).toContain('airules install <role>')
 })
 
-it.skipIf(!fs.existsSync(builtCli))('installs a pinned local role through the built CLI wrapper', () => {
+it('installs and verifies a pinned local role, using the built CLI wrapper when present', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'airules-cli-install-'))
   try {
     const fixtureRoot = path.join(root, 'fixture')
@@ -141,6 +141,7 @@ it.skipIf(!fs.existsSync(builtCli))('installs a pinned local role through the bu
     writeFile(path.join(vendorRoot, 'roles', 'smoke', 'role.yaml'), 'role_id: smoke\ncanonical_root: roles/smoke\n')
     writeFile(path.join(vendorRoot, 'roles', 'smoke', 'constants', 'skills.ts'), 'export const vendors = []\n')
     writeFile(path.join(vendorRoot, 'roles', 'smoke', 'skills', 'smoke-skill', 'SKILL.md'), '---\nname: smoke-skill\ndescription: smoke\n---\n')
+    writeFile(path.join(vendorRoot, 'roles', 'smoke', 'skills', 'smoke-skill', 'scripts', 'check.py'), 'print("ok")\n')
     runGit(vendorRoot, ['init'])
     runGit(vendorRoot, ['config', 'user.email', 'ci@example.test'])
     runGit(vendorRoot, ['config', 'user.name', 'AIRules CI'])
@@ -159,8 +160,14 @@ export const vendors = [{
 }]
 `)
 
-    const result = spawnSync(process.execPath, [
-      airulesWrapper,
+    const verifyArgs = ['verify', 'smoke', '--repo-root', fixtureRoot, '--home', homeDir, '--user-home', userHome, '--host', 'codex']
+    for (const skillsRoot of [path.join(homeDir, 'vendor', 'skills'), path.join(userHome, '.agents', 'skills')])
+      writeFile(path.join(skillsRoot, 'other-skill', 'SKILL.md'), 'Other role\n')
+    const missing = runCli(verifyArgs)
+    expect(missing.status).toBe(1)
+    expect(missing.stderr).toContain('Missing installed asset for AIRules role "smoke"')
+
+    const installArgs = [
       'install',
       'smoke',
       '--repo-root',
@@ -172,14 +179,33 @@ export const vendors = [{
       '--host',
       'codex',
       '--skip-vendors',
-    ], { cwd: repoRoot, encoding: 'utf8' })
+    ]
+    const built = fs.existsSync(builtCli)
+    const result = built
+      ? spawnSync(process.execPath, [airulesWrapper, ...installArgs], { cwd: repoRoot, encoding: 'utf8' })
+      : runCli(installArgs)
 
     expect(result.status, result.stderr).toBe(0)
-    expect(result.stdout).toContain('[update] Git checkout unavailable; using packaged AIRules')
+    if (built)
+      expect(result.stdout).toContain('[update] Git checkout unavailable; using packaged AIRules')
     expect(result.stdout).toContain('[install] smoke 完成: codex')
     expect(fs.existsSync(path.join(homeDir, 'roles', 'smoke', 'skills', 'smoke-skill', 'SKILL.md'))).toBe(true)
     expect(fs.existsSync(path.join(userHome, '.agents', 'skills', 'smoke-skill', 'SKILL.md'))).toBe(true)
     expect(fs.existsSync(path.join(userHome, '.codex', 'skills', 'smoke-skill', 'SKILL.md'))).toBe(false)
+    expect(runCli(verifyArgs).status).toBe(0)
+
+    const stagedSkill = path.join(homeDir, 'vendor', 'skills', 'smoke-skill')
+    const installedScript = path.join(stagedSkill, 'scripts', 'check.py')
+    fs.writeFileSync(installedScript, 'print("no")\n')
+    const modified = runCli(verifyArgs)
+    expect(modified.status).toBe(1)
+    expect(modified.stderr).toContain('Installed asset differs from AIRules role "smoke"')
+    fs.unlinkSync(installedScript)
+    expect(runCli(verifyArgs).stderr).toContain(installedScript)
+    fs.rmSync(stagedSkill, { recursive: true })
+    const lostProjection = runCli(verifyArgs)
+    expect(lostProjection.status).toBe(1)
+    expect(lostProjection.stderr).toContain(stagedSkill)
   }
   finally {
     fs.rmSync(root, { recursive: true, force: true })

@@ -131,10 +131,65 @@ class PanoramaTests(unittest.TestCase):
                                          title="UAT 结果", actual="当前账号无法写入"))
         self.update(2)
         self.assertIn("后续订正", self.page())
-        self.assertEqual(self.model()["work"]["records"][1]["revision"], 1)
+        first, current = self.model()["work"]["records"][1:]
+        self.assertEqual((first["revision"], first["supersededBy"]), (1, ["uat"]))
+        self.assertNotIn("supersededBy", current)
+        current_section = self.page().split('<section id="verification">')[1].split('</section>')[0]
+        self.assertNotIn('id="record-mock"', current_section)
+        self.assertIn('id="record-uat"', current_section)
+        self.assertIn('id="record-mock"><summary><span>Mock 返回提示（已被订正）', self.page())
+        self.assertIn('href="#record-mock">Mock 返回提示（已被订正）', self.page())
         self.form["records"].pop(1)
         self.update(3, ok=False)
         self.run_cli("check")
+
+    def test_preexisting_corrected_pair_keeps_its_exact_page_until_update(self):
+        draft = {"id": "correction", "title": "订正", "goal": "核实结果", "source": "原始要求", "raw_request": "回读结果",
+                 "records": [{"id": "initial", "kind": "verification", "title": "取消通过", "detail": "第一次回读"},
+                             {"id": "recheck", "kind": "verification", "title": "取消失败", "detail": "重新回读",
+                              "supersedes": "initial"}]}
+        legacy = panorama.make_model(draft)
+        legacy["work"]["records"][0].pop("supersededBy", None)
+        page = panorama.render(legacy)
+        # Produced by the original panorama/1 renderer for this previously valid pair.
+        self.assertEqual(hashlib.sha256(page.encode()).hexdigest(),
+                         "6e1c747e1440b94e6ab6e1cbd1e37ced34fa52e244e50cce4f7b73c87cd51c00")
+        self.card.mkdir()
+        (self.card / "model.json").write_text(json.dumps(legacy), encoding="utf-8")
+        (self.card / "handbook.html").write_text(page, encoding="utf-8")
+        self.run_cli("check")
+        self.run_cli("repair", "--revision", 1)
+        self.assertEqual(self.page(), page)
+        self.form = legacy["work"]
+        self.update(1)
+        self.assertEqual((self.model(), self.page()), (legacy, page))
+        self.form["next"] = ["复核最新观察"]
+        self.update(1)
+        records = self.model()["work"]["records"]
+        self.assertEqual(records[0]["supersededBy"], ["recheck"])
+        self.assertFalse(records[1]["applicability"]["needsReview"])
+        self.assertIn('id="superseded-records"', self.page())
+        self.run_cli("check")
+
+    def test_ancestor_link_is_rejected_before_any_write_lock(self):
+        ordinary = self.root / "ordinary"
+        ordinary.mkdir()
+        alias = self.root / "alias"
+        if os.name == "nt":
+            # A directory junction exercises the reparse-point check without symlink privileges.
+            subprocess.run(["cmd", "/d", "/c", "mklink", "/J", "alias", "ordinary"],
+                           cwd=self.root, check=True, capture_output=True)
+            self.addCleanup(alias.rmdir)
+        else:
+            alias.symlink_to(ordinary, target_is_directory=True)
+        self.write_draft()
+        for command in ("create", "update", "repair"):
+            with self.subTest(command=command), patch.object(panorama, "writer_lock") as lock:
+                with self.assertRaisesRegex(ValueError, "链接路径"):
+                    panorama.publish(command, alias / "subdir" / "review",
+                                     self.draft if command != "repair" else None, expected=1)
+                lock.assert_not_called()
+        self.assertEqual(list(ordinary.iterdir()), [])
 
     def test_observations_pin_the_bytes_at_each_publication(self):
         receipt = self.root / "result.json"
@@ -164,6 +219,24 @@ class PanoramaTests(unittest.TestCase):
         self.assertEqual(second["sourceBindings"][ref]["sha256"], second_digest)
         self.assertIn(f"{ref}?rf_observation=repeat&rf_sha256={second_digest}", Page(self.page()).anchors)
         self.assertIn("离线链接打开当前位置", self.page())
+        # Reopen an earlier publication that saved both digests and only the forward correction link.
+        legacy = self.model()
+        legacy["work"]["records"][1].pop("supersededBy")
+        (self.card / "model.json").write_text(json.dumps(legacy), encoding="utf-8")
+        (self.card / "handbook.html").write_text(panorama.render(legacy), encoding="utf-8")
+        self.run_cli("check")
+        receipt.write_bytes(b'{"status":"third"}\n')
+        self.form["records"].append(dict(observation, id="final", supersedes="repeat", detail="第三次回读"))
+        self.update(2)
+        final_model = self.model()
+        chain = final_model["work"]["records"][1:]
+        self.assertEqual([(r["id"], r.get("supersedes"), r.get("supersededBy")) for r in chain],
+                         [("mock", None, ["repeat"]), ("repeat", "mock", ["final"]), ("final", "repeat", None)])
+        self.assertEqual([r["sourceBindings"][ref]["sha256"] for r in chain],
+                         [first_digest, second_digest, hashlib.sha256(receipt.read_bytes()).hexdigest()])
+        chain[0]["supersededBy"] = ["final"]
+        with self.assertRaisesRegex(ValueError, "supersedes"):
+            panorama.validate(final_model)
         self.run_cli("check")
 
     def test_existing_observation_never_borrows_a_later_attachment(self):

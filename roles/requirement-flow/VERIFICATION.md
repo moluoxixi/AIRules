@@ -13,6 +13,21 @@
 | 真实陈列卡的补丁 | 用候选阅读器只读检查四个工作区，每处发现 53 张卡，4 个项目内补丁均可按登记摘要读回。每处警告从 44 条降到 40 条，剩余引用均为项目外的绝对路径，仍需原件持有人提供可移交来源。 |
 | 历史附件的移交 | 采用已合入 main 的 [PR #29](https://github.com/moluoxixi/AIRules/pull/29) 的路径解析，在另一个解压位置核对 41 个归档、34,370 个条目、115 个导航页及 1,468 条链接。另用 143 字符的目的路径验证报告自身改名后仍可找到附件。清单列出的 5 个范围外历史目录和 2 个排除的私有配置保持原有范围。[归档清单与限制](verification/historical-attachments.md) |
 
+### 完整文件树审核后的复验
+
+独立审核盘点了首个候选 `2f08afb` 的 340 个角色文件和关联的分发、CI 源码，报告两项 P1 和四项 P2。该候选的[十项跨平台检查](https://github.com/moluoxixi/AIRules/actions/runs/46922813974)随后全部通过。下面记录针对六个原始反例的复验。
+
+| 原始问题 | 修正后的实测 |
+| --- | --- |
+| 未安装的角色误报通过 | 编译后的 CLI 对完整安装返回 0，对仅有其他角色、缺少 `panorama.py`、缺少 `reader.py` 的安装均返回 1，并指出缺失资产。 |
+| 导出竞争时清理错误目录 | 两个进程竞争同一目的地，只有一个完成，导出附件与原件字节一致。普通和 `python -O` 各 40 项通过，41 个真实归档的显式导出通过。 |
+| 已订正的观察仍像当前结论 | 三次观察各自保留原件摘要，当前验证区只列末次观察，历史记录双向关联。旧版仅含前向链接的卡仍可核对，后续业务修改发布时补全反向关系。 |
+| 修图经上层链接写到其他目录 | 创建、更新、修复遇到祖先目录链接均在取得写锁前拒绝。全景图 12 项通过。 |
+| 过期 PDF 替换整个画布 | Chromium 159 从已展开的观察和侧栏分别点击换版 PDF，来源窗口提示原件变更，下载链接隐藏。关闭窗口后原画布和已展开的记录仍在。7 项浏览器交互和 98 项阅读器回归通过。 |
+| 迁移漏报混合 Hook | 用 CLI 扫描已登记的纯知识库 Hook 返回 0；同一 Hook 接上旧流程后，返回 1 并列出冲突项。31 项扫描回归通过。 |
+
+在 macOS 上重跑全仓 Vitest，46 个文件、812 项通过；lint、类型检查、构建和打包安装也通过。以上观察针对本机样例和分发夹具。真实陈列的 UAT 业务操作和生产部署均未在此复验。
+
 ## 0.16.0 需求全景图与接手
 
 公开的设备借用样例包含[原始需求](__test__/scenarios/reservation/project/request.md)、[交互图页](__test__/scenarios/reservation/project/.requirements/active/reservation-cancel/handbook.html)、[结构化模型](__test__/scenarios/reservation/project/.requirements/active/reservation-cancel/model.json)、[实际回执](__test__/scenarios/reservation/project/evidence/local-cancel.json)及[原始输出](__test__/scenarios/reservation/project/evidence/local-cancel.json.output.txt)。在样例目录执行 `python3 -B check_cancel.py -v` 可重跑，然后从角色的 `scripts/panorama.py check` 核对配对文件。回执绑定需求原文、业务实现、测试和输出。

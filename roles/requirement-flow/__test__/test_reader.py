@@ -419,7 +419,7 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(headers.get_content_type(), "text/html")
         status, embedded, embed_headers = self.get(self.task_page_url(page) + "?embed=1")
         self.assertEqual(status, 200, embedded)
-        self.assertEqual(embedded, body + b'<style>.app-head>header{display:none!important}</style>')
+        self.assertEqual(embedded, body + run_path(str(SCRIPT))["TASK_EMBED"])
         self.assertEqual(embed_headers["Content-Security-Policy"], headers["Content-Security-Policy"])
         self.assertEqual(self.get(self.task_page_url(page))[1], body)
         self.assertEqual(self.get(model_url + "?embed=1")[1], model.read_bytes())
@@ -1545,7 +1545,7 @@ class ReaderServerTest(unittest.TestCase):
                 try:
                     status, data, headers = get(embedded)
                     self.assertEqual(status, 200)
-                    self.assertEqual(data, page_data + b'<style>.app-head>header{display:none!important}</style>')
+                    self.assertEqual(data, page_data + module.TASK_EMBED)
                     self.assertEqual(headers["Content-Security-Policy"], module.TASK_PAGE_CSP)
                     (project / model).write_bytes(b'{"work":{"id":"repair","title":"Repair","revision":2}}')
                     check_notification(409, "已更新")

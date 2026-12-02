@@ -2016,7 +2016,7 @@
     const version = ++sourceVersion
     const snapshot = catalog
     const metadata = documents.get(path) || sources.get(path)
-    if (!metadata && !catalog?.task_errors?.[path])
+    if (!metadata && !observation?.error && !catalog?.task_errors?.[path])
       return toast('该来源未收录，请先刷新内容。')
     const ownerRoute = routeInfo()
     const ownerVersion = readPageScope(ownerRoute)
@@ -2033,6 +2033,10 @@
     ui['source-content'].textContent = '正在读取来源…'
     if (!ui['source-dialog'].open)
       ui['source-dialog'].showModal()
+    if (observation?.error) {
+      ui['source-content'].textContent = observation.error
+      return
+    }
     const owner = () => catalog === snapshot && readPageScope() === ownerVersion
     const active = () => owner() && version === sourceVersion && ui['source-dialog'].open
     const request = {
@@ -2117,17 +2121,15 @@
     const data = event.data
     if (data?.type !== 'requirement-flow:pdf-source' || !read || !currentTaskFrame(read)
       || event.origin !== 'null' || event.source !== read.frame.contentWindow
-      || data.sha256 !== read.page.sha256 || data.model_sha256 !== read.page.model_sha256
-      || sources.get(data.path)?.attachment !== 'application/pdf') {
+      || data.request !== read.request || typeof data.href !== 'string') {
       return
     }
-    const references = (read.page.references || []).filter(ref => ref.target === data.path)
-    const ref = references.find(item => data.observation ? item.observation === data.observation : item.binding?.status === 'historical')
-      || references.find(item => !data.observation && !item.observation)
-    if (ref?.error)
-      toast(ref.error)
-    else if (ref)
-      openSource(ref.target, ref.observation ? ref : undefined)
+    const references = (read.page.references || []).filter(ref => ref.canvas_href === data.href)
+    const ref = references.find(item => item.binding?.status === 'historical') || references[0]
+    if (ref)
+      openSource(ref.target, ref)
+    else
+      toast('本版全景图未登记此 PDF 链接，请从来源与证据核对。')
   })
   ui['phase-filter'].addEventListener('click', (event) => {
     const button = event.target.closest('button[data-phase]')

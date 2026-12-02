@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 from runpy import run_path
+import stat
 import sys
 import tempfile
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
@@ -88,6 +89,15 @@ def applicability(record, work, features):
     return {"latestRelevantRevision": latest, "needsReview": latest > record["revision"]}
 
 
+def successors(records):
+    result = {}
+    for record in records:
+        if "supersedes" in record:
+            identifier(record["supersedes"])
+            result.setdefault(record["supersedes"], []).append(record["id"])
+    return result
+
+
 def validate(model):
     fields(model, ["protocol", "work"], [])
     require(model["protocol"] == {"version": FORMAT, "publication": PUBLICATION},
@@ -116,7 +126,7 @@ def validate(model):
                 string_list(item.get("next", []))
             else:
                 fields(item, ["id", "kind", "title", "detail", "revision"],
-                       ["features", "sources", "supersedes", "applicability", "sourceBindings", *OBSERVATION])
+                       ["features", "sources", "supersedes", "supersededBy", "applicability", "sourceBindings", *OBSERVATION])
                 require(isinstance(item["kind"], str) and item["kind"] in KINDS, "未知记录类型")
                 string(item["detail"])
                 for key in OBSERVATION:
@@ -161,6 +171,9 @@ def validate(model):
         require(feature.get("retired") or not any(indexed["features"][key].get("retired") for key in targets),
                 "当前业务流程不能指向已退出范围的功能：" + feature["id"])
     records = indexed["records"]
+    declared = {key: item["supersededBy"] for key, item in records.items() if "supersededBy" in item}
+    if declared:  # Older panorama/1 pairs only stored the forward link.
+        require(declared == successors(records.values()), "被订正记录与后续记录的 supersedes 不一致")
     for record in records.values():
         seen = {record["id"]}
         while "supersedes" in record:
@@ -202,10 +215,13 @@ def make_model(draft, previous=None, bind_source=None):
             identifier(item.get("id"))
             before = history.pop(item["id"], None)
             item.pop("revision", None)
+            if group == "records":
+                item.pop("supersededBy", None)
             if item.get("kind") == "verification":
                 item.pop("applicability", None)
                 item.pop("sourceBindings", None)
-            old_content = {k: v for k, v in (before or {}).items() if k not in ("revision", "applicability", "sourceBindings")}
+            old_content = {k: v for k, v in (before or {}).items()
+                           if k not in ("revision", "applicability", "sourceBindings", "supersededBy")}
             same = item == old_content
             if before and group == "records":
                 require(item.get("kind") == before["kind"], "已有记录 ID 不能改变类型：" + item["id"])
@@ -218,8 +234,10 @@ def make_model(draft, previous=None, bind_source=None):
                     mark_record(before)
                     mark_record(item)
             item["revision"] = before["revision"] if same else version
-            if before and "sourceBindings" in before:
-                item["sourceBindings"] = deepcopy(before["sourceBindings"])
+            if before and group == "records":
+                for key in ("sourceBindings", "supersededBy"):
+                    if key in before:
+                        item[key] = deepcopy(before[key])
         if group == "records":
             require(not any(item["kind"] in ("decision", "verification") for item in history.values()),
                     "保留历史决定及观察，可添加 supersedes 订正")
@@ -246,15 +264,23 @@ def make_model(draft, previous=None, bind_source=None):
     features = {item["id"]: item for item in work.get("features", [])}
     for key in changed_features & features.keys():
         features[key]["revision"] = version
-    for item in work.get("records", []):
+    records = work.get("records", [])
+    for item in records:
         if item.get("kind") == "verification":
             string_list(item.get("features", []))
             require(all(key in features for key in item.get("features", [])), "验证观察关联了不存在的功能")
             item["applicability"] = applicability(item, work, features)
+    if previous and dict(work, revision=old["revision"]) == old:
+        validate(previous)
+        return previous
+    corrections = successors(records)
+    for item in records:
+        if item["id"] in corrections:
+            item["supersededBy"] = corrections[item["id"]]
+        else:
+            item.pop("supersededBy", None)
     model = {"protocol": {"version": FORMAT, "publication": PUBLICATION}, "work": work}
     validate(model)
-    if previous and dict(work, revision=old["revision"]) == old:
-        return previous
     if bind_source:
         old_ids = {item["id"] for item in old.get("records", [])}
         for item in work.get("records", []):
@@ -371,9 +397,15 @@ def render(model):
     feature_by_id = {item["id"]: item for item in features}
     record_by_id = {item["id"]: item for item in records}
 
+    def title(item):
+        if item.get("supersededBy"):
+            return item["title"] + "（已被订正）"
+        if item.get("retired"):
+            return item["title"] + "（已退出范围）"
+        return item["title"]
+
     def jump(prefix, item):
-        title = item["title"] + ("（已退出范围）" if prefix == "feature" and item.get("retired") else "")
-        return f'<a href="#{prefix}-{escape(item["id"])}">{escape(title)}</a>'
+        return f'<a href="#{prefix}-{escape(item["id"])}">{escape(title(item))}</a>'
 
     def related(record):
         return set(record.get("features", []))
@@ -402,7 +434,7 @@ def render(model):
             latest = item["applicability"]["latestRelevantRevision"]
             rows.append(("适用范围", f"关联的需求范围、功能或依据在 v{latest} 有更新，请复核这次观察是否仍适用。"))
         metadata = "".join(f"<dt>{label}</dt><dd>{value}</dd>" for label, value in rows)
-        return (f'<details class="record" id="record-{escape(item["id"])}"><summary><span>{escape(item["title"])}</span>'
+        return (f'<details class="record" id="record-{escape(item["id"])}"><summary><span>{escape(title(item))}</span>'
                 f'<small>{escape(item["id"])} · v{item["revision"]}</small></summary>'
                 f'<div class="body"><p>{escape(item["detail"])}</p><dl>{metadata}</dl></div></details>')
 
@@ -422,15 +454,20 @@ def render(model):
             sections.append(("features", "功能与关联", '<div class="features">' + "".join(cards) + "</div>"))
         if retired_cards:
             sections.append(("retired", "已退出范围的功能", '<div class="features">' + "".join(retired_cards) + "</div>"))
-    historical = {item["id"] for item in records if item.get("features")
+    corrected = {item["id"] for item in records if item.get("supersededBy")}
+    historical = {item["id"] for item in records if item["id"] not in corrected and item.get("features")
                   and all(feature_by_id[key].get("retired") for key in item["features"])}
     for key, label in KINDS.items():
-        members = [item for item in records if item["kind"] == key and item["id"] not in historical]
+        members = [item for item in records if item["kind"] == key and item["id"] not in historical
+                   and not item.get("supersededBy")]
         if members:
             sections.append((key, label, "".join(show_record(item) for item in members)))
     if historical:
         sections.append(("historical-records", "已退出范围的记录",
                          "".join(show_record(item) for item in records if item["id"] in historical)))
+    if corrected:
+        sections.append(("superseded-records", "已被订正的历史记录",
+                         "".join(show_record(item) for item in records if item["id"] in corrected)))
     if work.get("next"):
         sections.append(("next", "接手后从这里继续", links(map(escape, work["next"]))))
     nav = "".join(f'<a href="#{key}">{label}</a>' for key, label, _ in sections)
@@ -480,9 +517,18 @@ def writer_lock(card):
 
 def safe_pair(card):
     paths = [card / name for name in ("model.json", "handbook.html")]
-    for path in [card, *paths]:
-        require(not path.is_symlink() and not (path.exists() and getattr(path.lstat(), "st_file_attributes", 0) & 0x400),
-                "不能修改链接路径：" + str(path))
+    for path in [*reversed(card.parents), card, *paths]:
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(info.st_mode):
+            # macOS exposes these OS-owned temporary roots through /private.
+            if (sys.platform == "darwin" and path in (Path("/tmp"), Path("/var"))
+                    and path.resolve() == Path("/private") / path.name):
+                continue
+            raise ValueError("不能修改链接路径：" + str(path))
+        require(not getattr(info, "st_file_attributes", 0) & 0x400, "不能修改链接路径：" + str(path))
     return paths
 
 

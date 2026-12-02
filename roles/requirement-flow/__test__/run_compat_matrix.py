@@ -35,9 +35,9 @@ VITEST_FILES = [
     "reader-links.test.ts", "reader-anchors.test.ts", "reader-records.test.ts",
 ]
 PYTHON_SUITES = [
-    ("test_evidence.py", 28), ("test_panorama.py", 10), ("test_second_projects.py", 6),
+    ("test_evidence.py", 28), ("test_panorama.py", 12), ("test_second_projects.py", 6),
     ("test_reader.py", 98), ("test_ponytail.py", 22),
-    ("test_workflow_conflicts.py", 30),
+    ("test_workflow_conflicts.py", 31),
 ]
 
 # Keep the existing 60-second Reader deadline. Emit the same 30-second stack

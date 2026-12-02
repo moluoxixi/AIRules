@@ -1,11 +1,49 @@
 import type { McpProjection } from './types/hosts.js'
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
+import type { VendorManifest } from './types/manifest.js'
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import kleur from 'kleur'
 import { findHostConfig, resolveGlobalAgentSkillsPath, resolveHostPaths } from './hosts.js'
 import { applyMcpServerProjection, readInstalledMcpServers, readTomlMcpServerNames } from './install.js'
 import { DEFAULT_ROLE } from './roles.js'
+import { buildStagingPlan } from './vendor-staging.js'
+
+/** Use the selected role's source inventory, even if its installed projections were removed. */
+export function verifyInstalledRole(manifest: VendorManifest, moluoHome: string, userHome: string, role: string): void {
+  const plan = buildStagingPlan(manifest, moluoHome, role)
+  if (plan.roleSource)
+    verifyInstalledTree(plan.roleSource, path.join(moluoHome, 'roles', role), role)
+  for (const asset of plan.assets) {
+    const target = path.join(moluoHome, 'vendor', asset.target)
+    if (asset.kind === 'skill') {
+      verifyInstalledTree(asset.source, target, role)
+      const projected = path.join(resolveGlobalAgentSkillsPath(userHome), path.basename(target))
+      if (!existsSync(projected) || realpathSync(projected) !== realpathSync(target))
+        verifyInstalledTree(asset.source, projected, role)
+    }
+    else if (!statSync(target, { throwIfNoEntry: false })?.isFile()) {
+      // Shared MCP catalogs are normalized and merged during staging.
+      throw new Error(`Missing installed MCP catalog for AIRules role "${role}": ${target}`)
+    }
+  }
+}
+
+function verifyInstalledTree(source: string, target: string, role: string): void {
+  const expected = statSync(source)
+  const actual = statSync(target, { throwIfNoEntry: false })
+  if (!actual)
+    throw new Error(`Missing installed asset for AIRules role "${role}": ${target}`)
+  if (expected.isDirectory() && actual.isDirectory()) {
+    for (const name of readdirSync(source))
+      verifyInstalledTree(path.join(source, name), path.join(target, name), role)
+    return
+  }
+  if (!expected.isFile() || !actual.isFile() || expected.size !== actual.size
+    || !readFileSync(source).equals(readFileSync(target))) {
+    throw new Error(`Installed asset differs from AIRules role "${role}": ${target}`)
+  }
+}
 
 /** Verify the mandatory canonical skills layer shared by every role and host. */
 export async function verifyGlobalAgentSkills(

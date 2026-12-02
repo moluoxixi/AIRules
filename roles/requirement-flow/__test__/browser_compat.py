@@ -359,9 +359,12 @@ class ReaderBrowserCompatibility(unittest.TestCase):
         page.locator('#close-source').click()
         self.session.write(path, pdf + b'changed')
         self.expected_project = tree_snapshot(self.session.project)
-        citation.click()
-        expect(page.locator('#source-content')).to_contain_text('原件已变更')
-        expect(page.locator('#source-original')).to_be_hidden()
+        for link in (frame.get_by_role('link', name=ref, exact=True), citation):
+            link.click()
+            expect(page.locator('#source-content')).to_contain_text('原件已变更')
+            expect(page.locator('#source-original')).to_be_hidden()
+            page.locator('#close-source').click()
+            expect(frame.locator('#record-result[open]')).to_be_visible()
 
     def test_mouse_opens_the_same_versioned_image_from_markdown_and_panorama_evidence(self):
         png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGNYxTAzdD8DAAjkAljSjNb3AAAAAElFTkSuQmCC")
