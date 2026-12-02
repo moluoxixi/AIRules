@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 import re
 from runpy import run_path
 from socketserver import TCPServer
+import stat
 import subprocess
 import sys
 import threading
@@ -41,9 +42,11 @@ TASK_EMBED = b"""<style>.app-head>header{display:none!important}</style>
 <script>
 document.addEventListener('click', event => {
   const link = event.target.closest('a[href]');
-  if (!link || link.origin !== location.origin || !link.pathname.toLowerCase().endsWith('.pdf')) return;
+  if (!link || link.origin !== location.origin) return;
+  const url = new URL(link.href);
+  if (!url.searchParams.has('rf_observation') && !url.pathname.toLowerCase().endsWith('.pdf')) return;
   event.preventDefault();
-  parent.postMessage({type: 'requirement-flow:pdf-source', href: link.getAttribute('href'),
+  parent.postMessage({type: 'requirement-flow:source', href: link.getAttribute('href'),
                       request: new URLSearchParams(location.search).get('embed_request')}, '*');
 });
 </script>"""
@@ -92,9 +95,13 @@ def local_path(root, name):
         if lowered in BLOCKED_PARTS or lowered == '.env' or lowered.startswith('.env.'):
             raise ReaderError('不读取隐藏或凭据路径：' + name)
         path /= part
-        if path.is_symlink():
+        try:
+            metadata = path.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        if stat.S_ISLNK(metadata.st_mode):
             raise ReaderError('不读取符号链接：' + name)
-        if path.exists() and bool(getattr(path.lstat(), 'st_file_attributes', 0) & 0x400):
+        if getattr(metadata, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             raise ReaderError('不读取链接路径：' + name)
     stored_credentials = (path.stem.lstrip('.').casefold() in CREDENTIAL_STEMS
                           and path.suffix.lower() in CREDENTIAL_SUFFIXES)
@@ -190,7 +197,7 @@ def panorama_references(root, page, work, sources, discover_pair):
         try:
             name, parsed, kind = link_target(root, page['path'], href)
             item.update(target=name, kind=kind)
-            if kind != 'external' and name.lower().endswith('.pdf'):
+            if kind != 'external' and (observation or name.lower().endswith('.pdf')):
                 item['canvas_href'] = href
             if kind != 'external' and PurePosixPath(name).name in TASK_FILES:
                 if discover_pair(name) and PurePosixPath(name).name == 'handbook.html':

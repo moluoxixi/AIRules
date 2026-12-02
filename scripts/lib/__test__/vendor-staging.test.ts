@@ -66,6 +66,39 @@ function writeRoleContract(homeDir: string, vendor: string, role: string): void 
 }
 
 describe('rebuildVendorAssets', () => {
+  it('requires a declared skills root and a distributable skill for a skills-only role', async () => {
+    const { root, homeDir } = createFixture()
+    const source = repoPath(homeDir, 'remote', 'roles', 'demo')
+    const manifestPath = writeManifest(root, 'skills-only', [vendorDefinition('remote', [{ kind: 'role-assets', sourceDir: 'roles/demo' }])])
+    const rebuild = () => rebuildVendorAssets({ homeDir, role: 'demo', manifestPath })
+    writeFile(path.join(source, 'role.yaml'), 'role_id: demo\nassets:\n  skills: native/skills\n')
+
+    await expect(rebuild()).rejects.toThrow(/missing its declared skills directory: native\/skills/u)
+    writeFile(path.join(source, 'native', 'skills', '.gitignore'), '*\n')
+    await expect(rebuild()).rejects.toThrow(/distribution contains no SKILL.md/u)
+    writeFile(path.join(source, 'native', 'skills', 'group', 'different-name', 'SKILL.md'), '# Demo\n')
+    expect((await rebuild()).skills).toEqual(['different-name'])
+  })
+
+  it('allows roles that provide only MCP or obtain all skills through shared projections', async () => {
+    const { root, homeDir } = createFixture()
+    const source = repoPath(homeDir, 'remote', 'roles', 'demo')
+    const roleSource = { kind: 'role-assets', sourceDir: 'roles/demo' }
+    const manifestPath = writeManifest(root, 'only-mcp', [vendorDefinition('remote', [roleSource])])
+    writeFile(path.join(source, 'role.yaml'), 'role_id: demo\nassets:\n  mcp: mcp\n')
+    writeFile(path.join(source, 'mcp', 'mcp.json'), validMcp())
+    expect((await rebuildVendorAssets({ homeDir, role: 'demo', manifestPath })).skills).toEqual([])
+
+    const sharedManifest = writeManifest(root, 'shared-only', [vendorDefinition('remote', [
+      roleSource,
+      { kind: 'skills', sourceBaseDir: 'shared', skills: ['public'] },
+    ])])
+    writeFile(path.join(source, 'role.yaml'), 'role_id: demo\nassets:\n  skills: skills\n')
+    writeFile(path.join(source, 'skills', '.gitignore'), '*\n')
+    writeFile(repoPath(homeDir, 'remote', 'shared', 'public', 'SKILL.md'), '# Public\n')
+    expect((await rebuildVendorAssets({ homeDir, role: 'demo', manifestPath: sharedManifest })).skills).toEqual(['public'])
+  })
+
   it('deduplicates partial explicit and namespace overlap before installation', async () => {
     const { root, homeDir } = createFixture()
     for (const skill of ['shared', 'one', 'two'])

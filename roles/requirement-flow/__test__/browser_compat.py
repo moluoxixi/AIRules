@@ -420,6 +420,7 @@ class ReaderBrowserCompatibility(unittest.TestCase):
         inner = frame.get_by_role('link', name=reference, exact=True)
         inner_url = inner.evaluate('(a) => a.href')
         self.assertEqual(self.session.get(inner_url.removeprefix(self.session.url))[:2], (200, png))
+        open_image(inner, 'rf_sha256')
         self.session.write(evidence, png + b'changed')
         self.expected_project = tree_snapshot(self.session.project)
         citation.click()
@@ -430,6 +431,10 @@ class ReaderBrowserCompatibility(unittest.TestCase):
         with page.expect_response(lambda response: response.url == inner_url) as replaced:
             inner.click()
         self.assertEqual(replaced.value.status, 409)
+        expect(page.locator('#source-content')).to_contain_text('原件已变更')
+        expect(page.locator('#source-original')).to_be_hidden()
+        page.locator('#close-source').click()
+        expect(frame.locator('#record-readback[open]')).to_be_visible()
         self.refresh()
         page.locator('#context').get_by_text('来源与证据', exact=True).click()
         expect(page.locator('#context')).to_contain_text('原件已变更')

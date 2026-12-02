@@ -235,7 +235,7 @@ def make_model(draft, previous=None, bind_source=None):
                     mark_record(item)
             item["revision"] = before["revision"] if same else version
             if before and group == "records":
-                for key in ("sourceBindings", "supersededBy"):
+                for key in ("sourceBindings", "supersededBy", "applicability"):
                     if key in before:
                         item[key] = deepcopy(before[key])
         if group == "records":
@@ -258,27 +258,43 @@ def make_model(draft, previous=None, bind_source=None):
                     feature["next"] = [key for key in feature["next"] if key not in retired]
                     feature["revision"] = version
                     context_changed = True
+    records = work.get("records", [])
+    corrections = successors(records)
+    old_corrections = successors(old.get("records", []))
+    for item in records:
+        key = item["id"]
+        if set(corrections.get(key, [])) != set(old_corrections.get(key, [])):
+            mark_record(item)
     work["revision"] = version
     work["scopeRevision"] = version if scope_changed or not old else old["scopeRevision"]
     work["contextRevision"] = version if scope_changed or context_changed or not old else old["contextRevision"]
     features = {item["id"]: item for item in work.get("features", [])}
     for key in changed_features & features.keys():
         features[key]["revision"] = version
-    records = work.get("records", [])
+    if previous and dict(work, revision=old["revision"]) == old:
+        validate(previous)
+        return previous
+    revised_at = {item["id"]: item["revision"] for item in records}
+    for item in records:
+        if item["id"] in corrections:
+            item["supersededBy"] = corrections[item["id"]]
+            if item["kind"] == "decision":
+                # Decisions are immutable, so an old card also provides the exact correction revision.
+                changed_at = max(revised_at[new] for new in item["supersededBy"])
+                targets = item.get("features", [])
+                string_list(targets)
+                if not targets:
+                    work["scopeRevision"] = max(work["scopeRevision"], changed_at)
+                for key in targets:
+                    require(key in features, "被订正的记录关联了不存在的功能：" + key)
+                    features[key]["revision"] = max(features[key]["revision"], changed_at)
+        else:
+            item.pop("supersededBy", None)
     for item in records:
         if item.get("kind") == "verification":
             string_list(item.get("features", []))
             require(all(key in features for key in item.get("features", [])), "验证观察关联了不存在的功能")
             item["applicability"] = applicability(item, work, features)
-    if previous and dict(work, revision=old["revision"]) == old:
-        validate(previous)
-        return previous
-    corrections = successors(records)
-    for item in records:
-        if item["id"] in corrections:
-            item["supersededBy"] = corrections[item["id"]]
-        else:
-            item.pop("supersededBy", None)
     model = {"protocol": {"version": FORMAT, "publication": PUBLICATION}, "work": work}
     validate(model)
     if bind_source:

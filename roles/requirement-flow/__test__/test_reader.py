@@ -1967,6 +1967,31 @@ class ReaderServerTest(unittest.TestCase):
                 self.assertEqual(len(capped["warnings"]), 3)
                 self.assertFalse(capped["documents"][0]["links"][-1]["exists"])
 
+    def test_local_path_rechecks_reparse_points_and_preserves_missing_source_errors(self):
+        reader = run_path(str(SCRIPT))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / 'sources'
+            folder.mkdir()
+            source = folder / 'note.md'
+            source.write_bytes(b'original')
+            self.assertEqual(reader['text_file'](root, 'sources/note.md')[0], b'original')
+
+            # Emulate a directory replaced by a Windows junction between reads.
+            reparse = Mock(st_mode=folder.stat().st_mode, st_file_attributes=0x400)
+            original_lstat = Path.lstat
+            with patch.object(Path, 'lstat', lambda path: reparse if path == folder else original_lstat(path)):
+                with self.assertRaisesRegex(reader['ReaderError'], '链接路径') as blocked:
+                    reader['text_file'](root, 'sources/note.md')
+                self.assertEqual(blocked.exception.status, 403)
+
+            source.unlink()
+            (root / 'plain').write_bytes(b'not a directory')
+            for path in ('sources/note.md', 'plain/child.md'):
+                with self.subTest(path=path), self.assertRaises(reader['ReaderError']) as missing:
+                    reader['text_file'](root, path)
+                self.assertEqual(missing.exception.status, 404)
+
     def test_symlink_failures_keep_lexical_link_types_without_reading_alias_or_target(self):
         spec = importlib.util.spec_from_file_location("requirement_flow_reader_typed_symlinks", SCRIPT)
         module = importlib.util.module_from_spec(spec)

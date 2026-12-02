@@ -35,8 +35,8 @@ VITEST_FILES = [
     "reader-links.test.ts", "reader-anchors.test.ts", "reader-records.test.ts",
 ]
 PYTHON_SUITES = [
-    ("test_evidence.py", 28), ("test_panorama.py", 12), ("test_second_projects.py", 6),
-    ("test_reader.py", 98), ("test_ponytail.py", 22),
+    ("test_evidence.py", 28), ("test_panorama.py", 15), ("test_second_projects.py", 6),
+    ("test_reader.py", 99), ("test_ponytail.py", 22),
     ("test_workflow_conflicts.py", 31),
 ]
 

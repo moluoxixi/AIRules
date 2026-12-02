@@ -28,6 +28,15 @@
 
 在 macOS 上重跑全仓 Vitest，46 个文件、812 项通过；lint、类型检查、构建和打包安装也通过。以上观察针对本机样例和分发夹具。真实陈列的 UAT 业务操作和生产部署均未在此复验。
 
+第二次全量扫描复跑了以上六个反例，确认均已修复。同版公开预约样例更新到新一版后，两种模型均能分辨过期回执与待验的真实环境。审核另复现跨功能订正、分发源缺少技能、过期图片打断画布三项问题。该版 Windows / Node 20 的 98 项阅读器用例均返回通过，但完整阶段超过 60 秒，计为失败。[该版 CI 及日志](https://github.com/moluoxixi/AIRules/actions/runs/46926655887)
+
+- 原关联 A 的决定被只关联 B 的决定订正后，A 和 B 的旧观察均提示复核，C 保持原判。使用旧发布器生成的配对仍可原样核对，下一次实际业务修改时会从当时的订正版次补记影响。全景图 15 项通过。
+- 仅有角色清单、缺少已声明技能目录的 Git 源，实际安装与校验均返回 1。现有七种角色的分发计划均有效；回归覆盖从上游取得全部技能和只提供 MCP 的角色。
+- Chromium 159 从已展开的观察打开并核对图片原件，替换文件后点击相同链接返回 409，提示变化，关闭提示时记录仍展开。画布内登记了观察版本的来源复用同一来源窗口。7 项浏览器交互通过。
+- 同一分量的路径检查合为一次 `lstat`，继续拒绝符号链接和 Windows reparse 路径。在两个大目录 HTTP 用例中，文件元数据调用从 424,441 次降至 173,839 次。本机阅读器 99 项通过。跨平台时限维持原值。
+
+该版在 macOS 上全仓 Vitest 46 个文件、814 项通过，lint、类型检查、构建和打包安装通过。
+
 ## 0.16.0 需求全景图与接手
 
 公开的设备借用样例包含[原始需求](__test__/scenarios/reservation/project/request.md)、[交互图页](__test__/scenarios/reservation/project/.requirements/active/reservation-cancel/handbook.html)、[结构化模型](__test__/scenarios/reservation/project/.requirements/active/reservation-cancel/model.json)、[实际回执](__test__/scenarios/reservation/project/evidence/local-cancel.json)及[原始输出](__test__/scenarios/reservation/project/evidence/local-cancel.json.output.txt)。在样例目录执行 `python3 -B check_cancel.py -v` 可重跑，然后从角色的 `scripts/panorama.py check` 核对配对文件。回执绑定需求原文、业务实现、测试和输出。

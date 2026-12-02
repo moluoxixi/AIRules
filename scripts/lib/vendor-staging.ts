@@ -156,7 +156,7 @@ function requireRoleAssetRoot(
   return normalized
 }
 
-function requireCanonicalRoleContract(roleRoot: string, role: string, vendorId: string): CanonicalRoleAssetRoots {
+function requireCanonicalRoleContract(roleRoot: string, role: string, vendorId: string) {
   const roleManifest = path.join(roleRoot, 'role.yaml')
   const roleManifestStats = fs.lstatSync(roleManifest, { throwIfNoEntry: false })
   if (!roleManifestStats?.isFile() || roleManifestStats.isSymbolicLink()) {
@@ -180,8 +180,13 @@ function requireCanonicalRoleContract(roleRoot: string, role: string, vendorId: 
   if (contract.assets !== undefined && !isRecord(contract.assets))
     throw new Error(`Vendor "${vendorId}" role.yaml assets must be an object`)
   const assets = contract.assets as Record<string, unknown> | undefined
+  const skillsPath = requireRoleAssetRoot(assets, 'skills', roleManifest)
+  const skillsRoot = resolveRoleChild(roleRoot, skillsPath, 'directory')
+  if (assets?.skills !== undefined && !skillsRoot)
+    throw new Error(`Role "${role}" is missing its declared skills directory: ${skillsPath}`)
   return {
-    skills: requireRoleAssetRoot(assets, 'skills', roleManifest),
+    skillsRoot,
+    skillsOnly: assets?.skills !== undefined && Object.keys(assets).length === 1,
     mcp: requireRoleAssetRoot(assets, 'mcp', roleManifest),
   }
 }
@@ -355,14 +360,11 @@ function resolveRoleSource(
   rejectSymbolicLinkPathSegments(checkoutRoot, sourceDir, vendorId)
   const roleRoot = requireSource(checkoutRoot, sourceDir, 'directory', vendorId)
   validateRoleSourceTree(roleRoot, roleRoot, vendorId)
-  requireCanonicalRoleContract(roleRoot, role, vendorId)
   return roleRoot
 }
 
-function expandRoleAssets(roleRoot: string, vendorId: string, setup: NonNullable<VendorLink['setup']>, origin: string): PlannedAsset[] {
+function expandRoleAssets(roleRoot: string, skillsRoot: string | undefined, vendorId: string, setup: NonNullable<VendorLink['setup']>, origin: string): PlannedAsset[] {
   const roleAssets: PlannedAsset[] = []
-  const assetRoots = requireCanonicalRoleContract(roleRoot, path.basename(roleRoot), vendorId)
-  const skillsRoot = resolveRoleChild(roleRoot, assetRoots.skills, 'directory')
   if (skillsRoot) {
     for (const { name, source } of collectFlattenedSkillSources(skillsRoot)) {
       requireSkill(source, roleRoot, vendorId)
@@ -415,7 +417,9 @@ export function buildStagingPlan(
     roleSource = resolveRoleSource(homeDir, role, roleDeclaration.vendorId, roleDeclaration.source)
     roleVendorId = roleDeclaration.vendorId
     const roots = requireCanonicalRoleContract(roleSource, role, roleVendorId)
-    roleAssets = expandRoleAssets(roleSource, roleVendorId, roleDeclaration.setup, roleDeclaration.origin)
+    roleAssets = expandRoleAssets(roleSource, roots.skillsRoot, roleVendorId, roleDeclaration.setup, roleDeclaration.origin)
+    if (roots.skillsOnly && roleAssets.length === 0 && !uniqueOrdinary.some(asset => asset.kind === 'skill'))
+      throw new Error(`Role "${role}" declares only skills but its distribution contains no SKILL.md`)
     const mcpRoot = resolveRoleChild(roleSource, roots.mcp, 'directory')
     roleMcpPath = mcpRoot ? path.join(mcpRoot, 'mcp.json') : undefined
   }

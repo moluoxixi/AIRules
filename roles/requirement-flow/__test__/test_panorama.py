@@ -312,6 +312,74 @@ class PanoramaTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             panorama.validate(latest)
 
+    def test_corrections_cover_previous_and_new_scopes_without_moving_unrelated_checks(self):
+        features = ["a", "b", "c", "d"]
+        decision = {"id": "policy", "kind": "decision", "title": "资格决定", "detail": "采用原定资格"}
+        verification = {"kind": "verification", "title": "独立回读", "detail": "已读回"}
+        checks = [dict(verification, id="check-" + key, features=[key]) for key in features]
+        for original, new, expected in [(["a"], ["b"], [2, 2, 1, 1]),
+                                        ([], ["b"], [2, 2, 2, 2]), (["a"], [], [2, 2, 2, 2])]:
+            with self.subTest(original=original, new=new):
+                form = dict(self.form, features=[{"id": key, "title": key} for key in features],
+                            records=[dict(decision, features=original), *checks])
+                prior = panorama.make_model(form)
+                form["records"].append(dict(decision, id="amend", features=new, supersedes="policy"))
+                updated = panorama.make_model(form, prior)
+                observed = [item["applicability"] for item in updated["work"]["records"] if item["kind"] == "verification"]
+                self.assertEqual(observed, [{"latestRelevantRevision": rev, "needsReview": rev > 1} for rev in expected])
+                if original == ["a"] and new == ["b"]:
+                    form["records"] += [dict(decision, id="last", features=["d"], supersedes="amend"),
+                                        dict(verification, id="repeat-a", features=["a"])]
+                    third = panorama.make_model(form, updated)
+                    self.assertEqual([f["revision"] for f in third["work"]["features"]], [2, 3, 1, 3])
+                    form["records"].append(dict(verification, id="correct-check", supersedes="check-c", features=["d"]))
+                    fourth = panorama.make_model(form, third)
+                    self.assertEqual(fourth["work"]["features"], third["work"]["features"])
+                    self.assertEqual(fourth["work"]["contextRevision"], 3)
+                    a_check = next(r for r in fourth["work"]["records"] if r["id"] == "repeat-a")
+                    self.assertEqual(a_check["applicability"], {"latestRelevantRevision": 2, "needsReview": False})
+
+    def test_historical_scope_is_recovered_at_its_correction_revision_on_a_real_update(self):
+        self.form["records"][0]["kind"] = "decision"
+        self.create()
+        self.form["records"].append(dict(self.form["records"][0], id="change", features=["reject"], supersedes="r"))
+        self.update(1)
+        old = self.model()
+        work = old["work"]
+        # Old publishers changed only the new decision's feature and left the previous feature at v1.
+        original = next(f for f in work["features"] if f["id"] == "correct")
+        original["revision"] = 1
+        work["records"][1]["applicability"] = {"latestRelevantRevision": 1, "needsReview": False}
+        (self.card / "model.json").write_text(json.dumps(old), encoding="utf-8")
+        page = panorama.render(old)
+        (self.card / "handbook.html").write_text(page, encoding="utf-8")
+        self.run_cli("check")
+        self.form = copy.deepcopy(work)
+        self.update(2)
+        self.assertEqual((self.model(), self.page()), (old, page))
+        self.form["next"] = ["复核归属"]
+        self.update(2)
+        fixed = self.model()["work"]
+        self.assertEqual(fixed["revision"], 3)
+        self.assertEqual(fixed["records"][1]["applicability"], {"latestRelevantRevision": 2, "needsReview": True})
+        self.run_cli("check")
+
+    def test_restoring_an_edited_rule_marks_its_previous_scope_only_when_the_link_changes(self):
+        form = copy.deepcopy(self.form)
+        first = panorama.make_model(form)
+        replacement = dict(form["records"][0], id="new-rule", features=["reject"], supersedes="r")
+        form["records"].append(replacement)
+        amended = panorama.make_model(form, first)
+        self.assertEqual([f["revision"] for f in amended["work"]["features"]], [2, 2])
+        replacement["detail"] += "，备注"
+        edited = panorama.make_model(form, amended)
+        form["next"] = ["读取最新备注"]
+        later = panorama.make_model(form, edited)
+        self.assertEqual([f["revision"] for f in later["work"]["features"]], [3, 2])
+        del replacement["supersedes"]
+        restored = panorama.make_model(form, later)
+        self.assertEqual([f["revision"] for f in restored["work"]["features"]], [5, 5])
+
     def test_retiring_verified_feature_preserves_history_but_removes_current_flow(self):
         self.create()
         original = self.model()["work"]["records"][1]

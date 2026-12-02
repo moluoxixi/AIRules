@@ -2119,7 +2119,7 @@
   window.addEventListener('message', (event) => {
     const read = taskFrameRead
     const data = event.data
-    if (data?.type !== 'requirement-flow:pdf-source' || !read || !currentTaskFrame(read)
+    if (data?.type !== 'requirement-flow:source' || !read || !currentTaskFrame(read)
       || event.origin !== 'null' || event.source !== read.frame.contentWindow
       || data.request !== read.request || typeof data.href !== 'string') {
       return
@@ -2129,7 +2129,7 @@
     if (ref)
       openSource(ref.target, ref)
     else
-      toast('本版全景图未登记此 PDF 链接，请从来源与证据核对。')
+      toast('本版全景图未登记此链接，请从来源与证据核对。')
   })
   ui['phase-filter'].addEventListener('click', (event) => {
     const button = event.target.closest('button[data-phase]')
