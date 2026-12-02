@@ -180,19 +180,6 @@ class IntegrationTests(unittest.TestCase):
                        'extracted_as': 'README.archived.md',
                        'sha256': sha(source_readme)}, mappings['mapped_files'])
 
-    def test_relocated_report_resolves_relative_links_to_relocated_evidence(self):
-        long_path = '/'.join(['historical-evidence-directory' * 2] * 5)
-        report = long_path + '/report/final-report.md'
-        evidence = long_path + '/logs/result.output.txt'
-        root = make_fixture(self.base, file_names=[
-            (report, b'[command output](../logs/result.output.txt)\n'),
-            (evidence, b'captured command output\n'),
-        ])
-        stats = self.verify(root)
-        self.assertEqual(stats['mapped_windows_paths'], 2)
-        self.assertEqual(stats['links_resolved_via_path_map'], 1)
-        self.assertEqual(stats['portable_entry_links'], 5)
-
     def test_collision_alias_does_not_overwrite_other_zip_member(self):
         root = make_fixture(self.base, file_names=[
             ('README.archived.md', b'not original readme'),
@@ -200,6 +187,86 @@ class IntegrationTests(unittest.TestCase):
         ])
         with self.assertRaisesRegex(mod.EvidenceError, 'target already exists'):
             self.verify(root)
+
+    def test_long_report_and_relative_links_survive_relocation(self):
+        # More than 240 characters, even with a short output root. Both
+        # report and sibling must be flattened by the real extraction code.
+        directory = 'report/' + '/'.join(c * 80 for c in 'abc')
+        report = directory + '/final-report.md'
+        sibling = directory + '/sibling.txt'
+        evidence_dir = 'logs-' + 'd' * 80
+        evidence = directory.rsplit('/', 1)[0] + '/' + evidence_dir + '/result.output.txt'
+        body = ('[sibling](sibling.txt#proof)\n'
+                f'[command output](../{evidence_dir}/result.output.txt)\n'
+                '[summary](../../../../summary.txt)\n').encode('ascii')
+        root = make_fixture(self.base, file_names=[
+            (report, body), (sibling, b'sibling proof'),
+            (evidence, b'captured command output'),
+            ('summary.txt', b'short proof'),
+        ])
+        # Also exercise an unmapped delivery page linking to the mapped report.
+        index = root / 'peer-review-final.md'
+        index.write_text(index.read_text(encoding='utf-8') +
+                         f'[report](historical-attachments/sample/{report})\n',
+                         encoding='utf-8')
+        source = root / 'historical-attachments/sample/attachments.zip'
+        original = source.read_bytes()
+        dest = self.base / 'deep output' / 'moved'
+        stats = self.verify(root, dest)
+        self.assertEqual(stats['navigation_pages'], 5)
+        self.assertEqual(stats['portable_entry_links'], 8)
+        self.assertEqual(stats['links_resolved_via_path_map'], 3)
+        self.assertEqual(stats['mapped_windows_paths'], 3)
+        self.assertEqual(stats['verified_entries_including_nested_archives'], 4)
+        folder = dest / 'historical-attachments/sample'
+        mappings = json.loads((dest / 'historical-attachments-path-map.json').read_text(encoding='utf-8'))
+        by_name = {e['zip_entry']: e for e in mappings['mapped_files']}
+        for name, expected in ((report, body), (sibling, b'sibling proof'), (evidence, b'captured command output')):
+            entry = by_name[name]
+            self.assertTrue(entry['extracted_as'].startswith('__p/'))
+            self.assertEqual((folder / entry['extracted_as']).read_bytes(), expected)
+            self.assertEqual(entry['sha256'], sha(expected))
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual((folder / 'attachments.zip').read_bytes(), original)
+        self.assertEqual(self.verify(root)['portable_entry_links'], 8)
+
+    def test_unmapped_report_links_to_windows_remapped_targets(self):
+        body = (b'[device](../CON.txt)\n'
+                b'[upper](../case/A.md)\n[lower](../case/a.md)\n'
+                b'[encoded](../bad%3Fname.txt?download=1#proof)\n')
+        root = make_fixture(self.base, file_names=[
+            ('report/final-report.md', body), ('CON.txt', b'device'),
+            ('case/A.md', b'upper'), ('case/a.md', b'lower'),
+            ('bad?name.txt', b'encoded'),
+        ])
+        stats = self.verify(root)
+        self.assertEqual(stats['portable_entry_links'], 8)
+        self.assertEqual(stats['mapped_windows_paths'], 4)
+
+    def test_mapped_report_cannot_use_physical_parent_for_missing_link(self):
+        report = 'report/' + '/'.join(c * 80 for c in 'abc') + '/final-report.md'
+        root = make_fixture(self.base, file_names=[
+            (report, b'[missing](missing.txt)\n'),
+            ('__p/missing.txt', b'wrong logical location'),
+        ])
+        dest = self.base / 'moved'
+        with self.assertRaisesRegex(mod.EvidenceError, 'missing/escaping human navigation'):
+            self.verify(root, dest)
+        self.assertFalse(dest.exists())
+
+    def test_mapped_report_rejects_unsafe_navigation(self):
+        report = 'report/' + '/'.join(c * 80 for c in 'abc') + '/final-report.md'
+        for i, target in enumerate(('%2e%2e/' * 7 + 'secret.txt',
+                                    '%2Fsecret.txt', 'C%3A/secret.txt',
+                                    'bad%5Csecret.txt', 'bad%00name.txt', 'https://example.com')):
+            with self.subTest(target=target):
+                root = make_fixture(self.base / str(i), file_names=[
+                    (report, f'[unsafe]({target})\n'.encode('utf-8')),
+                ])
+                dest = self.base / f'moved-{i}'
+                with self.assertRaisesRegex(mod.EvidenceError, 'navigation'):
+                    self.verify(root, dest)
+                self.assertFalse(dest.exists())
 
     def test_nested_zip_integrity(self):
         root = make_fixture(self.base, nested=True)

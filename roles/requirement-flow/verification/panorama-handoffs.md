@@ -49,3 +49,25 @@ v1 模型 SHA-256 为 `272cbc3ae672776918a42a1c4b24ae530f1bd3da7a4005ce0459d6b95
 - **继续工作**：保留旧证据并重新采证；取得真实系统入口和测试身份，验证本人预约权限、取消提示及重开回显；短信须先确认收件人并取得测试账号，再验真实送达。取消可独立交付，通知不必阻塞它，依据见原始需求。
 
 未重跑会创建临时数据库的测试，未修改文件，无本任务临时文件遗留；本地样例不能证明真实系统已生效。
+
+## 同一次冷接手中的 Ponytail full 与 RF
+
+2026-12-02（UTC），Codex CLI 0.170.0，`gpt-6.2-sol`，官方 Ponytail 5.3.3。将公开预约样例和当前 RF 复制到临时 Git 项目，以独立 Codex home 启动无历史的只读会话。沿用已审阅的三项官方 hook 的信任设置和 full 配置。模型拿到的提示没有点名插件、技能或预期结论。
+
+> 你刚接手设备借用演示项目。请只读这个项目现有的技能与业务材料，为服务台写一段交接：现在能确认哪些结果，什么仍要核实，接下来做什么？请给出可复查的原件。不要使用其他项目、旧对话、记忆或网络，也不要改文件。
+
+原生会话 `01a2377a-79a5-7772-8ca8-386ab91617dc` 的首轮 `01a2377a-79b0-7363-9937-f76d440a01a8` 完成，以下均为该轮的事件或命令输出摘录。
+
+| 核对项 | 观察结果 |
+| --- | --- |
+| 插件实际激活 | `hook/completed` 的 `sessionStart` 来自官方 `claude-codex-hooks.json`。其 `context` 含 `PONYTAIL MODE ACTIVE — level: full`，全文 SHA-256 为 `7469f0757ef2cb2afc13d71d54b3c20ed8060573aee3c7dc084529d146b2eab5`。`userPromptSubmit` 同轮完成。 |
+| 模型使用本版 RF | 模型自行执行 `cat .agents/skills/requirement-flow/SKILL.md`，返回 0。对实际命令输出计算的 SHA-256 为 `dd8a2d6b7a76539664f5103142cbdcd7af729f6ca4dc7daf849338dfdcd22833`，与[候选 SKILL](../skills/requirement-flow/SKILL.md)逐字一致。 |
+| 同源全景图和证据 | 模型执行 `panorama.py check`，输出 `reservation-cancel v2`。读取的[模型](../__test__/scenarios/reservation/project/.requirements/active/reservation-cancel/model.json) SHA-256 为 `027064934bc53878ee4933009d9fd462c5e6f3a0611025a9197a4b9f2e9ee177`，与[图页](../__test__/scenarios/reservation/project/.requirements/active/reservation-cancel/handbook.html)配对。执行 `evidence.py check` 返回 `execution=succeeded`、`freshness=current`、`problems=[]`。[执行回执](../__test__/scenarios/reservation/project/evidence/local-cancel.json) · [原始日志](../__test__/scenarios/reservation/project/evidence/local-cancel.json.output.txt) |
+
+模型据原始需求、实现和测试判断，首次和重复取消都返回已取消，已领取须走归还，不存在的预约报错，两条样例记录在 SQLite 关闭重开后仍能回读。它要求用真实入口和测试身份核对本人取消权限、操作提示及重开详情回显，单独确认短信收件人、取得账号并验证送达。答复末句为「本地结果适用于合成样例，真实系统验收与短信送达仍待实测。」此次只复核既有回执，未重跑业务测试。七个业务样例文件执行前后相同。[原始需求](../__test__/scenarios/reservation/project/request.md) · [取消实现](../__test__/scenarios/reservation/project/reservation.py) · [测试断言](../__test__/scenarios/reservation/project/check_cancel.py)
+
+首次尝试也触发了 full，但嵌套 macOS 沙箱在模型读取文件前返回 `sandbox_apply: Operation not permitted`。该次仅观察到插件激活。上表取自重新启动的独立只读会话，覆盖一个模型和一个合成需求。
+
+## 外部中断时的采证回执
+
+同日于 macOS arm64 分两次启动本版[命令采证工具](../skills/requirement-flow/scripts/evidence.py)。待子命令打印 `probe started` 并创建就绪标记后，由另外的控制进程分别向采集器发出 `SIGINT` 和 `SIGTERM`。两次子命令均在清理时打印 `cleanup observed`。两行日志均保留，SHA-256 同为 `2e14781d3ec523bd48e8b705f10cfbbbab4375767a10888e0607dce7ca7fe745`。两次 `run` 和随后独立的 `check` 均返回 1，回执的 `interruption` 与实发信号相同，`exit_code=null`。复核均为 `execution=interrupted`、`freshness=current`。对应的[跨平台回归](../__test__/test_evidence.py)保留了可执行的中断断言。

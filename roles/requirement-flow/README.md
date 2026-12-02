@@ -56,7 +56,7 @@ python3 ~/.agents/skills/requirement-flow/scripts/workflow_conflicts.py --projec
 python3 ~/.agents/skills/requirement-flow/scripts/reader.py --project /path/to/project --port 8765
 ```
 
-从项目入口查找需求和功能，打开图页或同版 AI 记录，沿来源核对原件。已有业务 Markdown 可通过 `--entry` 指定，`--tasks` 可指定其他位置。来源支持文本、PNG/JPEG 截图和 PDF。阅读器仅监听本机，随包提供离线资产，使用 Python 3.9+ 与 Node.js 20.19+。单独读模型、发布新全景图和命令采证只需要 Python。详见[阅读器说明](skills/requirement-flow/references/reader.md)。
+从项目入口查找需求和功能，打开图页或同版 AI 记录，沿来源核对原件。已有业务 Markdown 可通过 `--entry` 指定，`--tasks` 可指定其他位置。阅读器可显示项目内引用的 PNG/JPEG 截图，逐行查看文本和 `.patch`、`.diff` 补丁，并下载同版 PDF。阅读器仅监听本机，随包提供离线资产，使用 Python 3.9+ 与 Node.js 20.19+。单独读模型、发布新全景图和命令采证只需要 Python。详见[阅读器说明](skills/requirement-flow/references/reader.md)。
 
 在本仓库用保留的合成样例查阅：选择尚不存在的输出目录，准备后启动服务。
 

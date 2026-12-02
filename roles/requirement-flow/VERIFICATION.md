@@ -1,5 +1,18 @@
 # Requirement Flow 验证记录
 
+## 0.16.1 分享会话复核
+
+[分享会话](https://chatgpt.com/share/6b103dd6-0058-83e9-b264-f8870a81b862) 的两轮审核分别针对 `d50728ac` 和 `0ecbb71a`。以下观察来自本次候选。
+
+| 实际核对 | 结果及边界 |
+| --- | --- |
+| 已有业务说明 | 给合成分馆项目的执行者一个有生效日期的借期变更，未单独要求修改文档。它就地更新已有导览，保留展品例外，按生效日前、当天、次日检查代码。三组断言复跑通过。这是单次演练。 |
+| 中断留痕 | macOS 在子命令开始输出后分别向采集器发送 SIGINT 和 SIGTERM。两次均保留开始和清理输出，验证结果为 `interrupted/current`，采集与复核都返回 1。[操作与日志摘要](verification/panorama-handoffs.md#外部中断时的采证回执) |
+| 原生 Ponytail full 接手 | 全新只读 Codex 会话同时留下 full 的启动 hook 事件、候选 SKILL 的实际读取摘要及两次核验命令输出。模型指出 SQLite 测试覆盖的结果、真实入口和短信的剩余条件。[同一会话的接手记录](verification/panorama-handoffs.md) |
+| 在浏览器核对附件 | Chromium 159 从 Markdown 点击中文相对路径截图，解码像素并核对摘要，点击前无图片请求。从 Markdown、卡内证据、侧栏和独立图页下载同一 PDF，核对文件名和字节，替换文件后会提示版本变化。7 项浏览器交互、98 项 Python 阅读器测试和 288 项链接与记录测试通过。 |
+| 真实陈列卡的补丁 | 用候选阅读器只读检查四个工作区，每处发现 53 张卡，4 个项目内补丁均可按登记摘要读回。每处警告从 44 条降到 40 条，剩余引用均为项目外的绝对路径，仍需原件持有人提供可移交来源。 |
+| 历史附件的移交 | 采用已合入 main 的 [PR #29](https://github.com/moluoxixi/AIRules/pull/29) 的路径解析，在另一个解压位置核对 41 个归档、34,370 个条目、115 个导航页及 1,468 条链接。另用 143 字符的目的路径验证报告自身改名后仍可找到附件。清单列出的 5 个范围外历史目录和 2 个排除的私有配置保持原有范围。[归档清单与限制](verification/historical-attachments.md) |
+
 ## 0.16.0 需求全景图与接手
 
 公开的设备借用样例包含[原始需求](__test__/scenarios/reservation/project/request.md)、[交互图页](__test__/scenarios/reservation/project/.requirements/active/reservation-cancel/handbook.html)、[结构化模型](__test__/scenarios/reservation/project/.requirements/active/reservation-cancel/model.json)、[实际回执](__test__/scenarios/reservation/project/evidence/local-cancel.json)及[原始输出](__test__/scenarios/reservation/project/evidence/local-cancel.json.output.txt)。在样例目录执行 `python3 -B check_cancel.py -v` 可重跑，然后从角色的 `scripts/panorama.py check` 核对配对文件。回执绑定需求原文、业务实现、测试和输出。

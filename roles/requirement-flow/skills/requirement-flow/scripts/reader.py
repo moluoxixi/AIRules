@@ -40,7 +40,7 @@ TASK_PAGE_CSP = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-
 TEXT_TYPES = MARKDOWN | {'.txt', '.json', '.py', '.js', '.mjs', '.cjs', '.ts', '.tsx',
                          '.jsx', '.vue', '.css', '.html', '.yaml', '.yml', '.toml',
                          '.ini', '.sql', '.sh', '.go', '.java', '.rs', '.kt', '.dart',
-                         '.rb', '.php', '.c', '.h', '.cpp', '.graphql', '.proto', '.csv'}
+                         '.rb', '.php', '.c', '.h', '.cpp', '.graphql', '.proto', '.csv', '.patch', '.diff'}
 ATTACHMENTS = {'.png': ('image/png', b'\x89PNG\r\n\x1a\n'),
                '.jpg': ('image/jpeg', b'\xff\xd8\xff'), '.jpeg': ('image/jpeg', b'\xff\xd8\xff'),
                '.pdf': ('application/pdf', b'%PDF-')}
@@ -1021,9 +1021,28 @@ def create_server(reader, port=0):
         def log_message(self, *_args):
             pass
 
-        def answer(self, status, body, mime='application/json; charset=utf-8', csp=None):
+        def pdf_notice(self, name, location, page_hash, model_hash, query, historical, embedded):
+            heading = '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>下载 PDF 原件</title><main><h1>下载 PDF 原件</h1>'
+            body = heading + '<p><code>' + html_escape(name) + '</code></p>'
+            if historical:
+                body += '<p>历史观察未保存原件摘要，仅可查看当前文件。</p>'
+            if embedded:
+                message = {'type': 'requirement-flow:pdf-source', 'path': name, 'sha256': page_hash,
+                           'model_sha256': model_hash, 'observation': query.get('rf_observation', [None])[0]}
+                data = json.dumps(message, ensure_ascii=True).replace('<', r'\u003c').replace('>', r'\u003e')
+                body += ('<button onclick="showSource()">在阅读器中下载</button> <button onclick="history.back()">返回原页</button>'
+                         '<script>function showSource(){parent.postMessage(' + data + ', "*")}showSource()</script>')
+                policy = TASK_PAGE_CSP
+            else:
+                body += '<p><a download href="' + html_escape(location, quote=True) + '">下载此版本的 PDF</a></p>'
+                policy = "sandbox allow-downloads; default-src 'none'"
+            self.answer(200, (body + '</main></html>').encode(), 'text/html; charset=utf-8', policy)
+
+        def answer(self, status, body, mime='application/json; charset=utf-8', csp=None, download=None):
             self.send_response(status)
             self.send_header('Content-Type', mime)
+            if download:
+                self.send_header('Content-Disposition', "attachment; filename*=UTF-8''" + quote(download, safe=''))
             if isinstance(body, bytes):
                 self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')
@@ -1080,7 +1099,11 @@ def create_server(reader, port=0):
                 elif route.startswith('/content/'):
                     name = route[len('/content/'):]
                     expected = parse_qs(parsed.query, keep_blank_values=True).get('sha256', [None])[0]
-                    self.answer(200, reader.content(name, expected), source_mime(name), "sandbox; default-src 'none'")
+                    mime = source_mime(name)
+                    download = PurePosixPath(name).name if mime == 'application/pdf' else None
+                    if download and not re.fullmatch(r'[a-f0-9]{64}', expected or ''):
+                        raise ReaderError('下载 PDF 需要已登记版本的摘要，请从来源链接打开。', 400)
+                    self.answer(200, reader.content(name, expected), mime, "sandbox; default-src 'none'", download)
                 elif route in {'/', '/index.html'} or route.startswith('/assets/'):
                     name = 'index.html' if route in {'/', '/index.html'} else route.lstrip('/')
                     path = local_path(assets, name)
@@ -1094,14 +1117,20 @@ def create_server(reader, port=0):
                     self.answer(204, b'')
                 else:
                     raise ReaderError('页面不存在', 404)
-            except HistoricalSourceNotice as notice:
-                page = ('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>当前引用文件</title>'
-                        '<main><h1>当前引用文件</h1><p><code>' + html_escape(name) + '</code></p>'
-                        '<p>历史观察未保存原件摘要，无法确认当前文件与观察时的内容是否一致。</p>'
-                        '<p><a href="' + html_escape(str(notice), quote=True) + '">查看当前文件</a></p></main></html>')
-                self.answer(200, page.encode(), 'text/html; charset=utf-8', "sandbox; default-src 'none'")
-            except SourceRedirect as redirect:
-                location = str(redirect)
+            except (HistoricalSourceNotice, SourceRedirect) as citation:
+                location = str(citation)
+                historical = isinstance(citation, HistoricalSourceNotice)
+                destination = self.headers.get('Sec-Fetch-Dest')
+                if name.lower().endswith('.pdf') and destination in ('iframe', 'document'):
+                    self.pdf_notice(name, location, page_hash, model_hash, query, historical, destination == 'iframe')
+                    return
+                if historical:
+                    page = ('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>当前引用文件</title>'
+                            '<main><h1>当前引用文件</h1><p><code>' + html_escape(name) + '</code></p>'
+                            '<p>历史观察未保存原件摘要，无法确认当前文件与观察时的内容是否一致。</p>'
+                            '<p><a href="' + html_escape(location, quote=True) + '">查看当前文件</a></p></main></html>')
+                    self.answer(200, page.encode(), 'text/html; charset=utf-8', "sandbox; default-src 'none'")
+                    return
                 if location.startswith('/task-page/'):
                     query = {key: values[-1] for key, values in parse_qs(parsed.query).items()
                              if key in ('view', 'q', 'features')}

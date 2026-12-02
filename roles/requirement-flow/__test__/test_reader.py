@@ -1384,12 +1384,40 @@ class ReaderTest(unittest.TestCase):
                 route = '/content/' + name + '?sha256=' + meta['sha256']
                 status, body, headers = self.get(route)
                 self.assertEqual((status, body, headers.get_content_type()), (200, raw, mime))
+                if mime == 'application/pdf':
+                    self.assertEqual(headers.get_content_disposition(), 'attachment')
+                    self.assertEqual(headers.get_filename(), name)
+                    self.assertEqual(self.get('/content/' + name)[0], 400)
+                else:
+                    self.assertIsNone(headers.get_content_disposition())
                 target.write_bytes(raw + b' changed')
                 self.assertEqual(self.get(route)[0], 409)
                 target.write_bytes(b'wrong format')
                 self.assertEqual(self.get(route)[0], 415)
+                if mime == 'application/pdf':
+                    with target.open('wb') as oversized:
+                        oversized.write(signature)
+                        oversized.truncate(16 * 1024 * 1024 + 1)
+                    self.assertEqual(self.get(route)[0], 413)
                 self.entry.write_text('# Results\n', encoding='utf-8')
                 self.assertEqual(self.get(route)[0], 404)
+
+    def test_diffs_display_as_bounded_versioned_plain_text(self):
+        for suffix in ('patch', 'diff'):
+            name = 'receipt.' + suffix
+            raw = b'--- receipt.txt\n+++ receipt.txt\n@@ -1 +1 @@\n-false\n+<sample>\n'
+            target = self.project / name
+            target.write_bytes(raw)
+            self.entry.write_text(f'# Review\n[Evidence](../../{name})\n')
+            source = next(row for row in self.catalog()['sources'] if row['path'] == name)
+            route = '/content/' + name + '?sha256=' + source['sha256']
+            status, body, headers = self.get(route)
+            self.assertEqual((status, body, headers.get_content_type()), (200, raw, 'text/plain'))
+            target.write_bytes(raw + b'changed')
+            self.assertEqual(self.get(route)[0], 409)
+            for invalid, expected in ((b'x\x00x', 415), (b'\xff', 415), (b'x' * (2 * 1024 * 1024 + 1), 413)):
+                target.write_bytes(invalid)
+                self.assertEqual(self.get(route)[0], expected)
 
     def test_binary_and_oversized_linked_sources_remain_unavailable(self):
         binary = self.project / "src/binary.txt"

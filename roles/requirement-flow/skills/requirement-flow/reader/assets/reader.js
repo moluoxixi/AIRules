@@ -2069,11 +2069,16 @@
         ui['source-content'].replaceChildren(image)
       }
       else {
-        ui['source-content'].textContent = metadata.attachment ? '使用上方链接打开 PDF 原件。' : text
+        ui['source-content'].textContent = metadata.attachment ? '可下载此版本的 PDF 原件核对。' : text
       }
       const digest = observation?.binding?.sha256 || metadata.sha256
       ui['source-hash'].textContent = `原文字节摘要 ${digest.slice(0, 16)}`
       ui['source-hash'].title = digest
+      ui['source-original'].textContent = metadata.attachment === 'application/pdf' ? '下载 PDF 原件' : '打开原件 ↗'
+      if (metadata.attachment === 'application/pdf')
+        ui['source-original'].setAttribute('download', '')
+      else
+        ui['source-original'].removeAttribute('download')
       ui['source-original'].href = url
       ui['source-original'].hidden = false
       ui['source-dialog'].reading.displayed = true
@@ -2107,6 +2112,23 @@
     }, 180)
   })
   window.addEventListener('message', taskFrameError)
+  window.addEventListener('message', (event) => {
+    const read = taskFrameRead
+    const data = event.data
+    if (data?.type !== 'requirement-flow:pdf-source' || !read || !currentTaskFrame(read)
+      || event.origin !== 'null' || event.source !== read.frame.contentWindow
+      || data.sha256 !== read.page.sha256 || data.model_sha256 !== read.page.model_sha256
+      || sources.get(data.path)?.attachment !== 'application/pdf') {
+      return
+    }
+    const references = (read.page.references || []).filter(ref => ref.target === data.path)
+    const ref = references.find(item => data.observation ? item.observation === data.observation : item.binding?.status === 'historical')
+      || references.find(item => !data.observation && !item.observation)
+    if (ref?.error)
+      toast(ref.error)
+    else if (ref)
+      openSource(ref.target, ref.observation ? ref : undefined)
+  })
   ui['phase-filter'].addEventListener('click', (event) => {
     const button = event.target.closest('button[data-phase]')
     if (!button)
