@@ -1,0 +1,6 @@
+test_cancel_again_then_reopen (__main__.ReservationTest) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.004s
+
+OK

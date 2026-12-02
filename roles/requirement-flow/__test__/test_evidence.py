@@ -112,6 +112,47 @@ class EvidenceTest(unittest.TestCase):
         self.assertNotEqual(checked.returncode, 0)
         self.assertEqual(self.report(checked)["execution"], "failed")
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX signal delivery")
+    def test_collector_interruption_preserves_partial_output_and_checks_as_incomplete(self):
+        for name in ("SIGINT", "SIGTERM"):
+            with self.subTest(signal=name):
+                output = self.project / f"receipts/{name}.json"
+                code = ("import os,signal,sys,time; print('first observation', flush=True); "
+                        f"signal.signal(signal.{name}, lambda *_: sys.exit('final observation')); "
+                        f"os.kill(os.getppid(), signal.{name}); time.sleep(30)")
+                recorded = self.run_command(code, output=output)
+                self.assertEqual(recorded.returncode, 1, recorded.stderr)
+                self.assertEqual(self.report(recorded)["execution"], "interrupted")
+                receipt = json.loads(output.read_text(encoding="utf-8"))
+                self.assertEqual(receipt["interruption"], name)
+                self.assertIsNone(receipt["exit_code"])
+                log = self.project / receipt["log"]["path"]
+                self.assertEqual(log.read_text(encoding="utf-8").splitlines(), ["first observation", "final observation"])
+                checked = self.check(output)
+                self.assertEqual(checked.returncode, 1, checked.stderr)
+                self.assertEqual(self.report(checked)["execution"], "interrupted")
+                self.assertEqual(self.report(checked)["freshness"], "current")
+                log.write_text("edited", encoding="utf-8")
+                self.assert_stale(self.check(output))
+
+    def test_child_interrupted_without_a_signal_to_the_collector(self):
+        if sys.platform == "win32":
+            stop = "import ctypes; ctypes.windll.kernel32.ExitProcess(0xC000013A)"
+        else:
+            stop = "import os,signal; os.kill(os.getpid(), signal.SIGTERM)"
+        result = self.run_command("print('partial result', flush=True); " + stop)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.report(result)["execution"], "interrupted")
+        self.assertEqual(self.report(self.check())["execution"], "interrupted")
+        receipt = json.loads(self.output.read_text(encoding="utf-8"))
+        self.output.write_text(json.dumps({**receipt, "exit_code": 0}), encoding="utf-8")
+        self.assertEqual(self.check().returncode, 2)
+        # Previous collectors recorded a signalled child as failed.
+        del receipt["interruption"]
+        receipt["execution"] = "failed"
+        self.output.write_text(json.dumps(receipt), encoding="utf-8")
+        self.assertEqual(self.report(self.check())["execution"], "failed")
+
     def test_missing_executable_is_recorded_as_failure(self):
         result = self.cli(
             "run", "--project", self.project, "--output", self.output,

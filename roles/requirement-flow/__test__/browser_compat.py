@@ -8,11 +8,13 @@ Then: python -B roles/requirement-flow/__test__/browser_compat.py -v
 RF_COMPAT_CHROMIUM may select an already installed Chromium for local review.
 The shipped reader needs neither Playwright nor a project npm installation.
 """
+import base64
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+from runpy import run_path
 import unittest
 from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
@@ -206,7 +208,7 @@ class ReaderBrowserCompatibility(unittest.TestCase):
     def test_legacy_task_frame_raw_model_and_versioned_permalink(self):
         page = self.page
         page.locator("#task-view").click()
-        expect(page.locator("#page-title")).to_have_text("任务与变更记录")
+        expect(page.locator("#page-title")).to_have_text("需求全景图与变更记录")
         page.locator("#article").get_by_role("link", name="旧库存任务", exact=True).click()
         frame = page.locator("iframe.original-task-frame")
         expect(frame).to_have_attribute("sandbox", "allow-scripts")
@@ -237,6 +239,46 @@ class ReaderBrowserCompatibility(unittest.TestCase):
         self.assertEqual(self.session.get(urlsplit(new_href).path)[0], 200)
         page.locator("#page-links").get_by_role("link", name="AI 记录", exact=True).click()
         expect(page.locator("#source-content")).to_contain_text('"revision": 8')
+
+    def test_mouse_opens_the_same_versioned_image_from_markdown_and_panorama_evidence(self):
+        png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGNYxTAzdD8DAAjkAljSjNb3AAAAAElFTkSuQmCC")
+        evidence = 'evidence/审核图.png'
+        self.session.write(evidence, png)
+        self.session.write('evidence/readback.txt', '回读证据：库存为七')
+        entry = self.session.project / self.session.entry
+        entry.write_bytes(entry.read_bytes() + ('\n[审核图片](../../' + quote(evidence) + ')\n').encode())
+        tools = run_path(str(self.session.skill / 'scripts/panorama.py'))
+        reference = '../../../' + evidence
+        model = tools['make_model']({'id': 'review', 'title': '门店审核', 'goal': '读回审核结论',
+            'raw_request': '确认审核结果', 'source': '../../../evidence/readback.txt',
+            'records': [{'id': 'readback', 'kind': 'verification', 'title': '审核回读', 'detail': '本机观察',
+                         'sources': [reference]}]})
+        directory = '.requirements/active/review/'
+        self.session.write(directory + 'model.json', json.dumps(model, ensure_ascii=False))
+        self.session.write(directory + 'handbook.html', tools['render'](model))
+        self.expected_project = tree_snapshot(self.session.project)
+        self.refresh()
+        page = self.page
+
+        def open_image(link):
+            link.click()
+            expect(page.locator('#source-dialog')).to_be_visible()
+            image = page.locator('#source-content img')
+            expect(image).to_have_attribute('alt', evidence)
+            expect(image).to_have_js_property('naturalWidth', 2)
+            expect(image).to_have_js_property('naturalHeight', 1)
+            raw_url = urlsplit(urljoin(self.session.url, page.locator('#source-original').get_attribute('href')))
+            self.assertEqual(parse_qs(raw_url.query)['sha256'], [hashlib.sha256(png).hexdigest()])
+            self.assertEqual(self.session.get(raw_url.path + '?' + raw_url.query)[:2], (200, png))
+            page.locator('#close-source').click()
+
+        open_image(page.locator('#article').get_by_role('link', name='审核图片', exact=True))
+        page.locator('#task-view').click()
+        page.locator('#article').get_by_role('link', name='门店审核', exact=True).click()
+        page.locator('#context').get_by_text('来源与证据', exact=True).click()
+        open_image(page.locator('#context').get_by_role('link', name=reference, exact=True))
+        page.locator('#context').get_by_role('link', name=model['work']['source'], exact=True).click()
+        expect(page.locator('#source-content')).to_contain_text('回读证据：库存为七')
 
 
 if __name__ == "__main__":

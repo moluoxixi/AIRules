@@ -195,6 +195,8 @@ it('projects one Codex skill and updates it without changing project documentati
     const assets = [
       'SKILL.md',
       path.join('scripts', 'evidence.py'),
+      path.join('scripts', 'panorama.py'),
+      path.join('scripts', 'panorama.html'),
       path.join('scripts', 'ponytail.py'),
       path.join('scripts', 'reader.py'),
       path.join('scripts', 'workflow_conflicts.py'),
@@ -224,7 +226,7 @@ it('projects one Codex skill and updates it without changing project documentati
   }
 }, 60_000)
 
-it.each(['test_evidence.py', 'test_second_projects.py', 'test_reader.py', 'test_ponytail.py', 'test_workflow_conflicts.py'])('runs the role regressions in %s', (name) => {
+it.each(['test_evidence.py', 'test_panorama.py', 'test_second_projects.py', 'test_reader.py', 'test_ponytail.py', 'test_workflow_conflicts.py'])('runs the role regressions in %s', (name) => {
   expect(existsSync(path.join(tests, name))).toBe(true)
   const py = python()
   // The 651-task reader fixture's Windows temporary-tree cleanup can exceed

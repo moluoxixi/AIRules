@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Serve a read-only business reader directly from the project's Markdown."""
+"""Read project business guides and paired requirement panoramas without changing them."""
 import argparse
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import ExitStack
 from datetime import datetime, timezone
+from functools import lru_cache
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from html import escape as html_escape
@@ -13,11 +14,12 @@ import json
 import mimetypes
 from pathlib import Path, PurePosixPath
 import re
+from runpy import run_path
 from socketserver import TCPServer
 import subprocess
 import sys
 import threading
-from urllib.parse import parse_qs, unquote, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 
 sys.dont_write_bytecode = True
@@ -25,6 +27,13 @@ MAX_BYTES = 2 * 1024 * 1024
 MAX_DOCUMENTS = 500
 MARKDOWN = {'.md', '.markdown'}
 TASK_FILES = {'handbook.html', 'model.json'}
+SYNC_NOTES = {
+    'rendered': '已确认完整页面与当前 AI 记录重新生成的页面一致。',
+    'embedded': '已核对旧图页内嵌模型与当前 AI 记录一致。',
+    'declared': '旧图页的声明摘要一致，未找到可核对的内嵌模型。',
+    'unknown': '旧图页没有可核对的内嵌模型或版本声明。',
+    'mismatch': '图页与当前 AI 记录不一致或内嵌内容无法核对，请查看原件并重新生成或复核。',
+}
 TASK_PAGE_CSP = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
                  "style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; "
                  "base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
@@ -32,6 +41,9 @@ TEXT_TYPES = MARKDOWN | {'.txt', '.json', '.py', '.js', '.mjs', '.cjs', '.ts', '
                          '.jsx', '.vue', '.css', '.html', '.yaml', '.yml', '.toml',
                          '.ini', '.sql', '.sh', '.go', '.java', '.rs', '.kt', '.dart',
                          '.rb', '.php', '.c', '.h', '.cpp', '.graphql', '.proto', '.csv'}
+ATTACHMENTS = {'.png': ('image/png', b'\x89PNG\r\n\x1a\n'),
+               '.jpg': ('image/jpeg', b'\xff\xd8\xff'), '.jpeg': ('image/jpeg', b'\xff\xd8\xff'),
+               '.pdf': ('application/pdf', b'%PDF-')}
 BLOCKED_PARTS = {'.git', '.ssh', '.aws', '.azure', '.gnupg', '.npmrc', '.netrc', '.pypirc',
                  '.credentials', '.secrets', 'node_modules'}
 CREDENTIAL_STEMS = {'credential', 'credentials', 'secret', 'secrets'}
@@ -44,6 +56,10 @@ class ReaderError(ValueError):
         super().__init__(message)
         self.status = status
         self.scope_limited = scope_limited
+
+
+class SourceRedirect(Exception):
+    """A relative citation resolves to the destination's own versioned URL."""
 
 
 def path_parts(name):
@@ -93,6 +109,83 @@ def text_file(root, name):
     if '\0' in content:
         raise ReaderError('来源包含二进制内容：' + name, 415)
     return data, content
+
+
+def source_bytes(root, name):
+    attachment = ATTACHMENTS.get(PurePosixPath(name).suffix.lower())
+    if not attachment:
+        return text_file(root, name)[0]
+    path = local_path(root, name)
+    if not path.is_file():
+        raise ReaderError('附件不存在：' + name, 404)
+    limit = 16 * 1024 * 1024
+    if path.stat().st_size > limit:
+        raise ReaderError('附件超过 16 MiB：' + name, 413)
+    with path.open('rb') as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ReaderError('附件超过 16 MiB：' + name, 413)
+    if not data.startswith(attachment[1]):
+        raise ReaderError('附件格式与扩展名不符：' + name, 415)
+    return data
+
+
+def source_mime(name):
+    suffix = PurePosixPath(name).suffix.lower()
+    if suffix in ATTACHMENTS:
+        return ATTACHMENTS[suffix][0]
+    return ('text/markdown' if suffix in MARKDOWN else 'text/plain') + '; charset=utf-8'
+
+
+def source_info(root, name, checksum=None):
+    metadata = {'path': name, 'title': PurePosixPath(name).name,
+                'sha256': checksum or hashlib.sha256(source_bytes(root, name)).hexdigest()}
+    if PurePosixPath(name).suffix.lower() in ATTACHMENTS:
+        metadata['attachment'] = source_mime(name)
+    return metadata
+
+
+def panorama_references(root, page_path, work, sources, discover_pair):
+    references = []
+    values = [work['source']]
+    for record in work.get('records', []):
+        values.extend(record.get('sources', []))
+    for value in dict.fromkeys(values):
+        item = {'label': value}
+        href = panorama_tools()['reference_href'](value)
+        if href is None:
+            references.append({'label': value, 'kind': 'text'})
+            continue
+        try:
+            name, parsed, kind = link_target(root, page_path, href)
+            item.update(target=name, kind=kind)
+            if kind != 'external' and PurePosixPath(name).name in TASK_FILES:
+                if discover_pair(name) and PurePosixPath(name).name == 'handbook.html':
+                    item.update(kind='task-page', query=parsed.query, fragment=parsed.fragment)
+            if kind != 'external' and name not in sources:
+                sources[name] = source_info(root, name)
+        except (ReaderError, OSError) as error:
+            item.update(error=str(error), status=getattr(error, 'status', 404))
+        references.append(item)
+    return references
+
+
+def reference_location(catalog, name, page_hash, model_hash):
+    for owner in catalog['task_pages']:
+        if owner['sha256'] != page_hash or owner['model_sha256'] != model_hash:
+            continue
+        citation = next((ref for ref in owner.get('references', []) if ref.get('target') == name), None)
+        if not citation:
+            continue
+        if 'error' in citation:
+            raise ReaderError(citation['error'], citation['status'])
+        target = next((page for page in catalog['task_pages'] if name in (page['path'], page['model_path'])), None)
+        if target:
+            return '/task-page/{}/{}/{}'.format(target['sha256'], target['model_sha256'], quote(name))
+        source = next((source for source in catalog['sources'] if source['path'] == name), None)
+        if source:
+            return '/content/{}?sha256={}'.format(quote(name), source['sha256'])
+    return None
 
 
 class MarkdownMetadata:
@@ -190,11 +283,49 @@ class ModelFingerprint(HTMLParser):
     def __init__(self):
         super().__init__()
         self.values = []
+        self.embedded = []
+        self.in_model = False
 
     def handle_starttag(self, tag, attrs):
         values = dict(attrs)
         if tag == 'meta' and (values.get('name') or '').casefold() == 'model-sha256':
             self.values.append(values.get('content'))
+        if tag == 'script' and values.get('id') == 'data' and (values.get('type') or '').lower() == 'application/json':
+            self.in_model = True
+            self.embedded.append(None)
+
+    def handle_data(self, data):
+        if self.in_model:
+            try:
+                self.embedded[-1] = model_digest(json.loads(data)['model'])
+            except (KeyError, TypeError, ValueError, RecursionError):
+                pass
+
+    def handle_endtag(self, tag):
+        if tag == 'script':
+            self.in_model = False
+
+
+def model_digest(model):
+    canonical = json.dumps(model, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+@lru_cache(maxsize=1)
+def panorama_tools():
+    # Resolve alongside the installed script, including when a host loads it with runpy.
+    return run_path(str(Path(__file__).with_name('panorama.py')))
+
+
+def business_search_text(work):
+    def words(value):
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, (dict, list)):
+            for item in value.values() if isinstance(value, dict) else value:
+                yield from words(item)
+
+    return '\n'.join(words(work))
 
 
 def handbook_probe(root, name, handbooks, known_tasks):
@@ -210,7 +341,7 @@ def handbook_probe(root, name, handbooks, known_tasks):
             probe['model_sha256'] = hashlib.sha256(model_data).hexdigest()
             try:
                 model = json.loads(model_data)
-            except ValueError:
+            except (ValueError, RecursionError):
                 probe['model_error'] = ('任务 AI 记录不是有效 JSON：' + model_path, 422)
                 return probe
             protocol = model.get('protocol') if isinstance(model, dict) else None
@@ -230,13 +361,16 @@ def handbook_probe(root, name, handbooks, known_tasks):
             if not isinstance(work, dict):
                 return probe
             try:
-                canonical = json.dumps(model, ensure_ascii=False, sort_keys=True,
-                                       separators=(',', ':'), allow_nan=False).encode()
-            except ValueError:
-                probe['model_error'] = ('任务 AI 记录不是有效 JSON：' + model_path, 422)
+                digest = model_digest(model)
+                if isinstance(protocol, dict) and protocol.get('version') == 'panorama/1':
+                    rendered = panorama_tools()['render'](model)
+                    probe['expected_page'] = hashlib.sha256(rendered.encode()).hexdigest()
+                    probe['model'] = model
+            except (ValueError, RecursionError) as error:
+                probe['model_error'] = ('任务 AI 记录无效：' + model_path + ' · ' + str(error), 422)
                 return probe
             probe.update(work={key: work.get(key) for key in ('id', 'title', 'revision')},
-                         model_digest=hashlib.sha256(canonical).hexdigest())
+                         model_digest=digest)
         except (OSError, ReaderError) as error:
             probe['model_error'] = (str(error), getattr(error, 'status', 404))
     return handbooks[name]
@@ -249,21 +383,39 @@ def read_handbook(root, name, probe):
             data, content = text_file(root, name)
             declaration = ModelFingerprint()
             declaration.feed(content)
+            declaration.close()
             probe.update(sha256=hashlib.sha256(data).hexdigest(), declaration=declaration.values)
+            if declaration.embedded:
+                probe['embedded'] = declaration.embedded
+                probe['page_lf_sha256'] = (hashlib.sha256(data.replace(b'\r\n', b'\n')).hexdigest()
+                                           if b'\r\n' in data else probe['sha256'])
         except (OSError, ReaderError) as error:
             probe['error'] = (str(error), getattr(error, 'status', 404))
 
 
 class ReaderProject:
-    def __init__(self, project, entry='docs/business/index.md', tasks=None):
+    def __init__(self, project, entry=None, tasks=None):
         self.alias = Path(project).expanduser().absolute()
         self.root = self.alias.resolve(strict=True)
         if not self.root.is_dir():
             raise ReaderError('项目根必须是目录')
-        self.entry = self.relative(entry)
-        if PurePosixPath(self.entry).suffix.lower() not in MARKDOWN:
-            raise ReaderError('业务入口必须是 Markdown')
-        text_file(self.root, self.entry)
+        if entry is None:
+            entry = next((name for name in ('docs/business/index.md', '.requirements/rules/index.md')
+                          if local_path(self.root, name).is_file()), None)
+            if not entry and not tasks and not local_path(self.root, '.requirements/active').is_dir():
+                raise ReaderError('未找到业务入口或 .requirements/active；可用 --entry 指定业务 Markdown 或全景图。', 404)
+        self.entry = self.relative(entry) if entry else None
+        self.start_page = None
+        if self.entry:
+            path = PurePosixPath(self.entry)
+            if path.name in TASK_FILES:
+                text_file(self.root, self.entry)
+                self.start_page = path.with_name('handbook.html').as_posix()
+                self.entry = None
+            elif path.suffix.lower() in MARKDOWN:
+                text_file(self.root, self.entry)
+            else:
+                raise ReaderError('业务入口必须是 Markdown、handbook.html 或 model.json')
         self.tasks = None if tasks is None else [self.relative(value) for value in tasks]
         for name in self.tasks or []:
             path = local_path(self.root, name)
@@ -299,14 +451,26 @@ class ReaderProject:
         if 'model_error' in probe:
             raise ReaderError(*probe['model_error'])
         work = probe['work']
-        # This checks the declared canonical digest, not the page's embedded payload.
+        digest = probe['model_digest']
+        declaration = probe['declaration']
+        embedded = probe.get('embedded', [])
+        if 'expected_page' in probe:
+            sync = 'rendered' if probe.get('page_lf_sha256') == probe['expected_page'] else 'mismatch'
+        elif declaration and declaration != [digest]:
+            sync = 'mismatch'
+        elif embedded:
+            sync = 'embedded' if embedded == [digest] else 'mismatch'
+        else:
+            sync = 'declared' if declaration else 'unknown'
         title = work.get('title')
         if not isinstance(title, str) or not title.strip():
             title = PurePosixPath(page_path).parent.name or PurePosixPath(page_path).name
         return {'path': page_path, 'id': work.get('id'), 'title': title,
                 'sha256': probe['sha256'], 'model_path': model_path,
                 'model_sha256': probe['model_sha256'], 'revision': work.get('revision'),
-                'synchronized': probe['declaration'] == [probe['model_digest']], 'backlinks': []}
+                'format': 'panorama/1' if 'model' in probe else None,
+                'sync': sync, 'sync_note': SYNC_NOTES[sync],
+                'synchronized': sync in ('rendered', 'embedded'), 'backlinks': []}
 
     def catalog(self):
         try:
@@ -320,6 +484,7 @@ class ReaderProject:
         task_errors, task_error_statuses = {}, {}
         task_scope_limited = set()
         failed_pairs, handbooks = {}, {}
+        pending_references = []
         explicit_pages = set()
         with self.metadata_lock:
             confirmed_tasks = set(self.confirmed_tasks)
@@ -358,24 +523,31 @@ class ReaderProject:
                 if len(task_pages) >= MAX_DOCUMENTS:
                     raise task_capacity_error(page_path)
                 try:
-                    page = self.task_page(page_path, handbook_probe(self.root, page_path, handbooks, known_tasks))
+                    probe = handbook_probe(self.root, page_path, handbooks, known_tasks)
+                    page = self.task_page(page_path, probe)
                 except (OSError, ReaderError) as error:
                     task_error(page_path, error)
                     raise
                 task_pages[page_path] = page
+                model = handbooks[page_path].get('model')
+                if model and page.get('synchronized'):
+                    pending_references.append((page, model['work']))
                 with self.metadata_lock:
                     self.confirmed_tasks.add(page_path)
                 for path, checksum in [(page['path'], page['sha256']),
                                        (page['model_path'], page['model_sha256'])]:
                     sources[path] = {'path': path, 'title': PurePosixPath(path).name, 'sha256': checksum}
             return task_pages[page_path]
-        tasks = self.tasks
-        if tasks is None:
-            try:
-                tasks = ['docs/changes'] if local_path(self.root, 'docs/changes').is_dir() else []
-            except (OSError, ReaderError) as error:
-                tasks = []
-                warnings.append(str(error))
+        tasks = list(self.tasks or [])
+        if self.tasks is None:
+            for name in ('docs/changes', '.requirements/active'):
+                try:
+                    if local_path(self.root, name).is_dir():
+                        tasks.append(name)
+                except (OSError, ReaderError) as error:
+                    warnings.append(str(error))
+        if self.start_page:
+            tasks.append(self.start_page)
         for name in tasks:
             try:
                 path = local_path(self.root, name)
@@ -383,7 +555,19 @@ class ReaderProject:
                     raise ReaderError('任务入口不存在：' + name, 404)
                 if path.is_file() and path.suffix.lower() not in MARKDOWN and path.name not in TASK_FILES:
                     raise ReaderError('任务文件必须是 Markdown、handbook.html 或 model.json：' + name)
-                candidates = path.rglob('*') if path.is_dir() else [path]
+                if self.tasks is None and name == '.requirements/active':
+                    for child in path.iterdir():
+                        try:
+                            card = local_path(self.root, child.relative_to(self.root).as_posix())
+                            if card.is_dir() and any((card / filename).is_file() for filename in TASK_FILES):
+                                page_name = (card / 'handbook.html').relative_to(self.root).as_posix()
+                                page_paths.add(page_name)
+                                known_tasks.add(page_name)
+                        except (OSError, ReaderError) as error:
+                            warnings.append(str(error))
+                    continue
+                else:
+                    candidates = path.rglob('*') if path.is_dir() else [path]
                 for file in candidates:
                     relative = file.relative_to(self.root).as_posix()
                     if file.suffix.lower() in MARKDOWN:
@@ -398,7 +582,7 @@ class ReaderProject:
                 warnings.append(str(error))
                 if PurePosixPath(name).name in TASK_FILES:
                     task_error(name, error)
-        queue = [self.entry, *sorted(task_paths)]
+        queue = ([self.entry] if self.entry else []) + sorted(task_paths)
         visited = set()
         scheduled = set(queue)
         normalized_links, document_errors, prepared_links = {}, {}, []
@@ -534,11 +718,7 @@ class ReaderProject:
                     if PurePosixPath(target).name == 'model.json':
                         page_path = PurePosixPath(target).with_name('handbook.html').as_posix()
                         checksum = handbooks.get(page_path, {}).get('model_sha256')
-                    if checksum is None:
-                        raw, _ = text_file(self.root, target)
-                        checksum = hashlib.sha256(raw).hexdigest()
-                    sources[target] = {'path': target, 'title': PurePosixPath(target).name,
-                                       'sha256': checksum}
+                    sources[target] = source_info(self.root, target, checksum)
                 link['exists'] = True
             except (OSError, ReaderError) as error:
                 link.update(error=str(error), status=getattr(error, 'status', 404))
@@ -546,6 +726,20 @@ class ReaderProject:
                     link['scope_limited'] = True
                 if not link.get('scope_limited'):
                     warnings.append(document['path'] + ' → ' + str(error))
+        def discover_pair(name):
+            page_path = PurePosixPath(name).with_name('handbook.html').as_posix()
+            if page_path in task_pages:
+                return True
+            if len(task_pages) >= MAX_DOCUMENTS:
+                raise task_capacity_error(page_path)
+            if handbook_probe(self.root, page_path, handbooks, known_tasks)['kind'] == 'task-page':
+                add_task_page(page_path)
+                return True
+            return False
+
+        while pending_references:
+            page, work = pending_references.pop()
+            page['references'] = panorama_references(self.root, page['path'], work, sources, discover_pair)
         warnings.extend(error['error'] for name, error in document_errors.items()
                         if name not in referenced_markdown and not error.get('scope_limited'))
         limited_count = sum(bool(error.get('scope_limited')) for error in document_errors.values())
@@ -599,10 +793,10 @@ class ReaderProject:
         # Keep live identities across capacity changes; discard completely retired paths.
         with self.metadata_lock:
             self.confirmed_tasks = {path for path in self.confirmed_tasks if still_present(path)}
-        entry = documents[self.entry]
-        navigation = [{'path': self.entry, 'label': entry['title'], 'fragment': '', 'query': ''}]
+        entry = documents.get(self.entry)
+        navigation = [{'path': self.entry, 'label': entry['title'], 'fragment': '', 'query': ''}] if entry else []
         destinations = {(self.entry, '', '')}
-        for link in entry['links']:
+        for link in entry['links'] if entry else []:
             destination = (link['target'], link['fragment'], link['query'])
             if (link['kind'] not in {'document', 'task-page'} or link['target'] == self.entry
                     or destination in destinations):
@@ -610,7 +804,7 @@ class ReaderProject:
             destinations.add(destination)
             navigation.append({'path': link['target'], 'label': link['label'],
                                'fragment': link['fragment'], 'query': link['query']})
-        return {'project': self.root.name, 'entry': self.entry,
+        return {'project': self.root.name, 'entry': self.entry or self.start_page,
                 'read_at': datetime.now(timezone.utc).isoformat(),
                 'navigation': navigation,
                 'documents': list(documents.values()), 'document_errors': document_errors,
@@ -637,9 +831,9 @@ class ReaderProject:
             if linked:
                 if linked.get('error'):
                     raise ReaderError(linked['error'], linked['status'], scope_limited=linked.get('scope_limited', False))
-                text_file(self.root, name)
+                source_bytes(self.root, name)
             raise ReaderError('来源未由业务或任务 Markdown 链接：' + name, 404)
-        data = text_file(self.root, name)[0]
+        data = source_bytes(self.root, name)
         if expected_sha256 is not None and hashlib.sha256(data).hexdigest() != expected_sha256:
             raise ReaderError('来源已更新，请点击“刷新内容”重新读取目录与关联：' + name, 409)
         return data
@@ -651,6 +845,10 @@ class ReaderProject:
         catalog = self.catalog()
         pages = catalog['task_pages']
         page = next((item for item in pages if name in {item['path'], item['model_path']}), None)
+        if page is None or (page['sha256'], page['model_sha256']) != (expected_sha256, expected_model_sha256):
+            location = reference_location(catalog, name, expected_sha256, expected_model_sha256)
+            if location:
+                raise SourceRedirect(location)
         if page is None:
             raise ReaderError(catalog['task_errors'].get(name)
                               or '任务原页或 AI 记录未收录、已移除或不可读取：' + name,
@@ -706,10 +904,14 @@ class ReaderProject:
                 try:
                     for path, expected in [(page['path'], page['sha256']),
                                            (page['model_path'], page['model_sha256'])]:
-                        if hashlib.sha256(text_file(self.root, path)[0]).hexdigest() != expected:
+                        data = text_file(self.root, path)[0]
+                        if hashlib.sha256(data).hexdigest() != expected:
                             raise ReaderError('原任务已更新，请刷新内容：' + page['path'], 409)
-                    yield {'kind': 'task-page', 'path': page['path'], 'sha256': page['sha256'],
+                    row = {'kind': 'task-page', 'path': page['path'], 'sha256': page['sha256'],
                            'model_sha256': page['model_sha256']}
+                    if scope == 'all' and page.get('sync') == 'rendered':
+                        row['text'] = business_search_text(json.loads(data)['work'])
+                    yield row
                 except (OSError, ReaderError) as error:
                     yield {'kind': 'task-page', 'path': page['path'], 'error': str(error),
                            'status': getattr(error, 'status', 404)}
@@ -760,7 +962,7 @@ def create_server(reader, port=0):
             self.send_header('X-Frame-Options', 'SAMEORIGIN')
             self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
             self.send_header('Content-Security-Policy', csp or "default-src 'self'; script-src 'self'; "
-                             "style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; "
+                             "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; "
                              "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'")
             self.end_headers()
             if self.command != 'HEAD':
@@ -787,6 +989,12 @@ def create_server(reader, port=0):
                     if not versioned:
                         raise ReaderError('任务原页链接缺少双版本路径，请刷新目录后重新打开。', 400)
                     page_hash, model_hash, name = versioned.groups()
+                    if PurePosixPath(name).name not in TASK_FILES:
+                        local_path(reader.root, name)
+                        location = reference_location(reader.catalog(), name, page_hash, model_hash)
+                        if location:
+                            raise SourceRedirect(location)
+                        raise ReaderError('该版本的全景图未引用此来源，请刷新后重读。', 404)
                     query = parse_qs(parsed.query, keep_blank_values=True)
                     if PurePosixPath(name).name == 'handbook.html' and query.get('embed', [None])[0] == '1':
                         embedded = {'type': 'requirement-flow:task-page-error',
@@ -799,9 +1007,8 @@ def create_server(reader, port=0):
                     self.answer(200, data, mime + '; charset=utf-8', TASK_PAGE_CSP)
                 elif route.startswith('/content/'):
                     name = route[len('/content/'):]
-                    mime = 'text/markdown' if PurePosixPath(name).suffix.lower() in MARKDOWN else 'text/plain'
                     expected = parse_qs(parsed.query, keep_blank_values=True).get('sha256', [None])[0]
-                    self.answer(200, reader.content(name, expected), mime + '; charset=utf-8')
+                    self.answer(200, reader.content(name, expected), source_mime(name), "sandbox; default-src 'none'")
                 elif route in {'/', '/index.html'} or route.startswith('/assets/'):
                     name = 'index.html' if route in {'/', '/index.html'} else route.lstrip('/')
                     path = local_path(assets, name)
@@ -815,6 +1022,18 @@ def create_server(reader, port=0):
                     self.answer(204, b'')
                 else:
                     raise ReaderError('页面不存在', 404)
+            except SourceRedirect as redirect:
+                location = str(redirect)
+                if location.startswith('/task-page/'):
+                    query = {key: values[-1] for key, values in parse_qs(parsed.query).items()
+                             if key in ('view', 'q', 'features')}
+                    if query:
+                        location += '?' + urlencode(query)
+                self.send_response(302)
+                self.send_header('Location', location)
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
             except (ReaderError, OSError, ValueError) as error:
                 body = {'error': str(error)}
                 if getattr(error, 'scope_limited', False):
@@ -847,7 +1066,7 @@ def create_server(reader, port=0):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project', required=True)
-    parser.add_argument('--entry', default='docs/business/index.md')
+    parser.add_argument('--entry', help='Business Markdown or a requirement model.json / handbook.html')
     parser.add_argument('--tasks', action='append', help='Task directory, Markdown, handbook.html or model.json; repeatable')
     parser.add_argument('--port', type=int, default=8765)
     args = parser.parse_args()

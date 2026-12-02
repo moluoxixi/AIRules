@@ -180,7 +180,8 @@ for (const action of [
         page = catalog['task_pages'][0]
         self.assertEqual((page['path'], page['id'], page['title'], page['revision']),
                          (page_name, 'legacy-stock', '旧库存任务', 7))
-        self.assertTrue(page['synchronized'])
+        self.assertEqual(page['sync'], 'declared')
+        self.assertFalse(page['synchronized'])
         self.assertEqual(page['sha256'], hashlib.sha256(html.read_bytes()).hexdigest())
         self.assertEqual(page['model_sha256'], hashlib.sha256(model.read_bytes()).hexdigest())
         self.assertIn(session.entry, {row['path'] for row in page['backlinks']})

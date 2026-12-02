@@ -1,5 +1,19 @@
 # Requirement Flow 验证记录
 
+## 0.16.0 需求全景图与接手
+
+公开的设备借用样例包含[原始需求](__test__/scenarios/reservation/project/request.md)、[交互图页](__test__/scenarios/reservation/project/.requirements/active/reservation-cancel/handbook.html)、[结构化模型](__test__/scenarios/reservation/project/.requirements/active/reservation-cancel/model.json)、[实际回执](__test__/scenarios/reservation/project/evidence/local-cancel.json)及[原始输出](__test__/scenarios/reservation/project/evidence/local-cancel.json.output.txt)。在样例目录执行 `python3 -B check_cancel.py -v` 可重跑，然后从角色的 `scripts/panorama.py check` 核对配对文件。回执绑定需求原文、业务实现、测试和输出。
+
+| 本机实际操作（2026-12-02，macOS） | 观察与适用范围 |
+| --- | --- |
+| 创建、更新、冲突、恢复 | CLI 从结构化草稿创建两份文件。新旧写者争用同版时只接受一次更新。针对功能 A 的规则改变触发相关观察复核，功能 B 的证据保留原适用范围。删除或就地改写历史决定及验证会失败，可新增订正。故意改坏页面后完整校验失败，修复后恢复一致。 |
+| 图页与原件 | 内置浏览器从只有需求卡的项目打开一项真实需求，沿业务功能看到后续操作、实现活动、原型分歧和验收缺口。查看与记录相连的实测原图（解码为 1707 × 960）及双摘要固定的 AI 原件。数据来自历史材料的隔离副本，本次没有重新执行业务系统中的操作。 |
+| 冷接手 | 两个无历史 Codex 会话，分别使用 GPT-6.2-sol 和 GPT-6.1-sol，只获得公开预约项目和技能，未给审核答案。两者均识别领取前取消、重复取消、已领取转归还；均回到代码、SQLite 重开回读和原始回执，指出真实页面、权限、短信对象和送达待验。第二个模型发现 v1 的下一步只列短信，样例 v2 已补入实际入口验收。[两次独立答复](verification/panorama-handoffs.md) |
+| 旧卡与附件 | 真实历史项目默认发现两张原有卡并比对内嵌模型。历史附件检查实际读取 41 个包、34,370 个文件条目，905 个引用经过路径映射定位。映射代表可找到归档原件，不能据此判断原 Markdown 的旧链接可直接点击。 |
+| 命令中断 | 采集程序转发中断，保留子进程开始及退出前的输出，写入非成功回执，复核得到非零结果。macOS 运行 25 项证据工具测试，其中 1 项 Windows 路径专用测试跳过。 |
+
+本机 Vitest 共 46 个文件、812 项通过。CLI 全景图 6 项、Python 阅读器 94 项、真实 Chromium 159 交互 4 项通过，包含鼠标从 Markdown 与图页打开同一图片、比对原件摘要以及读取文本来源。仓库 lint、类型检查、构建、打包安装和公共远程分发安装通过。远程安装检查使用固定上游样例。模型接手续读限于上述两次公开场景。原生 Windows 的中断行为、真实环境验收以及长期使用效果需要各自的实测材料。
+
 独立审核、首轮修复后继续暴露的路径缺口及当前结果见[最终复验记录](verification/peer-review-final.md)。[首轮记录](verification/peer-review-fixes.md)按历史输入保留；相关检查不扩展为全仓、跨模型或真实禁用 hook 交互通过。
 
 后续文档站布局、响应式标题导航和浏览器本地全文搜索见[文档布局与本地搜索验收](verification/docs-layout.md)。该轮相关检查通过，范围与先前全仓失败分别记录。

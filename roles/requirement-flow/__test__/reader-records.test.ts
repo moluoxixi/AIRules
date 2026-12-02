@@ -146,6 +146,17 @@ it('checks the current task batch even when the captured task list is empty', as
   expect(state.context.taskPages.size).toBe(0)
 })
 
+it('finds business details in a checked panorama and excludes text from a different model revision', async () => {
+  const row = { ...pairedRow(oldPage), text: '总部审核后重新查询豁免原因' }
+  const state = reader([], [oldPage], [row])
+  await state.actions.renderSearch('豁免原因', 1)
+  expect(state.context.ui.article.innerHTML).toContain('找到 1 项')
+  expect(state.context.ui.article.innerHTML).toContain(row.text)
+  row.model_sha256 = 'new-model-revision'
+  await state.actions.renderSearch('豁免原因', 1)
+  expect(state.context.ui.article.innerHTML).toContain('本次目录读取中没有找到')
+})
+
 it('warns about new search sources without indexing them until the catalog is refreshed', async () => {
   const rows = [
     { path: business.path, sha256: business.sha256, text: '本季度规则' },

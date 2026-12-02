@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import signal
 import stat
 import subprocess
 import sys
@@ -13,6 +14,42 @@ import sys
 sys.dont_write_bytecode = True
 
 OUTPUT_SUFFIX = ".output.txt"
+# POSIX signal exits and Windows STATUS_CONTROL_C_EXIT (unsigned or signed).
+CHILD_INTERRUPTS = {-2: "SIGINT", -15: "SIGTERM", 0xC000013A: "SIGINT", -1073741510: "SIGINT"}
+
+
+def interrupt_run(signum, _frame):
+    raise KeyboardInterrupt(signal.Signals(signum).name)
+
+
+def wait_command(process):
+    if os.name != "nt":
+        return process.wait()
+    # A Windows wait without a timeout can defer Python's Ctrl+C handler indefinitely.
+    while True:
+        try:
+            return process.wait(timeout=0.25)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def stop_command(process, interruption):
+    if os.name == "posix":
+        try:
+            os.killpg(process.pid, getattr(signal, interruption))
+        except ProcessLookupError:
+            pass
+    # Ctrl+C is delivered to children of the foreground Windows console as well.
+    try:
+        process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        process.kill()
+    if os.name == "posix":
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    process.wait()
 
 
 def require(condition, message):
@@ -138,6 +175,7 @@ def run(args, project):
     target, log = local(project, output), local(project, log_name)
     require(not target.exists() and not log.exists(), "Receipt and log must be new files; existing evidence is preserved")
     created_dirs, owned = [], []
+    started = None
     try:
         created_dirs = prepare_parent(project, output)
         with exclusive(target) as record:
@@ -147,12 +185,21 @@ def run(args, project):
                 before, before_marks = snapshot(project, roots, {output, log_name}, initial=True)
                 started = utc_now()
                 launch_error = None
+                interruption = None
+                prior_term = signal.signal(signal.SIGTERM, interrupt_run)
                 try:
-                    process = subprocess.run(command, cwd=project, stdin=subprocess.DEVNULL,
-                                             stdout=stream, stderr=subprocess.STDOUT, shell=False, check=False)
-                    code = process.returncode
+                    with subprocess.Popen(command, cwd=project, stdin=subprocess.DEVNULL, stdout=stream,
+                                          stderr=subprocess.STDOUT, start_new_session=os.name == "posix") as process:
+                        try:
+                            code = wait_command(process)
+                            interruption = CHILD_INTERRUPTS.get(code)
+                        except KeyboardInterrupt as error:
+                            code, interruption = None, str(error) or "SIGINT"
+                            stop_command(process, interruption)
                 except OSError as error:
                     code, launch_error = None, str(error)
+                finally:
+                    signal.signal(signal.SIGTERM, prior_term)
                 finished = utc_now()
             problems = []
             try:
@@ -166,6 +213,8 @@ def run(args, project):
             if launch_error:
                 problems.append(launch_error)
             execution = "succeeded" if code == 0 else "failed"
+            if interruption:
+                execution = "interrupted"
             freshness = "changed_during_run" if changed else "current"
             log_content, _ = fingerprint(log)
             receipt = {"format": 1, "command": command, "cwd": ".", "started_at": started,
@@ -174,11 +223,15 @@ def run(args, project):
                        "log": {"path": log_name, **log_content}, "problems": problems}
             if launch_error:
                 receipt["launch_error"] = launch_error
+            if interruption:
+                receipt["interruption"] = interruption
             record.write(encoded(receipt) + b"\n")
             record.flush()
             os.fsync(record.fileno())
     except BaseException:
         for path in reversed(owned):
+            if path == log and started is not None:
+                continue  # Keep partial output if finalizing the receipt also fails.
             path.unlink(missing_ok=True)
         for path in reversed(created_dirs):
             try:
@@ -212,8 +265,14 @@ def check(args, project):
     require(all(value.utcoffset() is not None for value in times) and times[1] >= times[0], "Invalid execution timestamps")
     require(receipt.get("freshness") in ("current", "changed_during_run"), "Invalid recorded freshness")
     code = receipt.get("exit_code")
-    require(type(code) is int or code is None and isinstance(receipt.get("launch_error"), str), "Invalid execution result")
-    execution = "succeeded" if code == 0 else "failed"
+    if "interruption" in receipt:
+        require(receipt["interruption"] in ("SIGINT", "SIGTERM") and "launch_error" not in receipt
+                and (code is None or type(code) is int and CHILD_INTERRUPTS.get(code) == receipt["interruption"]),
+                "Invalid interrupted execution")
+        execution = "interrupted"
+    else:
+        require(type(code) is int or code is None and isinstance(receipt.get("launch_error"), str), "Invalid execution result")
+        execution = "succeeded" if code == 0 else "failed"
     require(receipt.get("execution") == execution, "Execution result is inconsistent")
     roots = valid_snapshot(project, receipt.get("inputs_before"))
     after = receipt.get("inputs_after")

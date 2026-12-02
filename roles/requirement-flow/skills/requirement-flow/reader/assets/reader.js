@@ -128,6 +128,8 @@
   }
 
   function routeUrl(path, section = '', query = '') {
+    if (!path)
+      return '#view=tasks'
     const params = new URLSearchParams({ page: path })
     if (section)
       params.set('section', section)
@@ -145,7 +147,7 @@
       section: params.get('section') || '',
       taskQuery: taskQuery(params.get('task_query') || ''),
       query: (params.get('q') || '').trim(),
-      view: params.get('view') === 'tasks' ? 'tasks' : 'page',
+      view: params.get('view') === 'tasks' || (!params.get('page') && !catalog?.entry) ? 'tasks' : 'page',
       phase: phases[params.get('phase')] ? params.get('phase') : 'all',
     }
   }
@@ -201,6 +203,8 @@
       }
       throw error
     }
+    if (format === 'attachment')
+      return response.blob()
     return format === 'json' ? response.json() : response.text()
   }
 
@@ -441,7 +445,7 @@
     if (request)
       request.current = active
     try {
-      const text = await fetchResource(url)
+      const text = await (metadata.attachment ? fetchResource(url, 'attachment') : fetchResource(url))
       if (!active())
         return
       if (accept()) {
@@ -665,6 +669,7 @@
     ui['business-count'].textContent = navigation.length
     ui['task-count'].textContent = tasks.length + taskPages.size
     ui['business-view'].closest('nav').hidden = false
+    ui['business-view'].hidden = !documents.has(catalog.entry)
     ui['business-view'].href = routeUrl(catalog.entry)
     ui['home-link'].href = routeUrl(catalog.entry)
     const taskContext = routeInfo().view === 'tasks' || taskPages.has(currentPath) || documents.get(currentPath)?.kind === 'task'
@@ -674,7 +679,7 @@
     ui.sidebar.setAttribute('aria-label', taskContext ? '任务导航' : '业务导航')
     ui.navigation.classList.toggle('task-navigation', taskContext)
     if (taskContext) {
-      ui.navigation.innerHTML = [['原任务页面', [...taskPages.values()]], ['变更记录', tasks]]
+      ui.navigation.innerHTML = [['需求全景图', [...taskPages.values()]], ['变更记录', tasks]]
         .map(([label, items]) => items.length ? `<div class="nav-group">${label} · ${items.length}</div>${items.map(doc => navLink(doc, 'nav-link')).join('')}` : '')
         .join('') || '<p class="quiet">暂无任务与变更记录</p>'
     }
@@ -1571,7 +1576,7 @@
 
   async function renderTasks(version) {
     const changes = [...documents.values()].filter(doc => doc.kind === 'task')
-    setHeader({ title: '任务与变更记录', kind: '项目已有材料', description: '原任务页面沿用已有需求全景图；Markdown 变更记录按原文阅读。' })
+    setHeader({ title: '需求全景图与变更记录', kind: '项目已有材料', description: '' })
     ui['phase-filter'].innerHTML = ''
     ui.context.hidden = true
     const { records, taskPages: currentTaskPages, sourceChecks, documentChecks, navigation, readChecks, current: batchCurrent, addedPaths, warnings } = await documentRecords(changes, 'tasks', version)
@@ -1580,7 +1585,7 @@
     updateReadChecks(records, currentTaskPages, sourceChecks, documentChecks, navigation, readChecks, warnings)
     window.scrollTo({ top: 0, behavior: 'instant' })
     const pages = [...taskPages.values()]
-    ui.article.innerHTML = `${pages.length ? `<h2>原任务页面</h2><div class="record-grid">${pages.map(page => `<section class="record-card"><div class="card-source">${escape(page.path)}</div><h3>${navLink(page)}</h3><p>${escape(page.readError || (page.synchronized ? '目录读取时：图页声明的模型摘要与 AI 记录一致' : '图页声明的模型摘要与 AI 记录不一致或未声明，请核对原文'))}</p>${sourceLink(page.model_path, 'AI 记录', page.path)}</section>`).join('')}</div>` : ''}${records.length
+    ui.article.innerHTML = `${pages.length ? `<h2>需求全景图</h2><div class="record-grid">${pages.map(page => `<section class="record-card"><div class="card-source">${escape(page.path)}</div><h3>${navLink(page)}</h3><p>${escape(page.readError || page.sync_note || '版本尚待核对。')}</p>${sourceLink(page.model_path, 'AI 记录', page.path)}</section>`).join('')}</div>` : ''}${records.length
       ? `<h2>Markdown 变更记录</h2><div class="record-grid">${records.map(({ doc, raw, error }) => {
         const paragraph = firstParagraph(raw)
         const summary = paragraphExcerpt(paragraph)
@@ -1609,26 +1614,46 @@
     const url = `${base}?${params}${fragment}`
     ui['page-links'].innerHTML = `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">原网页 ↗</a><a href="${escape(sourceUrl(page.model_path))}" data-source="${escape(page.model_path)}">AI 记录</a>`
     ui['page-links'].hidden = false
-    params.set('embed', '1')
-    const request = crypto.randomUUID().replaceAll('-', '')
-    params.set('embed_request', request)
-    ui.article.innerHTML = `<iframe class="original-task-frame" sandbox="allow-scripts" title="${escape(page.title)}" src="${escape(`${base}?${params}${fragment}`)}"></iframe>`
-    taskFrameRead = {
-      catalog,
-      page,
-      version,
-      pageScope: readPageScope(info),
-      request,
-      url: base,
-      frame: ui.article.querySelector('.original-task-frame'),
-      claimed: false,
-    }
     if (!page.synchronized)
-      notice('图页声明的模型摘要与 AI 记录不一致或未声明；当前画布为已保存的网页，请核对各自原文。', true)
+      notice(page.sync_note || '图页与 AI 记录的版本尚待核对。', true)
+    if (page.sync === 'mismatch') {
+      taskFrameRead = undefined
+      ui.article.innerHTML = '<p class="notice">当前保存的页面无法作为同版全景图。可从上方打开 AI 记录和原网页核对。</p>'
+    }
+    else {
+      params.set('embed', '1')
+      const request = crypto.randomUUID().replaceAll('-', '')
+      params.set('embed_request', request)
+      ui.article.innerHTML = `<iframe class="original-task-frame" sandbox="allow-scripts" title="${escape(page.title)}" src="${escape(`${base}?${params}${fragment}`)}"></iframe>`
+      taskFrameRead = {
+        catalog,
+        page,
+        version,
+        pageScope: readPageScope(info),
+        request,
+        url: base,
+        frame: ui.article.querySelector('.original-task-frame'),
+        claimed: false,
+      }
+    }
 
     const backlinks = page.backlinks || []
     ui.context.innerHTML = backlinks.length ? `<details class="related-disclosure"><summary>关联业务文档</summary><div class="context-details-body">${backlinks.map(doc => navLink(documents.get(doc.path) || doc, 'source-link')).join('')}</div></details>` : ''
-    ui.context.hidden = !backlinks.length
+    if (page.references?.length) {
+      const links = page.references.map((ref) => {
+        if (ref.error)
+          return `<li>${escape(ref.label)} · ${escape(ref.error)}</li>`
+        if (!ref.target)
+          return `<li>${escape(ref.label)}</li>`
+        if (ref.kind === 'external')
+          return `<li><a href="${escape(ref.target)}" target="_blank" rel="noopener noreferrer">${escape(ref.label)}</a></li>`
+        if (ref.kind === 'task-page' && taskPages.has(ref.target))
+          return `<li>${navLink(taskPages.get(ref.target), 'source-link', ref.label, ref.fragment, ref.query, page.path)}</li>`
+        return `<li>${sourceLink(ref.target, ref.label, page.path)}</li>`
+      })
+      ui.context.innerHTML += `<details class="related-disclosure"><summary>来源与证据</summary><ul>${links.join('')}</ul></details>`
+    }
+    ui.context.hidden = !backlinks.length && !page.references?.length
     window.scrollTo({ top: 0, behavior: 'instant' })
   }
 
@@ -1708,7 +1733,7 @@
   }
 
   async function renderSearch(query, version) {
-    setHeader({ title: `查找“${query}”`, kind: '本地搜索', description: '查找文档正文与原任务标题，沿原文查看规则、关联和依据。' })
+    setHeader({ title: `查找“${query}”`, kind: '本地搜索', description: '查找文档、需求、功能、规则、验证与缺口。' })
     ui['phase-filter'].innerHTML = ''
     ui.context.hidden = true
     const { records, taskPages: currentTaskPages, sourceChecks, documentChecks, navigation, readChecks, current: batchCurrent, addedPaths, warnings } = await documentRecords([...documents.values()], 'all', version)
@@ -1731,9 +1756,10 @@
     searchTexts = checkedTexts
     const items = [...current.values()].map(({ doc, text }) => ({ id: doc.path, title: doc.title, text }))
     const taskErrors = []
+    const taskTexts = new Map(currentTaskPages.map(row => [row.path, row.text || '']))
     for (const page of taskPages.values()) {
       if (!page.readError)
-        items.push({ id: page.path, title: page.title, text: '' })
+        items.push({ id: page.path, title: page.title, text: taskTexts.get(page.path) || '' })
       else
         taskErrors.push(`${page.path}：${page.readError}`)
     }
@@ -1743,7 +1769,8 @@
         const record = current.get(id)
         if (!record) {
           const page = taskPages.get(id)
-          return `<section class="search-card"><div class="card-source">${escape(page.path)}</div><h2>${navLink(page)}<span class="result-type task">原任务页面</span></h2><p>已有需求全景图 · 标题匹配</p></section>`
+          const text = taskTexts.get(id)
+          return `<section class="search-card"><div class="card-source">${escape(page.path)}</div><h2>${navLink(page)}<span class="result-type task">需求全景图</span></h2><p>${text ? excerpt(text, query, terms) : '需求标题匹配'}</p></section>`
         }
         const { doc, text } = record
         return `<section class="search-card"><div class="card-source">${escape(doc.path)}</div><h2>${navLink(doc)}<span class="result-type ${doc.kind === 'task' ? 'task' : ''}">${doc.kind === 'task' ? '变更记录' : '文档'}</span></h2><p>原文片段：${excerpt(text, query, terms)}</p>${cardRelated(doc, doc.kind === 'task' ? '相关文档' : '变更记录', doc.kind === 'task' ? 'document' : 'task')}${originalTaskRelated(doc)}</section>`
@@ -1993,7 +2020,7 @@
     const doc = documents.get(path)
     ui['source-title'].textContent = path
     ui['source-title'].title = path
-    ui['source-type'].textContent = doc ? '本次读取的 Markdown 原文' : '项目文本来源'
+    ui['source-type'].textContent = metadata?.attachment || (doc ? '本次读取的 Markdown 原文' : '项目文本来源')
     ui['source-original'].removeAttribute('href')
     ui['source-original'].hidden = true
     ui['source-hash'].textContent = ''
@@ -2016,11 +2043,26 @@
       const text = doc ? await documentText(doc, owner, request) : await readSource(path, url, owner, request)
       if (!active())
         return
-      if (!request.current() || typeof text !== 'string') {
+      if (!request.current() || text === undefined) {
         showLatest()
         return
       }
-      ui['source-content'].textContent = text
+      if (metadata.attachment?.startsWith('image/')) {
+        const image = document.createElement('img')
+        image.alt = path
+        const preview = URL.createObjectURL(text)
+        image.onload = () => URL.revokeObjectURL(preview)
+        image.onerror = () => {
+          URL.revokeObjectURL(preview)
+          if (active())
+            ui['source-content'].textContent = '图片无法显示，请刷新并核对附件。'
+        }
+        image.src = preview
+        ui['source-content'].replaceChildren(image)
+      }
+      else {
+        ui['source-content'].textContent = metadata.attachment ? '使用上方链接打开 PDF 原件。' : text
+      }
       ui['source-hash'].textContent = `原文字节摘要 ${metadata.sha256.slice(0, 16)}`
       ui['source-hash'].title = metadata.sha256
       ui['source-original'].href = url

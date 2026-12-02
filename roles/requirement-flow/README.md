@@ -46,28 +46,17 @@ python3 ~/.agents/skills/requirement-flow/scripts/workflow_conflicts.py --projec
 
 ## 项目里保留什么
 
-优先复用已有文档、issue 和 PR。只有需要长期理解或接续上下文而没有约定时，才使用下列普通文件：
+按业务目标和原始工作项找到同一个需求。其结构化模型关联功能、决定、实现、具体验证及下一步。给人看的全景图由它生成，可以从功能钻取实际结果与限制。原始规范、原型、代码、截图和回执继续在项目现有位置维护。历史卡可继续打开，形成新归属时保留指向原件的链接。
 
-| 材料 | 回答的问题 | 默认位置 |
-| --- | --- | --- |
-| 业务说明 | 当前如何运作，哪些规则与例外重要，依据是什么 | `docs/business/index.md`，必要时链接专题 |
-| 变更与接手记录 | 本次差异、重要决定、实际实现、缺口和下一步 | `docs/changes/<id>.md` 或已有 issue/PR |
-| 验证依据 | 指定代码、环境和数据下实际观察到了什么 | 链接在变更记录内，原始日志与附件沿项目约定保存 |
+需要持久全景图时，按[创建、更新与接手](skills/requirement-flow/references/work.md)使用 `panorama.py`。工具根据预期修订更新一对文件，并提供从模型校验图页的入口。单次局部修改可以直接交付。项目级知识导览沿用[业务说明](skills/requirement-flow/references/business.md)，普通变更记录只承担它本来的用途。
 
-现行规则、拟议目标和实测结果各有来源及适用范围；本地实现或测试通过不自动更新生产现状。简单任务可由修改、相关检查与简短交付说明完成。
-
-具体写法按需读取[业务说明](skills/requirement-flow/references/business.md)、[工作记录](skills/requirement-flow/references/work.md)及[验证与证据](skills/requirement-flow/references/verification.md)。
-
-## Markdown 网页阅读
+## 阅读需求全景图和项目资料
 
 ```bash
-python3 ~/.agents/skills/requirement-flow/scripts/reader.py --project /path/to/project \
-  --entry docs/business/index.md --port 8765
+python3 ~/.agents/skills/requirement-flow/scripts/reader.py --project /path/to/project --port 8765
 ```
 
-从项目已有 Markdown 入口读取导航，沿链接阅读普通文档、规范和任务。页面提供顶部本地全文搜索、左侧业务/任务导航、可跳转并跟随滚动的本页标题目录、Mermaid 流程/状态图、原文及来源查看、原任务页面跳转、变更记录与反向关联；引用的 Markdown 也能查来源。业务内容只维护在 Markdown，刷新即可读取改动。普通 Markdown 记录显示为“变更记录”。省略 `--tasks` 时，每次刷新动态发现存在的 `docs/changes/`，该目录尚未创建也可阅读业务；显式指定的入口仍检查存在性与文件类型。原任务卡沿用已有 `model.json` / `handbook.html` 需求全景图：`--tasks` 可指定该目录或单个配对文件，也可由业务 Markdown 直接链接图页。阅读器只读连接原图页和 AI 记录，核对图页声明的模型摘要与外部 JSON；这不证明画布内嵌内容同版，不生成任务状态或恢复旧编排。
-
-`[现状]`、`[拟议变更]`、`[实测结果]` 是原文语义标记，不认证政策生效或验收完成。入口与任务位置、格式及读取边界见[阅读器说明](skills/requirement-flow/references/reader.md)。阅读服务按需启动，只监听本机且只读，需要 Python 3.9+ 和 Node.js 20.19+；解析器与浏览器资源随技能分发，无需运行时安装 npm 包或访问外网。技能说明、交接及证据工具不需要 Node。
+从项目入口查找需求和功能，打开图页或同版 AI 记录，沿来源核对原件。已有业务 Markdown 可通过 `--entry` 指定，`--tasks` 可指定其他位置。来源支持文本、PNG/JPEG 截图和 PDF。阅读器仅监听本机，随包提供离线资产，使用 Python 3.9+ 与 Node.js 20.19+。单独读模型、发布新全景图和命令采证只需要 Python。详见[阅读器说明](skills/requirement-flow/references/reader.md)。
 
 在本仓库用保留的合成样例查阅：选择尚不存在的输出目录，准备后启动服务。
 

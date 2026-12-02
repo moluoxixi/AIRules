@@ -12,6 +12,7 @@ import io
 import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
+import posixpath
 import re
 import shutil
 import sys
@@ -190,6 +191,8 @@ def verify(root, extract_to=None):
 
     def do_work(copy):
         shutil.copytree(root, copy)
+        relocated = {}
+        delivery_paths = set()
         for item in items:
             require(item['historical_source_commit'] == 'unknown',
                     'history version incorrectly attributed: ' + item['path'])
@@ -198,6 +201,7 @@ def verify(root, extract_to=None):
                 continue
             for delivery in item['delivery_files']:
                 path = delivery['path']
+                delivery_paths.add(path)
                 require(path.startswith('historical-attachments/') and '..' not in Path(path).parts,
                         'delivery file must be archive-relative: ' + path)
                 file_path = copy / path
@@ -234,6 +238,7 @@ def verify(root, extract_to=None):
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(data)
                     if relative.as_posix() != info.filename:
+                        relocated['historical-attachments/' + name + '/' + info.filename] = target
                         state['mapped'].append({'item': name, 'zip_entry': info.filename,
                                                 'extracted_as': relative.as_posix(),
                                                 'sha256': hashlib.sha256(data).hexdigest()})
@@ -241,11 +246,13 @@ def verify(root, extract_to=None):
                 f'missing or unexpected archived entries: {len(set(expected)-seen)} missing')
         links = 0
         # Deliberately exclude synthetic fixture links, which test failure cases.
-        pages = [copy / n for n in ('peer-review-final.md', 'peer-review-fixes.md', 'historical-attachments.md')]
-        pages += [copy / 'historical-attachments' / i['path'] for i in items if i['status'] == 'collected']
-        pages += [copy / 'historical-attachments' / e['path'] for e in entries
-                  if '!' not in e['path'] and e['path'].endswith(('/peer-review-final.md', '/peer-review-fixes.md', '/final-report.md'))]
-        for page in pages:
+        pages = ['peer-review-final.md', 'peer-review-fixes.md', 'historical-attachments.md']
+        pages += ['historical-attachments/' + i['path'] for i in items if i['status'] == 'collected']
+        archived_pages = ['historical-attachments/' + e['path'] for e in entries if '!' not in e['path']
+                          and e['path'].endswith(('/peer-review-final.md', '/peer-review-fixes.md', '/final-report.md'))]
+        mapped_links = 0
+        for original in pages + archived_pages:
+            page = relocated.get(original, copy / original) if original in archived_pages else copy / original
             content = re.sub(r'`[^`\n]*`', '', page.read_text(encoding='utf-8'))
             for target in re.findall(r'\[[^\]\n]+\]\(([^)\n]+)\)', content):
                 url = urlsplit(target)
@@ -255,7 +262,14 @@ def verify(root, extract_to=None):
                     decoded = unquote(url.path)
                     require(not PureWindowsPath(decoded).drive and '\\' not in decoded,
                             'Windows path in navigation: ' + target)
-                    destination = (page.parent / decoded).resolve()
+                    # Relative links use the original ZIP layout even when a report itself was shortened.
+                    logical = posixpath.normpath(posixpath.join(posixpath.dirname(original), decoded))
+                    if logical in delivery_paths and original not in archived_pages:
+                        destination = copy / logical
+                    else:
+                        destination = relocated.get(logical, copy / logical)
+                    mapped_links += destination != copy / logical
+                    destination = destination.resolve()
                     require(destination.is_relative_to(copy.resolve()) and destination.exists(),
                             'missing/escaping human navigation: ' + str(page) + ' → ' + target)
                     links += 1
@@ -264,8 +278,9 @@ def verify(root, extract_to=None):
             json.dumps({'format': 1, 'mapped_files': state['mapped']}, ensure_ascii=False, indent=2) + '\n',
             encoding='utf-8')
         return {'items': len(items), 'collected': sum(i['status'] == 'collected' for i in items),
-                'verified_entries_including_nested_archives': len(seen), 'navigation_pages': len(pages),
-                'portable_entry_links': links, 'mapped_windows_paths': len(state['mapped']),
+                'verified_entries_including_nested_archives': len(seen), 'navigation_pages': len(pages) + len(archived_pages),
+                'portable_entry_links': links, 'links_resolved_via_path_map': mapped_links,
+                'mapped_windows_paths': len(state['mapped']),
                 'archive_crc': 'passed', 'relocation_and_extraction': 'passed',
                 'temporary_copy': 'automatically removed' if extract_to is None else 'retained'}
 

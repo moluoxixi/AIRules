@@ -180,6 +180,19 @@ class IntegrationTests(unittest.TestCase):
                        'extracted_as': 'README.archived.md',
                        'sha256': sha(source_readme)}, mappings['mapped_files'])
 
+    def test_relocated_report_resolves_relative_links_to_relocated_evidence(self):
+        long_path = '/'.join(['historical-evidence-directory' * 2] * 5)
+        report = long_path + '/report/final-report.md'
+        evidence = long_path + '/logs/result.output.txt'
+        root = make_fixture(self.base, file_names=[
+            (report, b'[command output](../logs/result.output.txt)\n'),
+            (evidence, b'captured command output\n'),
+        ])
+        stats = self.verify(root)
+        self.assertEqual(stats['mapped_windows_paths'], 2)
+        self.assertEqual(stats['links_resolved_via_path_map'], 1)
+        self.assertEqual(stats['portable_entry_links'], 5)
+
     def test_collision_alias_does_not_overwrite_other_zip_member(self):
         root = make_fixture(self.base, file_names=[
             ('README.archived.md', b'not original readme'),

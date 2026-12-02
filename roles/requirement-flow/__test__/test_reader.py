@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import queue
 import re
+from runpy import run_path
 import subprocess
 import sys
 import tempfile
@@ -367,7 +368,8 @@ class ReaderTest(unittest.TestCase):
         html = ('<!doctype html><meta content="' + hashlib.sha256(canonical).hexdigest() +
                 '" name="model-sha256"><h1>原有储物柜任务</h1><a href="model.json">AI 记录</a>' +
                 '<script>document.body.dataset.original="yes";'
-                'document.querySelector("a").href="model.json"</script>')
+                'document.querySelector("a").href="model.json"</script>'
+                '<script type="application/json" id="data">' + json.dumps({'model': model}) + '</script>')
         page_path = self.write(directory + "/handbook.html", html)
         return page_path, model_path
 
@@ -572,13 +574,104 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(entry["links"][2]["fragment"], "node=%E9%80%80%E6%AC%BE%26%E4%BE%8B%E5%A4%96%2F%E4%B8%80")
         self.assertEqual(self.content(name)[1], source.read_bytes())
 
-    def test_task_digest_match_only_reports_the_declared_digest(self):
+    def test_task_pair_checks_the_embedded_model_and_distinguishes_unverifiable_legacy_pages(self):
         html, _ = self.task_pair()
-        # A matching declaration does not inspect or certify a separate embedded payload.
-        html.write_bytes(html.read_bytes() + b'<script type="application/json">{"revision":"old"}</script>')
+        original = html.read_text(encoding='utf-8')
         self.entry.write_text("# Entry\n\n[Task](../../" + html.relative_to(self.project).as_posix() + ")\n",
                               encoding="utf-8")
-        self.assertTrue(self.catalog()["task_pages"][0]["synchronized"])
+        for source, expected in ((original, 'embedded'),
+                                 (original.replace('"revision": 7', '"revision": 6'), 'mismatch'),
+                                 (original.split('<script type="application/json"')[0], 'declared'),
+                                 ('<h1>Legacy handbook</h1>', 'unknown')):
+            with self.subTest(expected=expected):
+                html.write_text(source, encoding='utf-8')
+                page = self.catalog()['task_pages'][0]
+                self.assertEqual((page['sync'], page['synchronized']), (expected, expected == 'embedded'))
+
+    def test_panorama_relative_citations_open_their_own_versioned_sources(self):
+        tools = run_path(str(SCRIPT.with_name('panorama.py')))
+        old_html, old_json = self.task_pair()
+        archived = self.project / 'retained/locker'
+        archived.parent.mkdir()
+        old_html.parent.rename(archived)
+        record = {'id': 'past', 'kind': 'activity', 'title': '历史联调', 'detail': '保留最初的材料',
+                  'sources': ['../../../retained/locker/handbook.html?view=detail#node=test',
+                              '../../../retained/locker/model.json', '../../../src/stored-rule.py:12',
+                              '../../../.env']}
+        model = tools['make_model']({'id': 'audit', 'title': '业务审核', 'goal': '完成审核',
+                                     'raw_request': '审核后回读', 'source': '已确认的会议原话', 'records': [record]})
+        self.write('.requirements/active/audit/model.json', json.dumps(model))
+        page = '.requirements/active/audit/handbook.html'
+        self.write(page, tools['render'](model))
+        code = self.write('src/stored-rule.py', 'active = True\n')
+        self.entry.write_text('# 业务\n[审核](../../' + page + ')\n', encoding='utf-8')
+        pages = {item['id']: item for item in self.catalog()['task_pages']}
+        self.assertEqual(set(pages), {'audit', 'locker'})
+        refs = pages['audit']['references']
+        self.assertEqual(refs[0], {'label': '已确认的会议原话', 'kind': 'text'})
+        self.assertEqual((refs[1]['kind'], refs[1]['query'], refs[1]['fragment']), ('task-page', 'view=detail', 'node=test'))
+        self.assertEqual(refs[3]['target'], 'src/stored-rule.py')
+        self.assertEqual(refs[4]['status'], 403)
+        owner = self.task_page_url(pages['audit'])
+        prior = self.task_page_url(pages['locker'])
+        relative = urljoin(owner, '../../../retained/locker/handbook.html?view=detail')
+        with self.opener.open(self.url + relative) as response:
+            self.assertEqual(response.geturl(), self.url + prior + '?view=detail')
+            self.assertEqual(response.read(), (archived / old_html.name).read_bytes())
+            self.assertIn('sandbox allow-scripts', response.headers['Content-Security-Policy'])
+        with self.opener.open(self.url + urljoin(owner, '../../../retained/locker/model.json')) as response:
+            self.assertEqual(response.geturl(), self.url + urljoin(prior, 'model.json'))
+            self.assertEqual(response.read(), (archived / old_json.name).read_bytes())
+        code_route = urljoin(owner, '../../../src/stored-rule.py')
+        with self.opener.open(self.url + code_route) as response:
+            pinned_code = response.geturl()[len(self.url):]
+            self.assertTrue(pinned_code.startswith('/content/src/stored-rule.py?sha256='))
+            self.assertEqual(response.read(), code.read_bytes())
+        code.write_text('active = False\n')
+        self.assertEqual(self.get(pinned_code)[0], 409)
+        self.assertEqual(self.get(urljoin(owner, '../../../src/unrelated.py'))[0], 404)
+        self.assertEqual(self.get(urljoin(owner, '../../../.env'))[0], 403)
+        (archived / old_html.name).write_text('<h1>历史卡已更新</h1>')
+        self.assertEqual(self.get(prior)[0], 409)
+        (archived / old_json.name).unlink()
+        self.assertEqual(self.get(relative)[0], 404)
+
+    def test_panorama_only_project_opens_without_creating_a_markdown_entry(self):
+        html, model = self.task_pair()
+        for entry in (None, model.relative_to(self.project).as_posix()):
+            with self.subTest(entry=entry):
+                self.entry.unlink(missing_ok=True)
+                spec = importlib.util.spec_from_file_location('rf_reader_panorama_project', SCRIPT)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                catalog = module.ReaderProject(self.project, entry).catalog()
+                page = next(row for row in catalog['task_pages'] if row['id'] == 'locker')
+                self.assertEqual(page['path'], html.relative_to(self.project).as_posix())
+                self.assertEqual(catalog['entry'], page['path'] if entry else None)
+                self.assertFalse(self.entry.exists())
+
+    def test_new_panorama_searches_business_content_and_detects_changed_visible_text(self):
+        tools = run_path(str(SCRIPT.with_name('panorama.py')))
+        model = tools['make_model']({
+            'id': 'order', 'title': '订单审核', 'goal': '确认审核结果', 'raw_request': '审核后展示凭据',
+            'source': '原始需求', 'features': [{'id': 'review', 'title': '总部审核'}],
+            'records': [{'id': 'v1', 'kind': 'verification', 'title': '保存回读', 'detail': '看到凭据',
+                         'features': ['review'], 'actual': '保存后重新查询显示豁免原因'}]})
+        self.write('.requirements/active/order/model.json', json.dumps(model, ensure_ascii=False))
+        original = tools['render'](model)
+        page_path = '.requirements/active/order/handbook.html'
+        html = self.write(page_path, original.replace('\n', '\r\n'))
+        self.entry.write_text('# 业务入口\n[审核](../../' + page_path + ')\n', encoding='utf-8')
+        for source, synced in ((None, True), (original.replace('<h1>订单审核</h1>', '<h1>旧订单</h1>'), False)):
+            with self.subTest(synced=synced):
+                if source:
+                    html.write_bytes(source.encode())
+                page = self.catalog()['task_pages'][0]
+                self.assertEqual((page['sync'], page['synchronized']), ('rendered' if synced else 'mismatch', synced))
+                _, raw, _ = self.get('/api/document-texts?scope=all')
+                row = next(r for r in json.loads(raw)['records'] if r['path'] == page_path)
+                self.assertEqual('总部审核' in row.get('text', ''), synced)
+                self.assertEqual('保存后重新查询显示豁免原因' in row.get('text', ''), synced)
 
     def test_bom_model_keeps_its_raw_digest_and_canonical_pair_identity(self):
         html, model = self.task_pair()
@@ -1133,6 +1226,26 @@ class ReaderTest(unittest.TestCase):
         status, body, _ = self.content("src/linked.py")
         self.assertIn(status, (403, 404))
         self.assertNotIn(b"EXTERNAL_LINK_FIXTURE", body)
+
+    def test_linked_image_and_pdf_are_versioned_attachments(self):
+        for name, signature, mime in (('receipt.png', b'\x89PNG\r\n\x1a\n', 'image/png'),
+                                      ('report.pdf', b'%PDF-', 'application/pdf')):
+            with self.subTest(name=name):
+                target = self.project / name
+                raw = signature + b'sample'
+                target.write_bytes(raw)
+                self.entry.write_text(f'# Results\n![Proof](../../{name})\n', encoding='utf-8')
+                meta = next(row for row in self.catalog()['sources'] if row['path'] == name)
+                self.assertEqual(meta['attachment'], mime)
+                route = '/content/' + name + '?sha256=' + meta['sha256']
+                status, body, headers = self.get(route)
+                self.assertEqual((status, body, headers.get_content_type()), (200, raw, mime))
+                target.write_bytes(raw + b' changed')
+                self.assertEqual(self.get(route)[0], 409)
+                target.write_bytes(b'wrong format')
+                self.assertEqual(self.get(route)[0], 415)
+                self.entry.write_text('# Results\n', encoding='utf-8')
+                self.assertEqual(self.get(route)[0], 404)
 
     def test_binary_and_oversized_linked_sources_remain_unavailable(self):
         binary = self.project / "src/binary.txt"

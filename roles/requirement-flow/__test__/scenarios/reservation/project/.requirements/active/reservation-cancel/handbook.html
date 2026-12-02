@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="model-sha256" content="4b35370236bf4d1122b677530f92b7a2e689c8eb1a419717c86a9c0103561314">
+<title>设备借用预约取消 · 需求全景</title>
+<style>
+:root {color-scheme:light dark;--paper:#faf8f3;--card:#fffefa;--ink:#242e2c;--muted:#52615c;--accent:#843e2e;--line:#d6d4c8;--wash:#eeeee4}
+@media(prefers-color-scheme:dark){:root{--paper:#19211f;--card:#202a27;--ink:#f2f0e7;--muted:#c0c8c0;--accent:#ffb49c;--line:#4d5550;--wash:#2d3832}}
+* {box-sizing:border-box}
+body {margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 system-ui,"PingFang SC",sans-serif;overflow-wrap:anywhere}
+.wrap {max-width:1180px;margin:auto;padding:32px 32px 56px}
+h1,h2,h3,p,dl,ul {margin:0}
+h1,h2,h3 {line-height:1.35;text-wrap:pretty}
+h1,h2 {font-family:"Songti SC","Noto Serif CJK SC",serif}
+h1 {margin:12px 0;font-size:clamp(1.7rem,4vw,3rem)}
+h2 {font-size:1.45rem;border-bottom:1px solid var(--line);padding-bottom:8px;margin:0 0 14px}
+h3 {font-size:1.05rem;margin:6px 0}
+small,dt,.context {color:var(--muted);font-size:.82rem}
+a {color:var(--accent);text-decoration-thickness:1px;text-underline-offset:3px}
+a:hover {text-decoration-thickness:2px}
+:focus-visible {outline:3px solid var(--accent);outline-offset:3px}
+header {border-top:4px solid var(--accent);padding:18px 0 0;margin-bottom:28px}
+.context {display:flex;justify-content:space-between;gap:16px;align-items:start}
+p,dd {white-space:pre-wrap}
+.layout {display:grid;grid-template-columns:minmax(125px,180px) minmax(0,1fr);gap:32px}
+nav {display:flex;flex-direction:column;align-items:start;gap:4px;position:sticky;top:16px;align-self:start;padding-left:14px;border-left:2px solid var(--line);max-height:calc(100vh - 32px);overflow:auto}
+nav a {min-height:32px;display:inline-flex;align-items:center}
+section {margin:0 0 30px;scroll-margin:16px}
+#overview>p, #overview>ul {margin-bottom:12px}
+.features {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
+article,.record {background:var(--card);border:1px solid var(--line);border-radius:6px;scroll-margin:12px}
+article {padding:14px 16px;border-top:3px solid var(--accent)}
+article ul,.flow {margin-top:10px}
+.flow {font-size:.87rem;color:var(--muted)}
+details {margin-bottom:8px}
+summary {cursor:pointer;padding:12px 16px;font-weight:600}
+summary small {margin-left:12px;font-weight:400}
+details[open] summary {border-bottom:1px solid var(--line)}
+.body {padding:14px 16px}
+.body p {margin-bottom:8px}
+dt {font-weight:bold;margin-top:8px}
+dd {margin:0}
+ul {padding-left:1.25em}
+:target {outline:2px solid var(--accent);outline-offset:3px}
+.skip {position:absolute;left:8px;top:-100px;padding:8px;background:var(--card)}
+.skip:focus {top:8px}
+@media (max-width:700px) {.wrap{padding:16px 16px 36px}.layout{display:block}nav{position:static;display:flex;flex-direction:row;flex-wrap:wrap;gap:4px 14px;border:0;border-block:1px solid var(--line);padding:8px 0;margin-bottom:20px}summary small{display:block;margin:2px 0 0}}
+@media print {.wrap{padding:0}nav,.skip{display:none}.layout{display:block}details>.body{display:block}section{break-inside:auto}}
+</style>
+</head>
+<body><a class="skip" href="#overview">跳至需求正文</a><div class="wrap">
+<header><div class="context"><span>需求全景 · reservation-cancel · v2</span><a href="model.json">查看 AI 记录</a></div>
+<h1>设备借用预约取消</h1><p>预约人在领取设备前可以撤销预约，重开后能确认状态。</p></header>
+<div class="layout"><nav aria-label="全景目录"><a href="#overview">需求边界</a><a href="#features">功能与关联</a><a href="#rule">业务规则</a><a href="#implementation">实际实现</a><a href="#verification">验证观察</a><a href="#gap">未决与缺口</a><a href="#next">接手后从这里继续</a></nav>
+<main><section id="overview"><h2>需求边界</h2><h3>原始需求</h3><p>预约人希望在领取设备前自行取消，重新打开预约时可以确认结果。</p><h3>原始依据</h3><p><a href="../../../request.md">../../../request.md</a></p><h3>本期范围</h3><ul><li>覆盖已预约、已取消、已领取和不存在的预约。</li><li>取消通知的收件人和真实送达待确认。</li></ul></section>
+<section id="features"><h2>功能与关联</h2><div class="features"><article id="feature-cancel"><small>cancel</small><h3>取消预约</h3><p>从已预约到已取消，重复操作保持同一结果。已领取的设备走归还流程。</p><ul><li><small>业务规则</small> · <a href="#record-eligibility">领取前可取消</a></li><li><small>实际实现</small> · <a href="#record-local-state">按当前预约状态保存取消</a></li><li><small>验证观察</small> · <a href="#record-local-reopen">本地数据库重新连接后回读</a></li></ul></article><article id="feature-notify"><small>notify</small><h3>取消通知</h3><p>取消后的短信通知依赖收件人规则和测试环境账号。</p><ul><li><small>未决与缺口</small> · <a href="#record-notification-target">通知对象与真实送达尚待确认</a></li></ul></article></div></section><section id="rule"><h2>业务规则</h2><details class="record" id="record-eligibility"><summary><span>领取前可取消</span><small>eligibility · v1</small></summary><div class="body"><p>已取消的预约可以重复操作。已领取再取消会提示办理归还。</p><dl><dt>关联功能</dt><dd><a href="#feature-cancel">取消预约</a></dd><dt>依据与附件</dt><dd><ul><li><a href="../../../request.md">../../../request.md</a></li></ul></dd></dl></div></details></section><section id="implementation"><h2>实际实现</h2><details class="record" id="record-local-state"><summary><span>按当前预约状态保存取消</span><small>local-state · v1</small></summary><div class="body"><p>取消只更新状态为 reserved 的记录；已领取和不存在的预约分别返回明确错误。</p><dl><dt>关联功能</dt><dd><a href="#feature-cancel">取消预约</a></dd><dt>依据与附件</dt><dd><ul><li><a href="../../../reservation.py">../../../reservation.py</a></li></ul></dd></dl></div></details></section><section id="verification"><h2>验证观察</h2><details class="record" id="record-local-reopen"><summary><span>本地数据库重新连接后回读</span><small>local-reopen · v1</small></summary><div class="body"><p>验收脚本创建临时 SQLite 数据库，执行取消与重复取消，尝试取消已领取和不存在的预约，再打开数据库读取两条记录。</p><dl><dt>关联功能</dt><dd><a href="#feature-cancel">取消预约</a></dd><dt>预期</dt><dd>已预约变为 cancelled，已领取保留 collected，未知预约报错。</dd><dt>实际观察</dt><dd>两次取消均返回 cancelled。已领取和不存在的预约分别抛出对应错误。关闭并重开数据库后，两条记录的状态符合预期。</dd><dt>环境与条件</dt><dd>合成样例，本机 Python 3 和 SQLite，使用临时文件</dd><dt>结论边界</dt><dd>未在真实借用系统或短信服务执行。</dd><dt>依据与附件</dt><dd><ul><li><a href="../../../evidence/local-cancel.json">../../../evidence/local-cancel.json</a></li><li><a href="../../../evidence/local-cancel.json.output.txt">../../../evidence/local-cancel.json.output.txt</a></li><li><a href="../../../check_cancel.py">../../../check_cancel.py</a></li></ul></dd></dl></div></details></section><section id="gap"><h2>未决与缺口</h2><details class="record" id="record-notification-target"><summary><span>通知对象与真实送达尚待确认</span><small>notification-target · v1</small></summary><div class="body"><p>短信服务负责人尚未确认收件人，也未提供测试账号。取消预约的本地观察独立成立。</p><dl><dt>关联功能</dt><dd><a href="#feature-notify">取消通知</a></dd><dt>依据与附件</dt><dd><ul><li><a href="../../../request.md">../../../request.md</a></li></ul></dd></dl></div></details></section><section id="next"><h2>接手后从这里继续</h2><ul><li>取得真实借用系统的测试入口和身份后，核对本人预约的权限、取消后提示以及重开详情回显。</li><li>向短信服务负责人确认收件人规则并取得可用测试账号，再核对取消后的短信送达。</li></ul></section></main></div></div>
+<script type="application/json" id="data">{"model":{"protocol":{"publication":{"agent":"model.json","human":"handbook.html"},"version":"panorama/1"},"work":{"contextRevision":1,"features":[{"description":"从已预约到已取消，重复操作保持同一结果。已领取的设备走归还流程。","id":"cancel","revision":1,"title":"取消预约"},{"description":"取消后的短信通知依赖收件人规则和测试环境账号。","id":"notify","revision":1,"title":"取消通知"}],"goal":"预约人在领取设备前可以撤销预约，重开后能确认状态。","id":"reservation-cancel","next":["取得真实借用系统的测试入口和身份后，核对本人预约的权限、取消后提示以及重开详情回显。","向短信服务负责人确认收件人规则并取得可用测试账号，再核对取消后的短信送达。"],"raw_request":"预约人希望在领取设备前自行取消，重新打开预约时可以确认结果。","records":[{"detail":"已取消的预约可以重复操作。已领取再取消会提示办理归还。","features":["cancel"],"id":"eligibility","kind":"rule","revision":1,"sources":["../../../request.md"],"title":"领取前可取消"},{"detail":"取消只更新状态为 reserved 的记录；已领取和不存在的预约分别返回明确错误。","features":["cancel"],"id":"local-state","kind":"implementation","revision":1,"sources":["../../../reservation.py"],"title":"按当前预约状态保存取消"},{"actual":"两次取消均返回 cancelled。已领取和不存在的预约分别抛出对应错误。关闭并重开数据库后，两条记录的状态符合预期。","applicability":{"latestRelevantRevision":1,"needsReview":false},"detail":"验收脚本创建临时 SQLite 数据库，执行取消与重复取消，尝试取消已领取和不存在的预约，再打开数据库读取两条记录。","environment":"合成样例，本机 Python 3 和 SQLite，使用临时文件","expected":"已预约变为 cancelled，已领取保留 collected，未知预约报错。","features":["cancel"],"id":"local-reopen","kind":"verification","limitations":"未在真实借用系统或短信服务执行。","revision":1,"sources":["../../../evidence/local-cancel.json","../../../evidence/local-cancel.json.output.txt","../../../check_cancel.py"],"title":"本地数据库重新连接后回读"},{"detail":"短信服务负责人尚未确认收件人，也未提供测试账号。取消预约的本地观察独立成立。","features":["notify"],"id":"notification-target","kind":"gap","revision":1,"sources":["../../../request.md"],"title":"通知对象与真实送达尚待确认"}],"revision":2,"scope":["覆盖已预约、已取消、已领取和不存在的预约。","取消通知的收件人和真实送达待确认。"],"scopeRevision":1,"source":"../../../request.md","title":"设备借用预约取消"}}}</script>
+<script>
+function openLinkedRecord() {
+  let id;
+  try { id = decodeURIComponent(location.hash.slice(1)); } catch { return; }
+  const record = document.getElementById(id);
+  if (record instanceof HTMLDetailsElement) record.open = true;
+}
+window.addEventListener('hashchange', openLinkedRecord);
+document.addEventListener('click', event => {
+  const link = event.target.closest('a[href^="#"]');
+  if (link && link.hash === location.hash) openLinkedRecord();
+});
+openLinkedRecord();
+</script>
+</body></html>

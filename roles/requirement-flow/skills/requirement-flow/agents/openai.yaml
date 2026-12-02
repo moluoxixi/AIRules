@@ -1,4 +1,4 @@
 interface:
   display_name: 业务与交付上下文
-  short_description: 理解业务规则与变更影响，保留可接续的上下文和可复核的验证依据
-  default_prompt: 使用 $requirement-flow 梳理受影响业务、当前变更和验证依据，保留接手所需的重要决定与下一步。
+  short_description: 理解业务规则与变更影响，用同源全景图核对交付并接续工作
+  default_prompt: 使用 $requirement-flow 梳理受影响业务、当前变更和验证依据，在已有全景图中定位决定、实测结果与下一步。

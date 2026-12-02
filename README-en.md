@@ -27,11 +27,9 @@ RF provides one skill. Ponytail is installed and updated through its official pl
 
 ### Features
 
-Simple work proceeds directly. Add analysis, records, and verification as code, contracts, or observed behavior reveal constraints. Use the project's existing documentation locations. New projects can use `docs/business/index.md` for current operations, key rules, and exceptions, and `docs/changes/<id>.md` for changes that need continuity or review.
+Simple changes can proceed directly. For a requirement that needs durable context, one structured model links its goal, features, decisions, implementation, observations and open questions. AI reads `model.json`. People explore the same data in the generated `handbook.html`. Link to existing specifications, prototypes and evidence at their original locations.
 
-Keep current rules, proposed changes, and verified results distinct, with sources and scope. Link verification to the actual checks, code, and environment; identify anything still unverified. An optional Python helper captures command output and input fingerprints. A successful command still requires checking whether its assertions establish the intended business outcome.
-
-An optional business reader opens those Markdown files directly, with navigation, search, Mermaid diagrams, source inspection, and links between business pages and task cards. Markdown remains the content source; refreshing reads edits without maintaining a second set of business pages.
+The optional reader finds requirements and features alongside project Markdown. The evidence helper captures command output and declared inputs. The business conclusion depends on what the assertions and environment observations actually show.
 
 ### Usage
 
