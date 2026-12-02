@@ -2,7 +2,7 @@
 import importlib.util
 import io
 import hashlib
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from html import unescape as html_unescape
 import json
 from pathlib import Path
@@ -146,6 +146,27 @@ def local_http_opener():
                     HTTPErrorProcessor()):
         opener.add_handler(handler)
     return opener
+
+
+@contextmanager
+def reader_phase(name):
+    """Report real wall time, including failed phases, without changing assertions."""
+    started = time.perf_counter()
+    print(f"RF_READER_PHASE_BEGIN {name}", flush=True)
+    try:
+        yield
+    finally:
+        print(f"RF_READER_PHASE_END {name} seconds={time.perf_counter() - started:.6f}", flush=True)
+
+
+@contextmanager
+def timed_reader_directory(name):
+    temporary = tempfile.TemporaryDirectory(prefix=f"requirement-flow-{name}-")
+    try:
+        yield temporary.name
+    finally:
+        with reader_phase(f"{name}.cleanup"):
+            temporary.cleanup()
 
 
 class LoopbackHTTPTest(unittest.TestCase):
@@ -2390,41 +2411,49 @@ class ReaderServerTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("requirement_flow_reader_capacity_summary", SCRIPT)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        for mixed in (False, True):
-            with self.subTest(mixed=mixed), tempfile.TemporaryDirectory(prefix="requirement-flow-capacity-summary-") as directory:
-                project = Path(directory)
-                changes = project / "docs/changes"
+        with timed_reader_directory("capacity-summary") as directory:
+            project = Path(directory)
+            changes = project / "docs/changes"
+            with reader_phase("capacity-summary.fixture"):
                 changes.mkdir(parents=True)
                 for number in range(1, 652):
                     (changes / f"rule-{number:03}.md").write_bytes(b'# Rule\n')
-                entry = "# Business\n[First limited](docs/changes/rule-500.md)\n[Last unchecked](docs/changes/rule-651.md)\n"
-                if mixed:
-                    (changes / "000-invalid.md").write_bytes(b'\xff')
-                    (project / "large.txt").write_bytes(b'x' * (module.MAX_BYTES + 1))
-                    entry += "[Invalid](docs/changes/000-invalid.md)\n[Missing](missing.txt)\n[Large](large.txt)\n"
-                (project / "index.md").write_text(entry, encoding="utf-8")
-                reader = module.ReaderProject(project, "index.md")
-                current = reader.catalog()
-                self.assertEqual(len(current["documents"]), 500)
-                limited = {name: error for name, error in current["document_errors"].items() if error.get("scope_limited")}
-                self.assertEqual(len(limited), 152)
-                self.assertEqual(len(current["warnings"]), 4 if mixed else 1)
-                summary = next(warning for warning in current["warnings"] if "152" in warning)
-                self.assertIn("500", summary)
-                self.assertIn("请收窄当前入口或任务目录后点击刷新；如需改变启动参数，再重新启动阅读器", summary)
-                self.assertLess(sum(map(len, current["warnings"])), 600)
-                self.assertTrue(limited["docs/changes/rule-500.md"]["error"].startswith("文档读取超过 500 份"))
-                self.assertTrue(limited["docs/changes/rule-651.md"]["error"].startswith("本次未检查："))
-                for name in ("docs/changes/rule-500.md", "docs/changes/rule-651.md"):
-                    link = next(link for link in current["documents"][0]["links"] if link["target"] == name)
-                    self.assertEqual(link["error"], limited[name]["error"])
-                    with self.assertRaises(module.ReaderError) as refused:
-                        reader.content(name)
-                    self.assertEqual(refused.exception.status, 413)
-                    self.assertEqual(str(refused.exception), limited[name]["error"])
-                if mixed:
-                    for name in ("000-invalid.md", "missing.txt", "large.txt"):
-                        self.assertEqual(sum(name in warning for warning in current["warnings"]), 1)
+            # Clean first, then add only mixed-case inputs. Each case still uses
+            # a fresh ReaderProject, so catalog caches are never shared.
+            for mixed in (False, True):
+                case = "mixed" if mixed else "clean"
+                with self.subTest(mixed=mixed):
+                    with reader_phase(f"capacity-summary.{case}.prepare"):
+                        entry = "# Business\n[First limited](docs/changes/rule-500.md)\n[Last unchecked](docs/changes/rule-651.md)\n"
+                        if mixed:
+                            (changes / "000-invalid.md").write_bytes(b'\xff')
+                            (project / "large.txt").write_bytes(b'x' * (module.MAX_BYTES + 1))
+                            entry += "[Invalid](docs/changes/000-invalid.md)\n[Missing](missing.txt)\n[Large](large.txt)\n"
+                        (project / "index.md").write_text(entry, encoding="utf-8")
+                    with reader_phase(f"capacity-summary.{case}.catalog"):
+                        reader = module.ReaderProject(project, "index.md")
+                        current = reader.catalog()
+                    with reader_phase(f"capacity-summary.{case}.assertions-and-content"):
+                        self.assertEqual(len(current["documents"]), 500)
+                        limited = {name: error for name, error in current["document_errors"].items() if error.get("scope_limited")}
+                        self.assertEqual(len(limited), 152)
+                        self.assertEqual(len(current["warnings"]), 4 if mixed else 1)
+                        summary = next(warning for warning in current["warnings"] if "152" in warning)
+                        self.assertIn("500", summary)
+                        self.assertIn("请收窄当前入口或任务目录后点击刷新；如需改变启动参数，再重新启动阅读器", summary)
+                        self.assertLess(sum(map(len, current["warnings"])), 600)
+                        self.assertTrue(limited["docs/changes/rule-500.md"]["error"].startswith("文档读取超过 500 份"))
+                        self.assertTrue(limited["docs/changes/rule-651.md"]["error"].startswith("本次未检查："))
+                        for name in ("docs/changes/rule-500.md", "docs/changes/rule-651.md"):
+                            link = next(link for link in current["documents"][0]["links"] if link["target"] == name)
+                            self.assertEqual(link["error"], limited[name]["error"])
+                            with self.assertRaises(module.ReaderError) as refused:
+                                reader.content(name)
+                            self.assertEqual(refused.exception.status, 413)
+                            self.assertEqual(str(refused.exception), limited[name]["error"])
+                        if mixed:
+                            for name in ("000-invalid.md", "missing.txt", "large.txt"):
+                                self.assertEqual(sum(name in warning for warning in current["warnings"]), 1)
 
     def test_unlinked_bad_task_markdown_keeps_one_standalone_warning(self):
         spec = importlib.util.spec_from_file_location("requirement_flow_reader_standalone_warning", SCRIPT)
