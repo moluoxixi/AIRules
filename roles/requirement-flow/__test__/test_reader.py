@@ -728,6 +728,48 @@ class ReaderTest(unittest.TestCase):
                 self.assertEqual('总部审核' in row.get('text', ''), synced)
                 self.assertEqual('保存后重新查询显示豁免原因' in row.get('text', ''), synced)
 
+    def test_archive_link_retains_the_original_without_an_active_identity_conflict(self):
+        tools = run_path(str(SCRIPT.with_name('panorama.py')))
+        project_reader = run_path(str(SCRIPT))['ReaderProject']
+        store = self.project / 'modules/orders/.requirements'
+        relative = store.relative_to(self.project).as_posix()
+        for folder, title, source in (('active/current', '当前需求', '../../archive/snapshot/handbook.html'),
+                                      ('archive/snapshot', '历史需求', '当时的原始资料')):
+            model = tools['make_model']({'id': 'same', 'title': title, 'goal': title,
+                                         'raw_request': title, 'source': source})
+            self.write(f'{relative}/{folder}/model.json', json.dumps(model))
+            self.write(f'{relative}/{folder}/handbook.html', tools['render'](model))
+        current = store / 'active/current/handbook.html'
+        archived = store / 'archive/snapshot/handbook.html'
+        for root, tasks in ((self.project, [current]), (store, [current, archived])):
+            with self.subTest(root=root):
+                reader = project_reader(root, current, tasks)
+                catalog = reader.catalog()
+                pages = {p['title']: p for p in catalog['task_pages']}
+                self.assertEqual(set(pages), {'当前需求', '历史需求'})
+                self.assertFalse(any(p.get('identity_conflict') for p in pages.values()))
+                self.assertFalse(any('多个入口' in warning for warning in catalog['warnings']))
+                history = pages['历史需求']
+                self.assertIs(history['archived'], True)
+                self.assertNotIn('archived', pages['当前需求'])
+                self.assertEqual(pages['当前需求']['references'][0]['target'], history['path'])
+                self.assertEqual(reader.task_page_content(history['path'], history['sha256'], history['model_sha256']),
+                                 archived.read_bytes())
+
+        # The active bucket is also used by projects that predate panorama/1.
+        old_model = {'work': {'id': 'same', 'title': '另一活跃入口', 'revision': 4}}
+        self.write(f'{relative}/active/other/model.json', json.dumps(old_model))
+        self.write(f'{relative}/active/other/handbook.html', '<h1>另一活跃入口</h1>')
+        for root in (self.project, store):
+            catalog = project_reader(root, current, [store / 'active', archived]).catalog()
+            conflicted = {p['title'] for p in catalog['task_pages'] if p.get('identity_conflict')}
+            self.assertEqual(conflicted, {'当前需求', '另一活跃入口'})
+
+        self.write('docs/archive/reference/model.json', json.dumps(old_model))
+        custom = self.write('docs/archive/reference/handbook.html', '<h1>资料</h1>')
+        page = project_reader(self.project, custom, [custom]).catalog()['task_pages'][0]
+        self.assertNotIn('archived', page)
+
     def test_duplicate_active_identity_and_ambiguous_json_are_visible(self):
         tools = run_path(str(SCRIPT.with_name('panorama.py')))
         for name in ('first', 'second'):

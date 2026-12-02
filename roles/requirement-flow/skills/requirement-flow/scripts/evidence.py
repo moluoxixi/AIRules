@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Record command execution facts and check their declared inputs; never judge business acceptance."""
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -10,12 +11,13 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True
 
 OUTPUT_SUFFIX = ".output.txt"
 # POSIX signal exits and Windows STATUS_CONTROL_C_EXIT (unsigned or signed).
-CHILD_INTERRUPTS = {-2: "SIGINT", -15: "SIGTERM", 0xC000013A: "SIGINT", -1073741510: "SIGINT"}
+CHILD_INTERRUPTS = {-2: "SIGINT", -9: "SIGKILL", -15: "SIGTERM", 0xC000013A: "SIGINT", -1073741510: "SIGINT"}
 
 
 def interrupt_run(signum, _frame):
@@ -34,22 +36,67 @@ def wait_command(process):
 
 
 def stop_command(process, interruption):
-    if os.name == "posix":
+    if process.poll() is None:
+        if os.name == "posix":
+            try:
+                os.killpg(process.pid, getattr(signal, interruption))
+            except ProcessLookupError:
+                pass
+        # Ctrl+C is delivered to children of the foreground Windows console as well.
         try:
-            os.killpg(process.pid, getattr(signal, interruption))
-        except ProcessLookupError:
-            pass
-    # Ctrl+C is delivered to children of the foreground Windows console as well.
-    try:
-        process.wait(timeout=1)
-    except subprocess.TimeoutExpired:
-        process.kill()
+            process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            process.kill()
     if os.name == "posix":
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
     process.wait()
+
+
+@contextmanager
+def capture_log(destination):
+    # Children inherit only the spool. The independent reader never moves their write cursor.
+    windows = os.name == "nt"
+    with tempfile.NamedTemporaryFile(prefix="rf-command-output-", delete=windows) as writer:
+        try:
+            flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_TEMPORARY", 0)
+            fd = os.open(writer.name, flags)
+        finally:
+            if not windows:
+                os.unlink(writer.name)
+        with os.fdopen(fd, "rb") as reader:
+            try:
+                yield writer
+            finally:
+                remaining = os.fstat(fd).st_size
+                while remaining:
+                    chunk = reader.read(min(1024 * 1024, remaining))
+                    if not chunk:
+                        raise ValueError("Command output was truncated during publication; the capture is incomplete")
+                    destination.write(chunk)
+                    remaining -= len(chunk)
+
+
+def execute(command, project, output, problems):
+    try:
+        process = subprocess.Popen(command, cwd=project, stdin=subprocess.DEVNULL, stdout=output,
+                                   stderr=subprocess.STDOUT, start_new_session=os.name == "posix")
+    except OSError as error:
+        return None, None, str(error)
+    with process:
+        try:
+            code = wait_command(process)
+            interruption = CHILD_INTERRUPTS.get(code)
+        except KeyboardInterrupt as error:
+            code, interruption = None, str(error) or "SIGINT"
+        if interruption:
+            try:
+                stop_command(process, interruption)
+            except OSError as error:
+                problems.append("Command cleanup: " + str(error))
+    return code, interruption, None
 
 
 def require(condition, message):
@@ -184,28 +231,14 @@ def run(args, project):
                 owned.append(log)
                 before, before_marks = snapshot(project, roots, {output, log_name}, initial=True)
                 started = utc_now()
-                launch_error = None
-                interruption = None
-                prior_term = signal.signal(signal.SIGTERM, interrupt_run)
-                try:
-                    with subprocess.Popen(command, cwd=project, stdin=subprocess.DEVNULL, stdout=stream,
-                                          stderr=subprocess.STDOUT, start_new_session=os.name == "posix") as process:
-                        try:
-                            code = wait_command(process)
-                            interruption = CHILD_INTERRUPTS.get(code)
-                        except KeyboardInterrupt as error:
-                            code, interruption = None, str(error) or "SIGINT"
-                        if interruption:
-                            stop_command(process, interruption)
-                        elif os.name == "posix" and code in (130, 143):
-                            # A shell can encode a signal as a normal exit. Reap its group but keep the observed code.
-                            stop_command(process, "SIGINT" if code == 130 else "SIGTERM")
-                except OSError as error:
-                    code, launch_error = None, str(error)
-                finally:
-                    signal.signal(signal.SIGTERM, prior_term)
+                problems = []
+                with capture_log(stream) as spool:
+                    prior_term = signal.signal(signal.SIGTERM, interrupt_run)
+                    try:
+                        code, interruption, launch_error = execute(command, project, spool, problems)
+                    finally:
+                        signal.signal(signal.SIGTERM, prior_term)
                 finished = utc_now()
-            problems = []
             try:
                 after, after_marks = snapshot(project, roots, {output, log_name})
                 changed = before != after or before_marks != after_marks
@@ -270,8 +303,10 @@ def check(args, project):
     require(receipt.get("freshness") in ("current", "changed_during_run"), "Invalid recorded freshness")
     code = receipt.get("exit_code")
     if "interruption" in receipt:
-        require(receipt["interruption"] in ("SIGINT", "SIGTERM") and "launch_error" not in receipt
-                and (code is None or type(code) is int and CHILD_INTERRUPTS.get(code) == receipt["interruption"]),
+        name = receipt["interruption"]
+        require("launch_error" not in receipt and
+                (code is None and name in ("SIGINT", "SIGTERM") or
+                 type(code) is int and code in CHILD_INTERRUPTS and CHILD_INTERRUPTS[code] == name),
                 "Invalid interrupted execution")
         execution = "interrupted"
     else:

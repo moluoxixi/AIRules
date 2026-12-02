@@ -35,8 +35,8 @@ VITEST_FILES = [
     "reader-links.test.ts", "reader-anchors.test.ts", "reader-records.test.ts",
 ]
 PYTHON_SUITES = [
-    ("test_evidence.py", 26), ("test_panorama.py", 10), ("test_second_projects.py", 6),
-    ("test_reader.py", 89), ("test_ponytail.py", 22),
+    ("test_evidence.py", 27), ("test_panorama.py", 10), ("test_second_projects.py", 6),
+    ("test_reader.py", 97), ("test_ponytail.py", 22),
     ("test_workflow_conflicts.py", 30),
 ]
 
@@ -527,7 +527,7 @@ class Run:
         self.python_suite(HERE, "test_reader_compat.py", 8)
         if browser:
             self.stage("browser_compat", [self.python, "-B", HERE / "browser_compat.py", "-v"],
-                       90, kind="unittest", minimum=3)
+                       90, kind="unittest", minimum=6)
 
     def run_profile(self):
         if self.args.offline_netns:
@@ -554,7 +554,7 @@ class Run:
         self.python_suite(HERE, "test_core_without_node.py", 9)
         if not self.args.python_only:
             self.stage("browser_compat", [self.python, "-B", HERE / "browser_compat.py", "-v"],
-                       90, kind="unittest", minimum=3)
+                       90, kind="unittest", minimum=6)
 
     def run_namespace(self):
         if sys.platform != "linux":

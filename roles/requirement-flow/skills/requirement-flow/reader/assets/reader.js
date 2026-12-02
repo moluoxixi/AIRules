@@ -548,6 +548,8 @@
   }
 
   function navLink(doc, extraClass = '', label = doc.title || doc.path, fragment = '', query = '', from = '') {
+    if (doc.archived)
+      label = `已归档 · ${label}`
     const attributes = readLinkAttributes({ target: doc.path, kind: taskPages.has(doc.path) || doc.model_path || catalog?.task_errors?.[doc.path] ? 'task-page' : 'document', fragment, query }, from || doc.path, label)
     if (doc.readError) {
       const reason = unavailableReason({ target: doc.path, error: doc.readError, unchecked: doc.readUnchecked, changed: doc.readChanged, status: doc.readStatus, scope_limited: doc.readScopeLimited })
@@ -1607,7 +1609,7 @@
   function renderOriginalTask(page, info, version = renderVersion) {
     delete ui.article.dataset.failedSource
     delete ui.article.dataset.documentPath
-    setHeader({ title: page.title, kind: '', description: '只读查看已有需求全景图与 AI 记录；页面中的状态保留原文含义。', path: page.path })
+    setHeader({ title: page.title, kind: page.archived ? '已归档' : '', description: '只读查看已有需求全景图与 AI 记录；页面中的状态保留原文含义。', path: page.path })
     ui['phase-filter'].replaceChildren()
     const params = new URLSearchParams(info.taskQuery)
     const base = taskFileUrl(page, page.path)

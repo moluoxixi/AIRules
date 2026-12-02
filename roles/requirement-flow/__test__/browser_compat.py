@@ -240,6 +240,38 @@ class ReaderBrowserCompatibility(unittest.TestCase):
         page.locator("#page-links").get_by_role("link", name="AI 记录", exact=True).click()
         expect(page.locator("#source-content")).to_contain_text('"revision": 8')
 
+    def test_linked_archive_is_distinguished_from_the_active_card_with_the_same_id(self):
+        tools = run_path(str(self.session.skill / 'scripts/panorama.py'))
+        reference = '../../archive/previous/handbook.html'
+        active, archived = '现行折扣规则', '前版折扣规则'
+        for folder, title, source in [('active/current', active, reference), ('archive/previous', archived, '旧回执')]:
+            card = '.requirements/' + folder + '/'
+            model = tools['make_model']({'id': 'discount', 'title': title, 'goal': title,
+                                         'raw_request': title, 'source': source})
+            self.session.write(card + 'model.json', json.dumps(model, ensure_ascii=False))
+            self.session.write(card + 'handbook.html', tools['render'](model))
+        self.expected_project = tree_snapshot(self.session.project)
+        self.refresh()
+        page = self.page
+        page.locator('#task-view').click()
+        for region in ('#article', '#navigation'):
+            expect(page.locator(region).get_by_role('link', name=active, exact=True)).to_be_visible()
+            expect(page.locator(region).get_by_role('link', name='已归档 · ' + archived, exact=True)).to_be_visible()
+        expect(page.locator('body')).not_to_contain_text('多个入口')
+        page.locator('#article').get_by_role('link', name=active, exact=True).click()
+        frame = page.frame_locator('iframe.original-task-frame')
+        expect(frame.locator('h1')).to_have_text(active)
+        expect(page.locator('#document-kind')).to_be_hidden()
+        frame.locator('#overview').get_by_role('link', name=reference, exact=True).click()
+        expect(frame.locator('h1')).to_have_text(archived)
+        page.locator('#context').get_by_text('来源与证据', exact=True).click()
+        page.locator('#context').get_by_role('link', name='已归档 · ' + reference, exact=True).click()
+        expect(page.locator('#page-title')).to_have_text(archived)
+        expect(page.locator('#document-kind')).to_be_visible()
+        expect(page.locator('#document-kind')).to_have_text('已归档')
+        page.locator('#page-links').get_by_role('link', name='AI 记录', exact=True).click()
+        expect(page.locator('#source-content')).to_contain_text(archived)
+
     def test_older_card_shows_current_source_from_both_identical_references(self):
         tools = run_path(str(self.session.skill / 'scripts/panorama.py'))
         reference = '../../../evidence/receipt.txt'

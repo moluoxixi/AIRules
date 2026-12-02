@@ -149,6 +149,15 @@ def source_info(root, name, checksum=None):
     return metadata
 
 
+def requirement_bucket(root, path):
+    for directory in (root / path).parents:
+        if directory.match('.requirements/archive'):
+            return 'archive'
+        if directory.match('.requirements/active'):
+            return 'active'
+    return None
+
+
 def panorama_references(root, page, work, sources, discover_pair):
     references = []
     tools = panorama_tools()
@@ -788,8 +797,10 @@ class ReaderProject:
             page['references'] = panorama_references(self.root, page, work, sources, discover_pair)
         by_id = {}
         for page in task_pages.values():
-            if isinstance(page.get('id'), str) and page['id'].strip() and (
-                    page['path'].startswith('.requirements/active/') or page.get('format')):
+            bucket = requirement_bucket(self.root, page['path'])
+            if bucket == 'archive':
+                page['archived'] = True
+            elif isinstance(page.get('id'), str) and page['id'].strip() and (bucket == 'active' or page.get('format')):
                 by_id.setdefault(page['id'], []).append(page)
         for work_id, candidates in by_id.items():
             if len(candidates) > 1:

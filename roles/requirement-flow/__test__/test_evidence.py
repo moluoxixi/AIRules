@@ -168,30 +168,38 @@ while True:
                 self.assert_stale(self.check(output))
 
     def test_child_interrupted_without_a_signal_to_the_collector(self):
-        if sys.platform == "win32":
-            result = self.run_command("print('partial result', flush=True); "
-                                      "import ctypes; ctypes.windll.kernel32.ExitProcess(0xC000013A)")
-        else:
-            # The grandchild holds the log open after terminating only its parent.
-            writer = ("import os, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-                      "print('partial result', flush=True); os.kill(os.getppid(), signal.SIGTERM); "
-                      "time.sleep(0.5); print('late output', flush=True)")
-            result = self.run_command("import subprocess,sys,time; subprocess.Popen([sys.executable, '-c', sys.argv[1]]); "
-                                      "time.sleep(10)", extra=(writer,))
-            time.sleep(0.6)
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(self.report(result)["execution"], "interrupted")
-        checked = self.report(self.check())
-        self.assertEqual((checked["execution"], checked["freshness"]), ("interrupted", "current"))
-        receipt = json.loads(self.output.read_text(encoding="utf-8"))
-        self.assertEqual((self.project / receipt["log"]["path"]).read_text(encoding="utf-8").splitlines(), ["partial result"])
-        self.output.write_text(json.dumps({**receipt, "exit_code": 0}), encoding="utf-8")
-        self.assertEqual(self.check().returncode, 2)
-        # Previous collectors recorded a signalled child as failed.
-        del receipt["interruption"]
-        receipt["execution"] = "failed"
-        self.output.write_text(json.dumps(receipt), encoding="utf-8")
-        self.assertEqual(self.report(self.check())["execution"], "failed")
+        windows = sys.platform == "win32"
+        cases = (("SIGINT", (0xC000013A, -1073741510)),) if windows else (("SIGTERM", (-15,)), ("SIGKILL", (-9,)))
+        for name, codes in cases:
+            with self.subTest(signal=name):
+                output = self.project / f"receipts/child-{name}.json"
+                if windows:
+                    result = self.run_command("print('partial result', flush=True); "
+                                              "import ctypes; ctypes.windll.kernel32.ExitProcess(0xC000013A)", output=output)
+                else:
+                    # The grandchild holds the log open after terminating only its parent.
+                    writer = ("import os, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                              f"print('partial result', flush=True); os.kill(os.getppid(), signal.{name}); "
+                              "time.sleep(0.5); print('late output', flush=True)")
+                    result = self.run_command("import subprocess,sys,time; subprocess.Popen([sys.executable, '-c', sys.argv[1]]); "
+                                              "time.sleep(10)", extra=(writer,), output=output)
+                    time.sleep(0.6)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                receipt = json.loads(output.read_text(encoding="utf-8"))
+                self.assertIn(receipt["exit_code"], codes)
+                log = self.project / receipt["log"]["path"]
+                self.assertEqual(log.read_text(encoding="utf-8").splitlines(), ["partial result"])
+                self.assertEqual(receipt["interruption"], name)
+                self.assertEqual(self.report(result)["execution"], "interrupted")
+                checked = self.report(self.check(output))
+                self.assertEqual((checked["execution"], checked["freshness"]), ("interrupted", "current"))
+                output.write_text(json.dumps({**receipt, "exit_code": 0}), encoding="utf-8")
+                self.assertEqual(self.check(output).returncode, 2)
+                # Previous collectors recorded a signalled child as failed.
+                del receipt["interruption"]
+                receipt["execution"] = "failed"
+                output.write_text(json.dumps(receipt), encoding="utf-8")
+                self.assertEqual(self.report(self.check(output))["execution"], "failed")
 
     def test_missing_executable_is_recorded_as_failure(self):
         result = self.cli(
@@ -205,8 +213,8 @@ while True:
         self.assertNotEqual(checked.returncode, 0)
         self.assertEqual(self.report(checked)["execution"], "failed")
 
-    def test_shell_signal_status_preserves_exit_code_and_log_snapshot(self):
-        for code, name in ((130, "SIGINT"), (143, "SIGTERM")):
+    def test_shell_exit_preserves_exit_code_and_log_snapshot(self):
+        for code, name in ((0, None), (7, None), (130, "SIGINT"), (137, "SIGKILL"), (143, "SIGTERM")):
             with self.subTest(exit_code=code):
                 output = self.project / f"receipts/{code}.json"
                 if sys.platform == "win32":
@@ -219,21 +227,23 @@ while True:
                               f"print('partial result', flush=True); Path('{ready}').touch(); "
                               "time.sleep(0.5); print('late output', flush=True)")
                     foreground = ("import os,signal,time; from pathlib import Path\n"
-                                  f"while not Path('{ready}').exists(): time.sleep(0.01)\n"
-                                  f"signal.signal(signal.{name}, signal.SIG_DFL); os.kill(os.getpid(), signal.{name})")
+                                  f"while not Path('{ready}').exists(): time.sleep(0.01)\n")
+                    if name == "SIGINT":
+                        foreground += "signal.signal(signal.SIGINT, signal.SIG_DFL)\n"
+                    foreground += f"os.kill(os.getpid(), signal.{name})" if name else f"raise SystemExit({code})"
                     recorded = self.cli("run", "--project", self.project, "--output", output, "--input", "src",
                                         "--", "/bin/sh", "-c", '"$1" -c "$2" & "$1" -c "$3"; exit "$?"',
                                         "wrapper", sys.executable, writer, foreground)
                     time.sleep(0.6)
-                self.assertEqual(recorded.returncode, 1, recorded.stderr)
+                self.assertEqual(recorded.returncode, int(code != 0), recorded.stderr)
                 receipt = json.loads(output.read_text(encoding="utf-8"))
-                self.assertEqual((receipt["execution"], receipt["exit_code"]), ("failed", code))
+                self.assertEqual((receipt["execution"], receipt["exit_code"]), ("failed" if code else "succeeded", code))
                 self.assertNotIn("interruption", receipt)
                 log = (self.project / receipt["log"]["path"]).read_text(encoding="utf-8")
                 self.assertIn("partial result", log)
                 self.assertNotIn("late output", log)
                 checked = self.check(output)
-                self.assertEqual(checked.returncode, 1)
+                self.assertEqual(checked.returncode, recorded.returncode)
                 self.assertEqual(self.report(checked)["freshness"], "current")
 
     def test_check_only_inspects_saved_facts_without_reexecuting_the_command(self):
@@ -244,6 +254,41 @@ while True:
         self.assert_current_success(self.run_command(code))
         self.assert_current_success(self.check())
         self.assertEqual((self.project / "execution-count").read_text(), "1")
+
+    def test_completed_command_publishes_a_bounded_snapshot_and_leaves_background_service_running(self):
+        size = 2 * 1024 * 1024 + 17
+        writer = f"""from pathlib import Path
+import sys, time
+sys.stdout.buffer.write(b'x' * {size})
+sys.stdout.buffer.flush()
+Path('ready').touch()
+for _ in range(500):
+    if Path('continue').exists():
+        print('late output', flush=True)
+        Path('finished').touch()
+        break
+    time.sleep(0.02)
+"""
+        command = """from pathlib import Path
+import subprocess, sys, time
+subprocess.Popen([sys.executable, '-c', sys.argv[1]], stdout=sys.stdout, stderr=sys.stderr)
+while not Path('ready').exists(): time.sleep(0.02)
+"""
+        try:
+            recorded = self.run_command(command, extra=(writer,))
+        finally:
+            (self.project / "continue").touch()
+        for _ in range(250):
+            if (self.project / "finished").exists():
+                break
+            time.sleep(0.02)
+        self.assertTrue((self.project / "finished").is_file(), "The background service should finish its own work")
+        self.assert_current_success(recorded)
+        self.assert_current_success(self.check())
+        receipt = json.loads(self.output.read_text(encoding="utf-8"))
+        log = self.project / receipt["log"]["path"]
+        self.assertEqual(log.stat().st_size, size)
+        self.assertEqual(log.read_bytes(), b'x' * size)
 
     def test_uncommitted_content_changes_invalidate_the_receipt(self):
         self.assert_current_success(self.run_command())

@@ -13,6 +13,8 @@ python3 <技能目录>/scripts/reader.py --project /path/to/project \
 
 省略 `--entry` 可发现项目中的 `.requirements/active/` 全景图；有现成导览可用 `--entry path/to/spec.md`。默认还会查找 `docs/changes/`。使用 `--tasks` 指定其他目录或配对文件。打开终端打印的本机 URL，使用后关闭服务。
 
+当前需求可以引用 `.requirements/archive/` 内同一标识的历史卡。阅读器保留原图与 AI 记录的链接，在目录和详情标明「已归档」。多个当前入口使用同一标识时会列出候选路径，供接手者核对。
+
 ## 内容与导航
 
 入口 Markdown 的标题与普通链接组织导航。导航与正文复用同一 Markdown 解析器，注释、明确 `hidden` 的子树和代码示例里的伪链接不收录；搜索排除这些隐藏内容，正文中可见的代码仍可搜索，换行和块边界保留词间隔。沿链接阅读的 Markdown 是普通文档，可以是业务说明、规范、变更记录或其他依据；收录本身不赋予“业务现状”的含义。每份文档都能核对原始 Markdown，引用的 Markdown 也可查阅来源原文；被链接的代码和日志等安全文本以来源视图展示。
