@@ -3,23 +3,23 @@ name: Historical evidence portability
 on:
   pull_request:
     paths:
-      - '.github/workflows/historical-evidence.yml'
-      - 'roles/requirement-flow/__test__/verify_historical_attachments.py'
-      - 'roles/requirement-flow/__test__/test_verify_historical_attachments.py'
-      - 'roles/requirement-flow/verification/historical-attachments/**'
-      - 'roles/requirement-flow/verification/historical-attachments-manifest.json'
-      - 'roles/requirement-flow/verification/historical-attachments.md'
-      - 'roles/requirement-flow/verification/peer-review-*.md'
+      - .github/workflows/historical-evidence.yml
+      - roles/requirement-flow/__test__/verify_historical_attachments.py
+      - roles/requirement-flow/__test__/test_verify_historical_attachments.py
+      - roles/requirement-flow/verification/historical-attachments/**
+      - roles/requirement-flow/verification/historical-attachments-manifest.json
+      - roles/requirement-flow/verification/historical-attachments.md
+      - roles/requirement-flow/verification/peer-review-*.md
   push:
     branches: [main]
     paths:
-      - '.github/workflows/historical-evidence.yml'
-      - 'roles/requirement-flow/__test__/verify_historical_attachments.py'
-      - 'roles/requirement-flow/__test__/test_verify_historical_attachments.py'
-      - 'roles/requirement-flow/verification/historical-attachments/**'
-      - 'roles/requirement-flow/verification/historical-attachments-manifest.json'
-      - 'roles/requirement-flow/verification/historical-attachments.md'
-      - 'roles/requirement-flow/verification/peer-review-*.md'
+      - .github/workflows/historical-evidence.yml
+      - roles/requirement-flow/__test__/verify_historical_attachments.py
+      - roles/requirement-flow/__test__/test_verify_historical_attachments.py
+      - roles/requirement-flow/verification/historical-attachments/**
+      - roles/requirement-flow/verification/historical-attachments-manifest.json
+      - roles/requirement-flow/verification/historical-attachments.md
+      - roles/requirement-flow/verification/peer-review-*.md
 
 permissions:
   contents: read
