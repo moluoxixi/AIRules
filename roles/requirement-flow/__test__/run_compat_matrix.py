@@ -35,7 +35,7 @@ VITEST_FILES = [
     "reader-links.test.ts", "reader-anchors.test.ts", "reader-records.test.ts",
 ]
 PYTHON_SUITES = [
-    ("test_evidence.py", 23), ("test_second_projects.py", 6),
+    ("test_evidence.py", 25), ("test_panorama.py", 9), ("test_second_projects.py", 6),
     ("test_reader.py", 89), ("test_ponytail.py", 22),
     ("test_workflow_conflicts.py", 30),
 ]
@@ -544,12 +544,12 @@ class Run:
                  *[str(ORIGINAL / name) for name in VITEST_FILES]],
                 180, kind="vitest", minimum=309, minimum_files=6,
             )
-        # Successful Vitest wrappers suppress Python stderr. Execute all five
+        # Successful Vitest wrappers suppress Python stderr. Execute their Python
         # suites directly to retain exact skip identities and enforce the same
         # strict compatibility gate on every platform. Each stays within 60 s.
         for name, minimum in PYTHON_SUITES:
             self.python_suite(ORIGINAL, name, minimum, existing=True)
-        self.python_suite(HERE, "test_compat_runner.py", 7)
+        self.python_suite(HERE, "test_compat_runner.py", 8)
         self.python_suite(HERE, "test_reader_compat.py", 8)
         self.python_suite(HERE, "test_core_without_node.py", 9)
         if not self.args.python_only:

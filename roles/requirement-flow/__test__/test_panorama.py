@@ -98,7 +98,7 @@ class PanoramaTests(unittest.TestCase):
         self.assertEqual(json.loads("".join(page.payload)), {"model": model})
         self.assertEqual(page.model_hash, hashlib.sha256(panorama.canonical(model).encode()).hexdigest())
         self.assertIn("model.json", page.anchors)
-        self.assertIn("../evidence/mock.json", page.anchors)
+        self.assertIn("../evidence/mock.json?rf_observation=mock", page.anchors)
         self.assertIn("#feature-correct", page.anchors)
         self.assertIn("#record-mock", page.anchors)
         self.assertTrue(all(href[1:] in page.ids for href in page.anchors if href.startswith("#")))
@@ -134,6 +134,54 @@ class PanoramaTests(unittest.TestCase):
         self.update(3, ok=False)
         self.run_cli("check")
 
+    def test_observations_pin_the_bytes_at_each_publication(self):
+        receipt = self.root / "result.json"
+        receipt.write_bytes(b'{"status":"first"}\r\n')
+        (self.root / ".env").write_text("test only")
+        ref = "../result.json"
+        sources = [ref, "../absent.jpg", "../.env", "../../other.json", "会议口述", "https://example.invalid/result"]
+        observation = self.form["records"][1]
+        observation["sources"] = sources
+        observation["sourceBindings"] = {ref: {"status": "bound", "sha256": "0" * 64}}
+        self.create()
+        before = self.model()["work"]["records"][1]
+        first_digest = hashlib.sha256(receipt.read_bytes()).hexdigest()
+        self.assertEqual(before["sourceBindings"][ref], {"status": "bound", "sha256": first_digest})
+        self.assertEqual([before["sourceBindings"][s]["status"] for s in sources[1:]],
+                         ["missing", "unavailable", "unavailable", "text", "external"])
+        self.assertIn(f"{ref}?rf_observation=mock&rf_sha256={first_digest}", Page(self.page()).anchors)
+        self.assertIn("https://example.invalid/result", Page(self.page()).anchors)
+        receipt.write_bytes(b'{"status":"second"}\n')
+        observation["sourceBindings"][ref]["sha256"] = "f" * 64
+        self.form["records"].append(dict(observation, id="repeat", supersedes="mock", detail="重新检查原件"))
+        self.update(1)
+        first, second = self.model()["work"]["records"][1:]
+        self.assertEqual(first["sourceBindings"], before["sourceBindings"])
+        second_digest = hashlib.sha256(receipt.read_bytes()).hexdigest()
+        self.assertNotEqual(first_digest, second_digest)
+        self.assertEqual(second["sourceBindings"][ref]["sha256"], second_digest)
+        self.assertIn(f"{ref}?rf_observation=repeat&rf_sha256={second_digest}", Page(self.page()).anchors)
+        self.assertIn("离线链接打开当前位置", self.page())
+        self.run_cli("check")
+
+    def test_existing_observation_never_borrows_a_later_attachment(self):
+        self.card.mkdir()
+        legacy = panorama.make_model(self.form)
+        legacy_page = panorama.render(legacy)
+        (self.card / "model.json").write_text(json.dumps(legacy), encoding="utf-8")
+        (self.card / "handbook.html").write_text(legacy_page, encoding="utf-8")
+        (self.root / "evidence").mkdir()
+        (self.root / "evidence/mock.json").write_text('{"later":true}')
+        self.run_cli("check")
+        self.update(1)
+        self.assertEqual(self.page(), legacy_page)
+        self.form["next"] = ["核对历史出处"]
+        self.update(1)
+        self.assertEqual(self.model()["work"]["records"][1]["sourceBindings"],
+                         {"../evidence/mock.json": {"status": "historical"}})
+        self.assertIn("历史观察未保存原件摘要", self.page())
+        self.run_cli("check")
+
     def test_impact_follows_changed_business_relationships(self):
         self.form["features"].append({"id": "notify", "title": "通知门店"})
         self.form["records"] += [
@@ -159,6 +207,31 @@ class PanoramaTests(unittest.TestCase):
         latest["work"]["records"][0]["applicability"]["needsReview"] = False
         with self.assertRaises(ValueError):
             panorama.validate(latest)
+
+    def test_retiring_verified_feature_preserves_history_but_removes_current_flow(self):
+        self.create()
+        original = self.model()["work"]["records"][1]
+        self.form["features"].pop(1)
+        self.update(1)
+        work = self.model()["work"]
+        active, removed = work["features"]
+        self.assertEqual(active["next"], [])
+        self.assertTrue(removed["retired"])
+        self.assertEqual(removed["id"], "correct")
+        observation = work["records"][1]
+        for field in ("id", "detail", "features", "revision", "sources"):
+            self.assertEqual(observation[field], original[field])
+        self.assertTrue(observation["applicability"]["needsReview"])
+        self.assertIn("已退出范围的记录", self.page())
+        self.assertIn('id="record-mock"', self.page())
+        self.run_cli("check")
+        self.form = work
+        self.update(2)
+        self.assertEqual(self.model()["work"]["revision"], 2)
+        self.form["features"][1].pop("retired")
+        self.update(2)
+        self.assertNotIn("已退出范围的记录", self.page())
+        self.assertEqual(self.model()["work"]["records"][1]["revision"], 1)
 
     def test_legacy_or_invalid_input_never_overwrites(self):
         self.card.mkdir()

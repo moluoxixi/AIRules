@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -22,17 +23,28 @@ class EvidenceTest(unittest.TestCase):
         (self.source / "main.py").write_text("value = 1\n", encoding="utf-8")
         self.output = self.project / ".requirements/evidence/run.json"
 
-    def cli(self, *arguments):
+    def cli(self, *arguments, windows_console=False):
+        launcher = [sys.executable]
+        if windows_console:
+            # The CI stage starts in a process group that ignores Ctrl+C by default.
+            launcher += ["-c", """import ctypes, runpy, signal, sys
+if not ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False):
+    raise ctypes.WinError()
+signal.signal(signal.SIGINT, signal.default_int_handler)
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""]
         return subprocess.run(
-            [sys.executable, str(SCRIPT), *map(str, arguments)],
+            [*launcher, str(SCRIPT), *map(str, arguments)],
             cwd=self.root, capture_output=True, text=True, timeout=20,
+            creationflags=subprocess.CREATE_NEW_CONSOLE if windows_console else 0,
         )
 
-    def run_command(self, code="print('ok')", *, inputs=("src",), output=None, extra=()):
+    def run_command(self, code="print('ok')", *, inputs=("src",), output=None, extra=(), windows_console=False):
         arguments = ["run", "--project", self.project, "--output", output or self.output]
         for entry in inputs:
             arguments.extend(("--input", entry))
-        return self.cli(*arguments, "--", sys.executable, "-c", code, *extra)
+        return self.cli(*arguments, "--", sys.executable, "-c", code, *extra, windows_console=windows_console)
 
     def check(self, receipt=None, *, project=None):
         return self.cli("check", "--project", project or self.project, receipt or self.output)
@@ -112,15 +124,31 @@ class EvidenceTest(unittest.TestCase):
         self.assertNotEqual(checked.returncode, 0)
         self.assertEqual(self.report(checked)["execution"], "failed")
 
-    @unittest.skipIf(sys.platform == "win32", "POSIX signal delivery")
     def test_collector_interruption_preserves_partial_output_and_checks_as_incomplete(self):
-        for name in ("SIGINT", "SIGTERM"):
+        windows = sys.platform == "win32"
+        for name in (("SIGINT",) if windows else ("SIGINT", "SIGTERM")):
             with self.subTest(signal=name):
                 output = self.project / f"receipts/{name}.json"
-                code = ("import os,signal,sys,time; print('first observation', flush=True); "
-                        f"signal.signal(signal.{name}, lambda *_: sys.exit('final observation')); "
-                        f"os.kill(os.getppid(), signal.{name}); time.sleep(30)")
-                recorded = self.run_command(code, output=output)
+                if windows:
+                    # The collector and its command share a console isolated from the CI runner.
+                    code = """import ctypes, signal, sys, time
+def interrupted(*_):
+    print('final observation', flush=True)
+    time.sleep(0.5)
+    sys.exit(0)
+signal.signal(signal.SIGINT, interrupted)
+print('first observation', flush=True)
+if not ctypes.windll.kernel32.GenerateConsoleCtrlEvent(0, 0):
+    raise ctypes.WinError()
+while True:
+    time.sleep(0.02)
+"""
+                    recorded = self.run_command(code, output=output, windows_console=True)
+                else:
+                    code = ("import os,signal,sys,time; print('first observation', flush=True); "
+                            f"signal.signal(signal.{name}, lambda *_: sys.exit('final observation')); "
+                            f"os.kill(os.getppid(), signal.{name}); time.sleep(30)")
+                    recorded = self.run_command(code, output=output)
                 self.assertEqual(recorded.returncode, 1, recorded.stderr)
                 self.assertEqual(self.report(recorded)["execution"], "interrupted")
                 receipt = json.loads(output.read_text(encoding="utf-8"))
@@ -137,14 +165,22 @@ class EvidenceTest(unittest.TestCase):
 
     def test_child_interrupted_without_a_signal_to_the_collector(self):
         if sys.platform == "win32":
-            stop = "import ctypes; ctypes.windll.kernel32.ExitProcess(0xC000013A)"
+            result = self.run_command("print('partial result', flush=True); "
+                                      "import ctypes; ctypes.windll.kernel32.ExitProcess(0xC000013A)")
         else:
-            stop = "import os,signal; os.kill(os.getpid(), signal.SIGTERM)"
-        result = self.run_command("print('partial result', flush=True); " + stop)
+            # The grandchild holds the log open after terminating only its parent.
+            writer = ("import os, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                      "print('partial result', flush=True); os.kill(os.getppid(), signal.SIGTERM); "
+                      "time.sleep(0.5); print('late output', flush=True)")
+            result = self.run_command("import subprocess,sys,time; subprocess.Popen([sys.executable, '-c', sys.argv[1]]); "
+                                      "time.sleep(10)", extra=(writer,))
+            time.sleep(0.6)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(self.report(result)["execution"], "interrupted")
-        self.assertEqual(self.report(self.check())["execution"], "interrupted")
+        checked = self.report(self.check())
+        self.assertEqual((checked["execution"], checked["freshness"]), ("interrupted", "current"))
         receipt = json.loads(self.output.read_text(encoding="utf-8"))
+        self.assertEqual((self.project / receipt["log"]["path"]).read_text(encoding="utf-8").splitlines(), ["partial result"])
         self.output.write_text(json.dumps({**receipt, "exit_code": 0}), encoding="utf-8")
         self.assertEqual(self.check().returncode, 2)
         # Previous collectors recorded a signalled child as failed.

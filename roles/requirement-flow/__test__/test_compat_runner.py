@@ -124,5 +124,19 @@ class WindowsLauncherProbeTest(unittest.TestCase):
         self.assertNotIn("selected_wrapper_python_probe", self.run.summary)
 
 
+class EvidenceGateTest(unittest.TestCase):
+    def test_windows_cannot_pass_by_skipping_collector_interruption(self):
+        counts = matrix.counts_from_log(
+            "test_collector_interruption_preserves_partial_output_and_checks_as_incomplete "
+            "(test_evidence.EvidenceTest) ... skipped 'POSIX signal delivery'\n"
+            "Ran 25 tests in 1s\n\nOK (skipped=1)\n", "unittest",
+        )
+        minimum = dict(matrix.PYTHON_SUITES)["test_evidence.py"]
+        with mock.patch.object(sys, "platform", "win32"):
+            problems = matrix.quality_problems(counts, "unittest", minimum, platform_skip=True)
+        self.assertTrue(any("skips are forbidden" in problem for problem in problems))
+        self.assertTrue(any("passed test count" in problem for problem in problems))
+
+
 if __name__ == "__main__":
     unittest.main()

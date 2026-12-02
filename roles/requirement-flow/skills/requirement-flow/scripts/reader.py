@@ -145,38 +145,73 @@ def source_info(root, name, checksum=None):
     return metadata
 
 
-def panorama_references(root, page_path, work, sources, discover_pair):
+def panorama_references(root, page, work, sources, discover_pair):
     references = []
-    values = [work['source']]
+    tools = panorama_tools()
+    values = {(work['source'], None): None}
     for record in work.get('records', []):
-        values.extend(record.get('sources', []))
-    for value in dict.fromkeys(values):
+        observation = record if record['kind'] == 'verification' else None
+        for value in record.get('sources', []):
+            values[value, observation['id'] if observation else None] = observation
+    for (value, observation_id), observation in values.items():
         item = {'label': value}
-        href = panorama_tools()['reference_href'](value)
+        href = tools['reference_href'](value)
+        if observation:
+            item['observation'] = observation_id
+            item['binding'] = tools['source_binding'](observation, value)
+            href = tools['observation_href'](observation, value)
         if href is None:
-            references.append({'label': value, 'kind': 'text'})
+            item['kind'] = 'text'
+            references.append(item)
             continue
         try:
-            name, parsed, kind = link_target(root, page_path, href)
+            name, parsed, kind = link_target(root, page['path'], href)
             item.update(target=name, kind=kind)
             if kind != 'external' and PurePosixPath(name).name in TASK_FILES:
                 if discover_pair(name) and PurePosixPath(name).name == 'handbook.html':
                     item.update(kind='task-page', query=parsed.query, fragment=parsed.fragment)
             if kind != 'external' and name not in sources:
                 sources[name] = source_info(root, name)
+            if observation and kind != 'external':
+                binding = item['binding']
+                if binding['status'] == 'bound':
+                    if sources[name]['sha256'] != binding['sha256']:
+                        raise ReaderError('观察原件已变更：当前文件与记录中的 SHA-256 不一致。', 409)
+                    item['url'] = '/task-page/{}/{}/{}?{}'.format(
+                        page['sha256'], page['model_sha256'], quote(name), parsed.query)
+                    if parsed.fragment:
+                        item['url'] += '#' + parsed.fragment
+                elif binding['status'] == 'historical':
+                    item['note'] = '历史观察未保存原件摘要，仅可查看当前文件。'
+                else:
+                    raise ReaderError('该观察发布时未取得原件摘要，当前文件不能作为当时的原件。', 409)
         except (ReaderError, OSError) as error:
             item.update(error=str(error), status=getattr(error, 'status', 404))
         references.append(item)
     return references
 
 
-def reference_location(catalog, name, page_hash, model_hash):
+def reference_location(catalog, name, page_hash, model_hash, query=None):
+    query = query or {}
+    observation = query.get('rf_observation')
+    checksum = query.get('rf_sha256')
     for owner in catalog['task_pages']:
         if owner['sha256'] != page_hash or owner['model_sha256'] != model_hash:
             continue
-        citation = next((ref for ref in owner.get('references', []) if ref.get('target') == name), None)
-        if not citation:
+        references = [ref for ref in owner.get('references', []) if ref.get('target') == name]
+        if not references:
             continue
+        if observation is None and any(ref.get('binding', {}).get('status') == 'historical' for ref in references):
+            raise ReaderError('历史观察未保存原件摘要，请从卡片的来源与证据查看当前文件。', 409)
+        citation = next((ref for ref in references if observation ==
+                         ([ref['observation']] if ref.get('observation') else None)), None)
+        if citation is None:
+            raise ReaderError('此观察的来源版本未能确认，请从卡片的来源与证据核对原件。', 409)
+        binding = citation.get('binding', {})
+        if binding and (binding.get('status') != 'bound' or checksum != [binding['sha256']]):
+            raise ReaderError('此链接缺少匹配的观察原件摘要，当前文件不能证明当时的观察。', 409)
+        if not binding and checksum is not None:
+            raise ReaderError('来源链接与所记录的观察不一致。', 409)
         if 'error' in citation:
             raise ReaderError(citation['error'], citation['status'])
         target = next((page for page in catalog['task_pages'] if name in (page['path'], page['model_path'])), None)
@@ -184,7 +219,7 @@ def reference_location(catalog, name, page_hash, model_hash):
             return '/task-page/{}/{}/{}'.format(target['sha256'], target['model_sha256'], quote(name))
         source = next((source for source in catalog['sources'] if source['path'] == name), None)
         if source:
-            return '/content/{}?sha256={}'.format(quote(name), source['sha256'])
+            return '/content/{}?sha256={}'.format(quote(name), binding.get('sha256', source['sha256']))
     return None
 
 
@@ -297,7 +332,7 @@ class ModelFingerprint(HTMLParser):
     def handle_data(self, data):
         if self.in_model:
             try:
-                self.embedded[-1] = model_digest(json.loads(data)['model'])
+                self.embedded[-1] = model_digest(panorama_tools()['parse_json'](data)['model'])
             except (KeyError, TypeError, ValueError, RecursionError):
                 pass
 
@@ -340,9 +375,9 @@ def handbook_probe(root, name, handbooks, known_tasks):
             model_data, _ = text_file(root, model_path)
             probe['model_sha256'] = hashlib.sha256(model_data).hexdigest()
             try:
-                model = json.loads(model_data)
-            except (ValueError, RecursionError):
-                probe['model_error'] = ('任务 AI 记录不是有效 JSON：' + model_path, 422)
+                model = panorama_tools()['parse_json'](model_data)
+            except (ValueError, RecursionError) as error:
+                probe['model_error'] = ('任务 AI 记录不是有效 JSON：' + model_path + ' · ' + str(error), 422)
                 return probe
             protocol = model.get('protocol') if isinstance(model, dict) else None
             publication = protocol.get('publication') if isinstance(protocol, dict) else None
@@ -737,9 +772,21 @@ class ReaderProject:
                 return True
             return False
 
+        by_id = {}
+        for page in task_pages.values():
+            if isinstance(page.get('id'), str) and page['id'].strip() and (
+                    page['path'].startswith('.requirements/active/') or (page.get('format') and page['path'] in page_paths)):
+                by_id.setdefault(page['id'], []).append(page)
+        for work_id, candidates in by_id.items():
+            if len(candidates) > 1:
+                paths = '、'.join(sorted(page['path'] for page in candidates))
+                conflict = f'需求标识 {work_id} 对应多个入口，请核对原始工作项并确认当前范围：{paths}'
+                warnings.append(conflict)
+                for page in candidates:
+                    page['identity_conflict'] = conflict
         while pending_references:
             page, work = pending_references.pop()
-            page['references'] = panorama_references(self.root, page['path'], work, sources, discover_pair)
+            page['references'] = panorama_references(self.root, page, work, sources, discover_pair)
         warnings.extend(error['error'] for name, error in document_errors.items()
                         if name not in referenced_markdown and not error.get('scope_limited'))
         limited_count = sum(bool(error.get('scope_limited')) for error in document_errors.values())
@@ -989,13 +1036,16 @@ def create_server(reader, port=0):
                     if not versioned:
                         raise ReaderError('任务原页链接缺少双版本路径，请刷新目录后重新打开。', 400)
                     page_hash, model_hash, name = versioned.groups()
-                    if PurePosixPath(name).name not in TASK_FILES:
+                    query = parse_qs(parsed.query, keep_blank_values=True)
+                    is_observation = 'rf_observation' in query or 'rf_sha256' in query
+                    if is_observation or PurePosixPath(name).name not in TASK_FILES:
                         local_path(reader.root, name)
-                        location = reference_location(reader.catalog(), name, page_hash, model_hash)
+                        location = reference_location(reader.catalog(), name, page_hash, model_hash, query)
                         if location:
                             raise SourceRedirect(location)
+                        if is_observation:
+                            raise ReaderError('本版全景图未登记此观察来源。', 409)
                         raise ReaderError('该版本的全景图未引用此来源，请刷新后重读。', 404)
-                    query = parse_qs(parsed.query, keep_blank_values=True)
                     if PurePosixPath(name).name == 'handbook.html' and query.get('embed', [None])[0] == '1':
                         embedded = {'type': 'requirement-flow:task-page-error',
                                     'request': query.get('embed_request', [''])[0], 'path': name,

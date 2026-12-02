@@ -3,15 +3,17 @@
 import argparse
 from contextlib import contextmanager
 from copy import deepcopy
+from functools import lru_cache
 import hashlib
 from html import escape
 import json
 import os
 from pathlib import Path
 import re
+from runpy import run_path
 import sys
 import tempfile
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 FORMAT = "panorama/1"
 PUBLICATION = {"human": "handbook.html", "agent": "model.json"}
@@ -19,6 +21,9 @@ KINDS = {"rule": "业务规则", "contract": "接口契约", "decision": "业务
          "implementation": "实际实现", "verification": "验证观察", "gap": "未决与缺口", "activity": "执行记录"}
 OBSERVATION = {"expected": "预期", "actual": "实际观察", "environment": "环境与条件", "limitations": "结论边界"}
 AFFECTS_EVIDENCE = {"rule", "contract", "decision", "implementation"}
+UNBOUND = {"missing": "记录时未找到文件", "unavailable": "记录时无法在项目内读取原件",
+           "external": "外部来源，未固定原件", "text": "文字出处，未固定原件",
+           "historical": "历史观察未保存原件摘要"}
 
 
 def require(condition, message):
@@ -30,14 +35,18 @@ def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
-def read_json(path):
+def parse_json(text):
     def unique(pairs):
         value = {}
         for key, item in pairs:
             require(key not in value, "重复的 JSON 字段：" + key)
             value[key] = item
         return value
-    return json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique)
+    return json.loads(text, object_pairs_hook=unique)
+
+
+def read_json(path):
+    return parse_json(path.read_text(encoding="utf-8-sig"))
 
 
 def fields(value, required, optional):
@@ -99,19 +108,32 @@ def validate(model):
         index = {}
         for item in object_list(work, group):
             if group == "features":
-                fields(item, ["id", "title", "revision"], ["description", "next"])
+                fields(item, ["id", "title", "revision"], ["description", "next", "retired"])
+                if "retired" in item:
+                    require(type(item["retired"]) is bool, "retired 需要布尔值")
                 if "description" in item:
                     string(item["description"])
                 string_list(item.get("next", []))
             else:
                 fields(item, ["id", "kind", "title", "detail", "revision"],
-                       ["features", "sources", "supersedes", "applicability", *OBSERVATION])
+                       ["features", "sources", "supersedes", "applicability", "sourceBindings", *OBSERVATION])
                 require(isinstance(item["kind"], str) and item["kind"] in KINDS, "未知记录类型")
                 string(item["detail"])
                 for key in OBSERVATION:
                     if key in item:
                         string(item[key])
                 string_list(item.get("sources", []))
+                if "sourceBindings" in item:
+                    bindings = item["sourceBindings"]
+                    require(item["kind"] == "verification" and isinstance(bindings, dict)
+                            and set(bindings) == set(item.get("sources", [])), "验证原件绑定须逐一对应来源")
+                    for binding in bindings.values():
+                        require(isinstance(binding, dict) and isinstance(binding.get("status"), str), "原件绑定格式无效")
+                        if binding["status"] == "bound":
+                            require(set(binding) == {"status", "sha256"} and isinstance(binding["sha256"], str)
+                                    and re.fullmatch("[0-9a-f]{64}", binding["sha256"]), "原件 SHA-256 无效")
+                        else:
+                            require(set(binding) == {"status"} and binding["status"] in UNBOUND, "未知原件绑定状态")
                 refs = item.get("features", [])
                 string_list(refs)
                 require(len(refs) == len(set(refs)) and all(key in indexed["features"] for key in refs),
@@ -136,6 +158,8 @@ def validate(model):
         targets = feature.get("next", [])
         require(len(targets) == len(set(targets)) and all(key in indexed["features"] for key in targets),
                 "后续业务操作不存在或重复：" + feature["id"])
+        require(feature.get("retired") or not any(indexed["features"][key].get("retired") for key in targets),
+                "当前业务流程不能指向已退出范围的功能：" + feature["id"])
     records = indexed["records"]
     for record in records.values():
         seen = {record["id"]}
@@ -147,7 +171,7 @@ def validate(model):
             record = records[older]
 
 
-def make_model(draft, previous=None):
+def make_model(draft, previous=None, bind_source=None):
     require(isinstance(draft, dict), "草稿应为 work 对象")
     work = deepcopy(draft)
     old = previous["work"] if previous else {}
@@ -180,7 +204,8 @@ def make_model(draft, previous=None):
             item.pop("revision", None)
             if item.get("kind") == "verification":
                 item.pop("applicability", None)
-            old_content = {k: v for k, v in (before or {}).items() if k not in ("revision", "applicability")}
+                item.pop("sourceBindings", None)
+            old_content = {k: v for k, v in (before or {}).items() if k not in ("revision", "applicability", "sourceBindings")}
             same = item == old_content
             if before and group == "records":
                 require(item.get("kind") == before["kind"], "已有记录 ID 不能改变类型：" + item["id"])
@@ -193,13 +218,28 @@ def make_model(draft, previous=None):
                     mark_record(before)
                     mark_record(item)
             item["revision"] = before["revision"] if same else version
+            if before and "sourceBindings" in before:
+                item["sourceBindings"] = deepcopy(before["sourceBindings"])
         if group == "records":
             require(not any(item["kind"] in ("decision", "verification") for item in history.values()),
                     "保留历史决定及观察，可添加 supersedes 订正")
             for removed in history.values():
                 mark_record(removed)
         else:
-            context_changed |= bool(history)
+            # Omission removes the feature from current scope; old observations still name its ID.
+            for omitted in history.values():
+                feature = dict(omitted, retired=True)
+                if not omitted.get("retired"):
+                    feature["revision"] = version
+                    context_changed = True
+                work.setdefault("features", []).append(feature)
+            retired = {feature["id"] for feature in work.get("features", []) if feature.get("retired")}
+            for feature in work.get("features", []):
+                string_list(feature.get("next", []))
+                if not feature.get("retired") and retired.intersection(feature.get("next", [])):
+                    feature["next"] = [key for key in feature["next"] if key not in retired]
+                    feature["revision"] = version
+                    context_changed = True
     work["revision"] = version
     work["scopeRevision"] = version if scope_changed or not old else old["scopeRevision"]
     work["contextRevision"] = version if scope_changed or context_changed or not old else old["contextRevision"]
@@ -215,6 +255,15 @@ def make_model(draft, previous=None):
     validate(model)
     if previous and dict(work, revision=old["revision"]) == old:
         return previous
+    if bind_source:
+        old_ids = {item["id"] for item in old.get("records", [])}
+        for item in work.get("records", []):
+            if item["kind"] == "verification" and "sourceBindings" not in item and item.get("sources"):
+                item["sourceBindings"] = {
+                    value: {"status": "historical"} if item["id"] in old_ids else bind_source(value)
+                    for value in item["sources"]
+                }
+        validate(model)
     return model
 
 
@@ -240,6 +289,71 @@ def reference(value):
     return f'<a href="{escape(href, quote=True)}">{escape(value)}</a>' if href else escape(value)
 
 
+@lru_cache(maxsize=1)
+def source_tools():
+    directory = Path(__file__).parent
+    return run_path(str(directory / "reader.py")), run_path(str(directory / "evidence.py"))
+
+
+def source_binder(card, project=None):
+    if project is None:
+        project = next((part.parent for part in card.parents if part.name == ".requirements"), None)
+    if project is None:
+        project = next((part for part in card.parents if (part / ".git").exists()), card.parent)
+    root = Path(project).resolve()
+    page = (card.resolve().relative_to(root) / "handbook.html").as_posix()
+
+    def capture(value):
+        href = reference_href(value)
+        if href is None:
+            blocked = value.startswith(("/", "\\")) or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", value)
+            return {"status": "unavailable" if blocked else "text"}
+        if urlsplit(href).scheme:
+            return {"status": "external"}
+        reader, evidence = source_tools()
+        try:
+            name, _, _ = reader["link_target"](root, page, href)
+            path = reader["local_path"](root, name)
+            details, stamp = evidence["fingerprint"](path)
+            require(evidence["mark"](reader["local_path"](root, name).lstat()) == stamp,
+                    "采集期间原件已经变化")
+            return {"status": "bound", "sha256": details["sha256"]}
+        except FileNotFoundError:
+            return {"status": "missing"}
+        except (OSError, ValueError):
+            return {"status": "unavailable"}
+    return capture
+
+
+def source_binding(record, value):
+    return record.get("sourceBindings", {}).get(value, {"status": "historical"})
+
+
+def observation_href(record, value):
+    href = reference_href(value)
+    if not href or urlsplit(href).scheme or "sourceBindings" not in record:
+        return href
+    url = urlsplit(href)
+    query = [(key, val) for key, val in parse_qsl(url.query, keep_blank_values=True)
+             if key not in ("rf_observation", "rf_sha256")]
+    query.append(("rf_observation", record["id"]))
+    binding = source_binding(record, value)
+    if binding["status"] == "bound":
+        query.append(("rf_sha256", binding["sha256"]))
+    return url._replace(query=urlencode(query)).geturl()
+
+
+def observation_source(record, value):
+    binding = source_binding(record, value)
+    href = observation_href(record, value)
+    label = f'<a href="{escape(href, quote=True)}">{escape(value)}</a>' if href else escape(value)
+    if binding["status"] == "bound":
+        note = f'登记时原件 SHA-256 <code>{binding["sha256"]}</code>。离线链接打开当前位置的文件，请核对摘要。'
+    else:
+        note = UNBOUND[binding["status"]]
+    return f'{label}<br><small>{note}</small>'
+
+
 def links(items):
     return "<ul>" + "".join("<li>" + item + "</li>" for item in items) + "</ul>"
 
@@ -253,7 +367,8 @@ def render(model):
     record_by_id = {item["id"]: item for item in records}
 
     def jump(prefix, item):
-        return f'<a href="#{prefix}-{escape(item["id"])}">{escape(item["title"])}</a>'
+        title = item["title"] + ("（已退出范围）" if prefix == "feature" and item.get("retired") else "")
+        return f'<a href="#{prefix}-{escape(item["id"])}">{escape(title)}</a>'
 
     def related(record):
         return set(record.get("features", []))
@@ -268,7 +383,9 @@ def render(model):
             elif item["kind"] == "verification" and key != "limitations":
                 rows.append((label, "未记录"))
         if item.get("sources"):
-            rows.append(("依据与附件", links(map(reference, item["sources"]))))
+            entries = (observation_source(item, value) if "sourceBindings" in item else reference(value)
+                       for value in item["sources"])
+            rows.append(("依据与附件", links(entries)))
         elif item["kind"] == "verification":
             rows.append(("依据与附件", "尚无可打开的验证材料"))
         if item.get("supersedes"):
@@ -286,20 +403,29 @@ def render(model):
 
     sections = []
     if features:
-        cards = []
+        cards, retired_cards = [], []
         for feature in features:
             attached = [f'<small>{KINDS[item["kind"]]}</small> · ' + jump("record", item)
                         for item in records if feature["id"] in related(item)]
             flow = [jump("feature", feature_by_id[key]) for key in feature.get("next", [])]
-            cards.append(f'<article id="feature-{escape(feature["id"])}"><small>{escape(feature["id"])}</small>'
+            group = retired_cards if feature.get("retired") else cards
+            group.append(f'<article id="feature-{escape(feature["id"])}"><small>{escape(feature["id"])}</small>'
                          f'<h3>{escape(feature["title"])}</h3><p>{escape(feature.get("description", ""))}</p>'
                          + ('<div class="flow"><strong>后续业务操作</strong> → ' + " · ".join(flow) + "</div>" if flow else "")
                          + (links(attached) if attached else "") + "</article>")
-        sections.append(("features", "功能与关联", '<div class="features">' + "".join(cards) + "</div>"))
+        if cards:
+            sections.append(("features", "功能与关联", '<div class="features">' + "".join(cards) + "</div>"))
+        if retired_cards:
+            sections.append(("retired", "已退出范围的功能", '<div class="features">' + "".join(retired_cards) + "</div>"))
+    historical = {item["id"] for item in records if item.get("features")
+                  and all(feature_by_id[key].get("retired") for key in item["features"])}
     for key, label in KINDS.items():
-        members = [item for item in records if item["kind"] == key]
+        members = [item for item in records if item["kind"] == key and item["id"] not in historical]
         if members:
             sections.append((key, label, "".join(show_record(item) for item in members)))
+    if historical:
+        sections.append(("historical-records", "已退出范围的记录",
+                         "".join(show_record(item) for item in records if item["id"] in historical)))
     if work.get("next"):
         sections.append(("next", "接手后从这里继续", links(map(escape, work["next"]))))
     nav = "".join(f'<a href="#{key}">{label}</a>' for key, label, _ in sections)
@@ -360,7 +486,7 @@ def check_page(path, model):
             "handbook.html 与当前模型生成的页面不一致；核对原件后可用 repair 重新生成")
 
 
-def publish(command, card, input_path=None, expected=None):
+def publish(command, card, input_path=None, expected=None, project=None):
     card = Path(card).absolute()
     model_path, page_path = safe_pair(card)
     if command == "check":
@@ -372,7 +498,7 @@ def publish(command, card, input_path=None, expected=None):
         require(input_path.resolve() not in (model_path.resolve(), page_path.resolve()), "草稿须与已发布文件分开")
         draft = read_json(input_path)
     if command == "create":
-        model = make_model(draft)
+        model = make_model(draft, bind_source=source_binder(card, project))
         page = render(model).encode()
         card.mkdir(parents=True)
         try:
@@ -399,7 +525,7 @@ def publish(command, card, input_path=None, expected=None):
             return previous
         require(command == "update", "未知操作")
         check_page(page_path, previous)
-        model = make_model(draft, previous)
+        model = make_model(draft, previous, bind_source=source_binder(card, project))
         if model is previous:
             return previous
         old_page = page_path.read_bytes()
@@ -420,11 +546,13 @@ def main(argv=None):
         command.add_argument("card", type=Path, help="需求全景目录")
         if name in ("create", "update"):
             command.add_argument("--input", required=True, type=Path, help="独立的 work JSON 草稿")
+            command.add_argument("--project", type=Path, help="用于读取验证原件的项目范围")
         if name in ("update", "repair"):
             command.add_argument("--revision", required=True, type=int, help="刚读取的当前版次")
     args = parser.parse_args(argv)
     try:
-        model = publish(args.command, args.card, getattr(args, "input", None), getattr(args, "revision", None))
+        model = publish(args.command, args.card, getattr(args, "input", None), getattr(args, "revision", None),
+                        getattr(args, "project", None))
         print(f'{model["work"]["id"]} v{model["work"]["revision"]} · {args.card}')
         return 0
     except (OSError, ValueError) as error:

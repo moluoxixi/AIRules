@@ -636,6 +636,52 @@ class ReaderTest(unittest.TestCase):
         (archived / old_json.name).unlink()
         self.assertEqual(self.get(relative)[0], 404)
 
+    def test_observation_links_bind_each_version_of_the_same_file_without_invalidating_the_card(self):
+        tools = run_path(str(SCRIPT.with_name('panorama.py')))
+        card = self.project / '.requirements/active/audit'
+        receipt = self.write('proof/receipt.txt', 'first observation')
+        reference = '../../../proof/receipt.txt'
+        first = {'id': 'first', 'kind': 'verification', 'title': '第一次回读', 'detail': '已读回',
+                 'sources': [reference]}
+        draft = {'id': 'audit', 'title': '业务审核', 'goal': '读回结果', 'raw_request': '审核后回读',
+                 'source': '../../../src/copy.py', 'records': [first]}
+        input_path = self.base / 'audit.json'
+        input_path.write_text(json.dumps(draft))
+        tools['publish']('create', card, input_path, project=self.project)
+        self.entry.write_text('# 业务\n[审核](../../.requirements/active/audit/handbook.html)\n', encoding='utf-8')
+        page = self.catalog()['task_pages'][0]
+        initial = page['references'][1]['url']
+        self.assertEqual(self.get(initial)[:2], (200, b'first observation'))
+        receipt.write_bytes(b'second observation')
+        self.assertEqual(self.get(initial)[0], 409)
+        draft['records'].append(dict(first, id='second', title='第二次回读'))
+        input_path.write_text(json.dumps(draft))
+        model = tools['publish']('update', card, input_path, 1, self.project)
+        page = self.catalog()['task_pages'][0]
+        guide, old, new = page['references']
+        self.assertTrue(page['synchronized'])
+        self.assertNotIn('error', guide)
+        self.assertEqual((old['observation'], old['status'], new['observation']), ('first', 409, 'second'))
+        owner_url = self.task_page_url(page)
+        first_route, second_route = [urljoin(owner_url, tools['observation_href'](record, reference))
+                                     for record in model['work']['records']]
+        self.assertEqual(self.get(first_route)[0], 409)
+        self.assertEqual(self.get(second_route)[:2], (200, b'second observation'))
+        self.assertEqual(self.get(urljoin(owner_url, reference))[0], 409)
+        self.assertEqual(self.get(second_route.replace('rf_observation=second', 'rf_observation=first'))[0], 409)
+        for record in model['work']['records']:
+            record.pop('sourceBindings')
+        model['work']['source'] = reference
+        (card / 'model.json').write_text(json.dumps(model))
+        (card / 'handbook.html').write_text(tools['render'](model), encoding='utf-8')
+        old_card = self.catalog()['task_pages'][0]
+        historical = old_card['references'][1]
+        self.assertEqual(historical['binding']['status'], 'historical')
+        self.assertIn('仅可查看当前文件', historical['note'])
+        self.assertNotIn('url', historical)
+        # Both the general source and the historical observation used this identical unmarked href.
+        self.assertEqual(self.get(urljoin(self.task_page_url(old_card), reference))[0], 409)
+
     def test_panorama_only_project_opens_without_creating_a_markdown_entry(self):
         html, model = self.task_pair()
         for entry in (None, model.relative_to(self.project).as_posix()):
@@ -672,6 +718,31 @@ class ReaderTest(unittest.TestCase):
                 row = next(r for r in json.loads(raw)['records'] if r['path'] == page_path)
                 self.assertEqual('总部审核' in row.get('text', ''), synced)
                 self.assertEqual('保存后重新查询显示豁免原因' in row.get('text', ''), synced)
+
+    def test_duplicate_active_identity_and_ambiguous_json_are_visible(self):
+        tools = run_path(str(SCRIPT.with_name('panorama.py')))
+        for name in ('first', 'second'):
+            folder = '.requirements/active/' + name + '/'
+            model = tools['make_model']({'id': 'same', 'title': name, 'goal': name,
+                                         'raw_request': name, 'source': '需求确认'})
+            path = self.write(folder + 'model.json', json.dumps(model))
+            self.write(folder + 'handbook.html', tools['render'](model))
+        self.entry.write_text('# 需求入口\n' + ''.join(
+            f'[{name}](../../.requirements/active/{name}/handbook.html)\n' for name in ('first', 'second')),
+            encoding='utf-8')
+        catalog = self.catalog()
+        pages = [page for page in catalog['task_pages'] if page['id'] == 'same']
+        self.assertEqual(len(pages), 2)
+        for page in pages:
+            self.assertIn('多个入口', page['identity_conflict'])
+            self.assertIn(page['identity_conflict'], catalog['warnings'])
+            self.assertTrue(page['synchronized'])
+        path.write_text(path.read_text().replace('"goal":', '"goal":"other","goal":'), encoding='utf-8')
+        catalog = self.catalog()
+        self.assertIn('重复的 JSON 字段', catalog['task_errors'][folder + 'model.json'])
+        self.assertFalse(any(page.get('identity_conflict') for page in catalog['task_pages']))
+        with self.assertRaisesRegex(ValueError, '重复的 JSON 字段'):
+            tools['read_json'](path)
 
     def test_bom_model_keeps_its_raw_digest_and_canonical_pair_identity(self):
         html, model = self.task_pair()

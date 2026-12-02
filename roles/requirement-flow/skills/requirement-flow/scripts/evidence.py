@@ -195,6 +195,7 @@ def run(args, project):
                             interruption = CHILD_INTERRUPTS.get(code)
                         except KeyboardInterrupt as error:
                             code, interruption = None, str(error) or "SIGINT"
+                        if interruption:
                             stop_command(process, interruption)
                 except OSError as error:
                     code, launch_error = None, str(error)

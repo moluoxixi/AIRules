@@ -816,14 +816,15 @@
     return ` data-reader-target="${escape(link.target)}" data-reader-kind="${escape(link.kind)}" data-reader-section="${escape(link.fragment || '')}" data-reader-query="${escape(link.query || '')}" data-reader-from="${escape(from)}" data-reader-title="${escape(title)}"`
   }
 
-  function sourceLink(path, label, from = '') {
+  function sourceLink(path, label, from = '', observation) {
     const attributes = readLinkAttributes({ target: path, kind: 'source' }, from, label)
     const error = sourceReadError(path)
     if (error) {
       const reason = unavailableReason({ target: path, ...error })
       return `<span class="unavailable-link" tabindex="0" title="${escape(label)}；${escape(reason)}" data-reason="${escape(reason)}"${attributes}>${escape(label)}</span>`
     }
-    return `<a href="${escape(sourceUrl(path))}" data-source="${escape(path)}"${attributes}>${escape(label)}</a>`
+    const binding = observation ? ` data-observation="${escape(observation.observation)}"` : ''
+    return `<a href="${escape(observation?.url || sourceUrl(path))}" data-source="${escape(path)}"${binding}${attributes}>${escape(label)}</a>`
   }
 
   function rememberReadLink(node, link, from = '', anchor = node) {
@@ -1585,7 +1586,7 @@
     updateReadChecks(records, currentTaskPages, sourceChecks, documentChecks, navigation, readChecks, warnings)
     window.scrollTo({ top: 0, behavior: 'instant' })
     const pages = [...taskPages.values()]
-    ui.article.innerHTML = `${pages.length ? `<h2>需求全景图</h2><div class="record-grid">${pages.map(page => `<section class="record-card"><div class="card-source">${escape(page.path)}</div><h3>${navLink(page)}</h3><p>${escape(page.readError || page.sync_note || '版本尚待核对。')}</p>${sourceLink(page.model_path, 'AI 记录', page.path)}</section>`).join('')}</div>` : ''}${records.length
+    ui.article.innerHTML = `${pages.length ? `<h2>需求全景图</h2><div class="record-grid">${pages.map(page => `<section class="record-card"><div class="card-source">${escape(page.path)}</div><h3>${navLink(page)}</h3><p>${escape(page.readError || page.identity_conflict || page.sync_note || '版本尚待核对。')}</p>${sourceLink(page.model_path, 'AI 记录', page.path)}</section>`).join('')}</div>` : ''}${records.length
       ? `<h2>Markdown 变更记录</h2><div class="record-grid">${records.map(({ doc, raw, error }) => {
         const paragraph = firstParagraph(raw)
         const summary = paragraphExcerpt(paragraph)
@@ -1614,8 +1615,9 @@
     const url = `${base}?${params}${fragment}`
     ui['page-links'].innerHTML = `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">原网页 ↗</a><a href="${escape(sourceUrl(page.model_path))}" data-source="${escape(page.model_path)}">AI 记录</a>`
     ui['page-links'].hidden = false
-    if (!page.synchronized)
-      notice(page.sync_note || '图页与 AI 记录的版本尚待核对。', true)
+    const warnings = [page.identity_conflict, !page.synchronized && (page.sync_note || '图页与 AI 记录的版本尚待核对。')].filter(Boolean)
+    if (warnings.length)
+      notice(warnings.join(' '), true)
     if (page.sync === 'mismatch') {
       taskFrameRead = undefined
       ui.article.innerHTML = '<p class="notice">当前保存的页面无法作为同版全景图。可从上方打开 AI 记录和原网页核对。</p>'
@@ -1641,15 +1643,16 @@
     ui.context.innerHTML = backlinks.length ? `<details class="related-disclosure"><summary>关联业务文档</summary><div class="context-details-body">${backlinks.map(doc => navLink(documents.get(doc.path) || doc, 'source-link')).join('')}</div></details>` : ''
     if (page.references?.length) {
       const links = page.references.map((ref) => {
+        const owner = ref.observation ? ` · 观察 ${escape(ref.observation)}` : ''
         if (ref.error)
-          return `<li>${escape(ref.label)} · ${escape(ref.error)}</li>`
+          return `<li>${escape(ref.label)}${owner} · ${escape(ref.error)}</li>`
         if (!ref.target)
-          return `<li>${escape(ref.label)}</li>`
+          return `<li>${escape(ref.label)}${owner}</li>`
         if (ref.kind === 'external')
-          return `<li><a href="${escape(ref.target)}" target="_blank" rel="noopener noreferrer">${escape(ref.label)}</a></li>`
-        if (ref.kind === 'task-page' && taskPages.has(ref.target))
+          return `<li><a href="${escape(ref.target)}" target="_blank" rel="noopener noreferrer">${escape(ref.label)}</a>${owner}</li>`
+        if (!ref.observation && ref.kind === 'task-page' && taskPages.has(ref.target))
           return `<li>${navLink(taskPages.get(ref.target), 'source-link', ref.label, ref.fragment, ref.query, page.path)}</li>`
-        return `<li>${sourceLink(ref.target, ref.label, page.path)}</li>`
+        return `<li>${sourceLink(ref.target, ref.label, page.path, ref.observation ? ref : undefined)}${owner}${ref.note ? ` · ${escape(ref.note)}` : ''}</li>`
       })
       ui.context.innerHTML += `<details class="related-disclosure"><summary>来源与证据</summary><ul>${links.join('')}</ul></details>`
     }
@@ -2007,7 +2010,7 @@
     }
   }
 
-  async function openSource(path) {
+  async function openSource(path, observation) {
     const version = ++sourceVersion
     const snapshot = catalog
     const metadata = documents.get(path) || sources.get(path)
@@ -2020,7 +2023,7 @@
     const doc = documents.get(path)
     ui['source-title'].textContent = path
     ui['source-title'].title = path
-    ui['source-type'].textContent = metadata?.attachment || (doc ? '本次读取的 Markdown 原文' : '项目文本来源')
+    ui['source-type'].textContent = observation?.note || (observation?.url ? `观察 ${observation.observation} · 已登记版本` : metadata?.attachment || (doc ? '本次读取的 Markdown 原文' : '项目文本来源'))
     ui['source-original'].removeAttribute('href')
     ui['source-original'].hidden = true
     ui['source-hash'].textContent = ''
@@ -2039,8 +2042,11 @@
       ui['source-content'].textContent = error ? unavailableReason({ target: path, ...error }) : '来源已由更新的核对取代，请重新打开原文。'
     }
     try {
-      const url = sourceUrl(path, metadata?.sha256)
-      const text = doc ? await documentText(doc, owner, request) : await readSource(path, url, owner, request)
+      const url = observation?.url || sourceUrl(path, metadata?.sha256)
+      // An observation can expire while another record still refers to a valid version of the same path.
+      const text = observation?.url
+        ? await fetchResource(url, metadata?.attachment ? 'attachment' : 'text')
+        : doc ? await documentText(doc, owner, request) : await readSource(path, url, owner, request)
       if (!active())
         return
       if (!request.current() || text === undefined) {
@@ -2063,8 +2069,9 @@
       else {
         ui['source-content'].textContent = metadata.attachment ? '使用上方链接打开 PDF 原件。' : text
       }
-      ui['source-hash'].textContent = `原文字节摘要 ${metadata.sha256.slice(0, 16)}`
-      ui['source-hash'].title = metadata.sha256
+      const digest = observation?.binding?.sha256 || metadata.sha256
+      ui['source-hash'].textContent = `原文字节摘要 ${digest.slice(0, 16)}`
+      ui['source-hash'].title = digest
       ui['source-original'].href = url
       ui['source-original'].hidden = false
       ui['source-dialog'].reading.displayed = true
@@ -2148,7 +2155,9 @@
     const source = event.target.closest('a[data-source]')
     if (source && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
       event.preventDefault()
-      openSource(source.dataset.source)
+      const ref = source.dataset.observation && taskPages.get(currentPath)?.references?.find(item =>
+        item.observation === source.dataset.observation && item.target === source.dataset.source)
+      openSource(source.dataset.source, ref)
     }
     const section = event.target.closest('a[href^="#"]')
     if (section?.getAttribute('href') === location.hash && routeInfo().section

@@ -75,6 +75,20 @@
           "../../../check_cancel.py"
         ],
         "revision": 1,
+        "sourceBindings": {
+          "../../../evidence/local-cancel.json": {
+            "status": "bound",
+            "sha256": "138b7520ef8dba835789ffbdbfb4daea41d2972ab724444979bc35bb4674edf5"
+          },
+          "../../../evidence/local-cancel.json.output.txt": {
+            "status": "bound",
+            "sha256": "44340735871f067c41f90c278038403de4ddf571d5e62ab1cfcea4ab82306b6b"
+          },
+          "../../../check_cancel.py": {
+            "status": "bound",
+            "sha256": "ea7c5abbcd2fc542712e7e5a79830a4d4394ae950d8ee35dc3eaffadda034dec"
+          }
+        },
         "applicability": {
           "latestRelevantRevision": 1,
           "needsReview": false

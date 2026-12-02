@@ -249,18 +249,19 @@ class ReaderBrowserCompatibility(unittest.TestCase):
         entry.write_bytes(entry.read_bytes() + ('\n[审核图片](../../' + quote(evidence) + ')\n').encode())
         tools = run_path(str(self.session.skill / 'scripts/panorama.py'))
         reference = '../../../' + evidence
-        model = tools['make_model']({'id': 'review', 'title': '门店审核', 'goal': '读回审核结论',
+        draft = {'id': 'review', 'title': '门店审核', 'goal': '读回审核结论',
             'raw_request': '确认审核结果', 'source': '../../../evidence/readback.txt',
             'records': [{'id': 'readback', 'kind': 'verification', 'title': '审核回读', 'detail': '本机观察',
-                         'sources': [reference]}]})
-        directory = '.requirements/active/review/'
-        self.session.write(directory + 'model.json', json.dumps(model, ensure_ascii=False))
-        self.session.write(directory + 'handbook.html', tools['render'](model))
+                         'sources': [reference]}]}
+        draft_file = self.session.base / 'review.json'
+        draft_file.write_text(json.dumps(draft))
+        model = tools['publish']('create', self.session.project / '.requirements/active/review', draft_file,
+                                 project=self.session.project)
         self.expected_project = tree_snapshot(self.session.project)
         self.refresh()
         page = self.page
 
-        def open_image(link):
+        def open_image(link, expected_key):
             link.click()
             expect(page.locator('#source-dialog')).to_be_visible()
             image = page.locator('#source-content img')
@@ -268,15 +269,35 @@ class ReaderBrowserCompatibility(unittest.TestCase):
             expect(image).to_have_js_property('naturalWidth', 2)
             expect(image).to_have_js_property('naturalHeight', 1)
             raw_url = urlsplit(urljoin(self.session.url, page.locator('#source-original').get_attribute('href')))
-            self.assertEqual(parse_qs(raw_url.query)['sha256'], [hashlib.sha256(png).hexdigest()])
+            self.assertEqual(parse_qs(raw_url.query)[expected_key], [hashlib.sha256(png).hexdigest()])
             self.assertEqual(self.session.get(raw_url.path + '?' + raw_url.query)[:2], (200, png))
             page.locator('#close-source').click()
 
-        open_image(page.locator('#article').get_by_role('link', name='审核图片', exact=True))
+        open_image(page.locator('#article').get_by_role('link', name='审核图片', exact=True), 'sha256')
         page.locator('#task-view').click()
         page.locator('#article').get_by_role('link', name='门店审核', exact=True).click()
         page.locator('#context').get_by_text('来源与证据', exact=True).click()
-        open_image(page.locator('#context').get_by_role('link', name=reference, exact=True))
+        citation = page.locator('#context').get_by_role('link', name=reference, exact=True)
+        open_image(citation, 'rf_sha256')
+        frame = page.frame_locator('iframe.original-task-frame')
+        frame.locator('#record-readback summary').click()
+        inner = frame.get_by_role('link', name=reference, exact=True)
+        inner_url = inner.evaluate('(a) => a.href')
+        self.assertEqual(self.session.get(inner_url.removeprefix(self.session.url))[:2], (200, png))
+        self.session.write(evidence, png + b'changed')
+        self.expected_project = tree_snapshot(self.session.project)
+        citation.click()
+        expect(page.locator('#source-content')).to_contain_text('原件已变更')
+        expect(page.locator('#source-content img')).to_have_count(0)
+        expect(page.locator('#source-original')).to_be_hidden()
+        page.locator('#close-source').click()
+        with page.expect_response(lambda response: response.url == inner_url) as replaced:
+            inner.click()
+        self.assertEqual(replaced.value.status, 409)
+        self.refresh()
+        page.locator('#context').get_by_text('来源与证据', exact=True).click()
+        expect(page.locator('#context')).to_contain_text('原件已变更')
+        expect(citation).to_have_count(0)
         page.locator('#context').get_by_role('link', name=model['work']['source'], exact=True).click()
         expect(page.locator('#source-content')).to_contain_text('回读证据：库存为七')
 

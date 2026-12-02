@@ -45,7 +45,13 @@ python3 <技能目录>/scripts/panorama.py update .requirements/active/reservati
 
 将模型和图页一起交付，移除临时草稿。已确认 JSON 完好而页面损坏时，用 `repair CARD --revision N` 从该版模型重新生成页面，再执行 `check`。模型损坏时从项目版本历史恢复。两份可随项目复制，所引用的政策、原始回执、输入和附件也要在相对路径或授权地址可达。
 
+新建验证观察时，工具把项目内可读取原件的 SHA-256 写入该观察的 `sourceBindings`。旧观察保留发布时的依据，无摘要的历史材料保留为待核实。外部地址和纯文字来源没有本地字节凭证。阅读器比较当前文件与观察中固定的摘要；离线打开图页时可按所列摘要自行核对。配对命令 `check` 只检查模型和图页。
+
+工具从 `.requirements` 推断项目根。其他位置使用最近的 Git 仓库或卡目录的父目录；在非 Git 项目的自定义位置发布时，可用 `--project /path/to/project` 指定本地证据的读取范围。
+
 ## 记录什么
+
+功能退出当前范围时，从更新草稿的功能列表中移除它，或在保留的功能上写 `"retired": true`。工具保留其稳定 ID 和原有观察、移除当前流程指向它的连线，把只属于它的记录放入历史区。功能重新纳入时，沿用原 ID 并去掉该标记，按当前业务重新确认后续操作和证据。
 
 - `features` 保存有用户结果的功能，`features[].next` 填实际可接续的功能 ID。顶层 `work.next` 写接手者可做的具体工作。记录的 `kind` 取 `rule`、`contract`、`decision`、`implementation`、`activity`、`verification` 或 `gap`，按需选用。
 - 关键决定附实际来源、理由和适用范围。保留相互矛盾的原件以及待确认事项。决定或验证被订正时，在新记录的 `supersedes` 填旧记录 ID。
