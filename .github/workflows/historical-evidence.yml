@@ -1,0 +1,46 @@
+name: Historical evidence portability
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/historical-evidence.yml'
+      - 'roles/requirement-flow/__test__/verify_historical_attachments.py'
+      - 'roles/requirement-flow/__test__/test_verify_historical_attachments.py'
+      - 'roles/requirement-flow/verification/historical-attachments/**'
+      - 'roles/requirement-flow/verification/historical-attachments-manifest.json'
+      - 'roles/requirement-flow/verification/historical-attachments.md'
+      - 'roles/requirement-flow/verification/peer-review-*.md'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/historical-evidence.yml'
+      - 'roles/requirement-flow/__test__/verify_historical_attachments.py'
+      - 'roles/requirement-flow/__test__/test_verify_historical_attachments.py'
+      - 'roles/requirement-flow/verification/historical-attachments/**'
+      - 'roles/requirement-flow/verification/historical-attachments-manifest.json'
+      - 'roles/requirement-flow/verification/historical-attachments.md'
+      - 'roles/requirement-flow/verification/peer-review-*.md'
+
+permissions:
+  contents: read
+
+jobs:
+  verify-evidence:
+    name: Historical evidence (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify unit regression cases (normal mode)
+        run: python -B -m unittest discover -s roles/requirement-flow/__test__ -p test_verify_historical_attachments.py -v
+      - name: Verify guards remain active with python -O
+        run: python -O -B -m unittest discover -s roles/requirement-flow/__test__ -p test_verify_historical_attachments.py -v
+      - name: Independently verify and relocate all 41 real archives
+        run: python -B roles/requirement-flow/__test__/verify_historical_attachments.py
