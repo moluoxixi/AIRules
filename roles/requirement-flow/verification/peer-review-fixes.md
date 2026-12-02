@@ -1,8 +1,10 @@
 # 首轮独立审核后的修复与复验
 
+历史附件已补归档，见[收集范围与版本说明](historical-attachments.md)。本文“当前”均保留历史语境。
+
 本页保留首轮修复输入与观察。后续复核发现静态链接改写未覆盖真实原页的运行时赋值、中文节点匹配和正文同页分类仍有遗漏，不能将本页当作这些路径已经闭环；当前修复与依据见[最终复验记录](peer-review-final.md)。本页回执在后续改源后已过期。
 
-2026-11-27，本地候选，未提交、安装或同步。依据[重新设计 requirement-flow 会话](codex://threads/01a2165b-b6ed-7de2-866d-ab932f654bc9)对完整工作区的只读审核处理七项问题，核心 SKILL 和官方 Ponytail 内容未改。
+2026-11-27，本地候选，未提交、安装或同步。依据重新设计 requirement-flow 会话（历史会话引用）对完整工作区的只读审核处理七项问题，核心 SKILL 和官方 Ponytail 内容未改。
 
 | 问题 | 当前修复 | 本轮依据 |
 | --- | --- | --- |
@@ -16,6 +18,6 @@
 
 [首轮修复回执](peer-review-fixes-check.json)与[输出](peer-review-fixes-check.json.output.txt)覆盖两份 Vitest 文件共 10 项（其中包含 reader 37 项、doctor 22 项等 Python 回归）、类型检查和定点 ESLint；退出 0，采集后当时复核 `execution=succeeded / freshness=current`，后续改源后已过期。JS 语法与 diff 检查退出 0。各份旧回执只证明各自历史输入。
 
-原始观察、HTTP 断言、R1/R2 合成输入、当前源码与候选补丁存于[本机附件](/Users/mmhm/.codex/visualizations/2026/11/26/01a21658-093f-7e82-a184-c6476e875611/requirement-flow-0.15-delivery/peer-review-fixes-2026-11-27/README.md)。版本更新和移除只操作临时合成项目；真实陈列 HTML/JSON 哈希与之前相同。首次真实节点等待使用了仍运行旧 JS 的已打开页面，检查 iframe 参数后完整重载才复验通过；未把该等待失败计为通过。复制测试后恢复原空剪贴板。
+原始观察、HTTP 断言、R1/R2 合成输入、当前源码与候选补丁存于[本机附件](historical-attachments/peer-review-fixes-2026-11-27/README.md)。版本更新和移除只操作临时合成项目；真实陈列 HTML/JSON 哈希与之前相同。首次真实节点等待使用了仍运行旧 JS 的已打开页面，检查 iframe 参数后完整重载才复验通过；未把该等待失败计为通过。复制测试后恢复原空剪贴板。
 
 本轮未重跑全仓、未测试 GPT-6.2/Claude 行为、未复验真实画布悬停，也未在真实 Codex 中切换禁用 hook。最后整仓 494/498、后续定点 16/17 的历史边界仍保留。本轮相关检查通过不代表这些范围通过。
