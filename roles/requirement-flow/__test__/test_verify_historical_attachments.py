@@ -63,7 +63,7 @@ def make_fixture(base, *, file_names=None, nested=False):
                                {'path': 'historical-attachments/sample/README.md', 'bytes': len(readme), 'sha256': sha(readme)},
                                {'path': 'historical-attachments/sample/attachments.zip', 'bytes': len(zipdata), 'sha256': sha(zipdata)}]}],
                 'entries': entries}
-    (root / 'historical-attachments-manifest.json').write_text(json.dumps(manifest, ensure_ascii=False))
+    (root / 'historical-attachments-manifest.json').write_text(json.dumps(manifest, ensure_ascii=False), encoding='utf-8')
     return root
 
 
@@ -150,7 +150,7 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(stats['portable_entry_links'], 4)
         self.assertEqual(stats['mapped_windows_paths'], 4)  # ? dir, CON, A and a
         self.assertEqual(original, (dest / 'historical-attachments/sample/attachments.zip').read_bytes())
-        mapping = json.loads((dest / 'historical-attachments-path-map.json').read_text())
+        mapping = json.loads((dest / 'historical-attachments-path-map.json').read_text(encoding='utf-8'))
         by_name = {e['zip_entry']: e for e in mapping['mapped_files']}
         for original_name, entry in by_name.items():
             source = (root / 'historical-attachments/sample/attachments.zip')
@@ -161,6 +161,32 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(entry['sha256'], sha(expected))
         self.assertFalse((dest / 'historical-attachments/sample/fixture/问?批').exists())
         self.assertFalse((dest / 'historical-attachments/sample/fixture/CON.txt').exists())
+
+    def test_historical_readme_collision_keeps_delivered_navigation(self):
+        """The real 41 archives contain original README.md files too."""
+        source_readme = b'[original link](report/final-report.md)\n'
+        root = make_fixture(self.base, file_names=[
+            ('README.md', source_readme),
+            ('report/final-report.md', b'## historical report'),
+        ])
+        dest = self.base / 'moved with readme collision'
+        stats = self.verify(root, dest)
+        folder = dest / 'historical-attachments/sample'
+        self.assertEqual((folder / 'README.md').read_bytes(), b'[archive](attachments.zip)\n')
+        self.assertEqual((folder / 'README.archived.md').read_bytes(), source_readme)
+        self.assertEqual(stats['verified_entries_including_nested_archives'], 2)
+        mappings = json.loads((dest / 'historical-attachments-path-map.json').read_text(encoding='utf-8'))
+        self.assertIn({'item': 'sample', 'zip_entry': 'README.md',
+                       'extracted_as': 'README.archived.md',
+                       'sha256': sha(source_readme)}, mappings['mapped_files'])
+
+    def test_collision_alias_does_not_overwrite_other_zip_member(self):
+        root = make_fixture(self.base, file_names=[
+            ('README.archived.md', b'not original readme'),
+            ('README.md', b'original readme'),
+        ])
+        with self.assertRaisesRegex(mod.EvidenceError, 'target already exists'):
+            self.verify(root)
 
     def test_nested_zip_integrity(self):
         root = make_fixture(self.base, nested=True)
@@ -179,7 +205,7 @@ class IntegrationTests(unittest.TestCase):
         (dest / 'user.txt').write_text('preserve')
         with self.assertRaisesRegex(mod.EvidenceError, 'overwrite'):
             self.verify(root, dest)
-        self.assertEqual((dest / 'user.txt').read_text(), 'preserve')
+        self.assertEqual((dest / 'user.txt').read_text(encoding='utf-8'), 'preserve')
 
     def test_refuses_destination_nested_in_source(self):
         root = make_fixture(self.base)
@@ -195,18 +221,18 @@ class IntegrationTests(unittest.TestCase):
     def test_changed_member_sha_detected(self):
         root = make_fixture(self.base)
         manifest_path = root / 'historical-attachments-manifest.json'
-        manifest = json.loads(manifest_path.read_text())
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
         manifest['entries'][0]['sha256'] = '0' * 64
-        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False))
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding='utf-8')
         with self.assertRaisesRegex(mod.EvidenceError, 'SHA-256 mismatch'):
             self.verify(root)
 
     def test_duplicate_manifest_entries_detected(self):
         root = make_fixture(self.base)
         manifest_path = root / 'historical-attachments-manifest.json'
-        manifest = json.loads(manifest_path.read_text())
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
         manifest['entries'].append(dict(manifest['entries'][0]))
-        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False))
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding='utf-8')
         with self.assertRaisesRegex(mod.EvidenceError, 'duplicate evidence path'):
             self.verify(root)
 
@@ -237,9 +263,9 @@ class IntegrationTests(unittest.TestCase):
     def test_optimized_mode_rejects_forged_sha(self):
         root = make_fixture(self.base)
         manifest_path = root / 'historical-attachments-manifest.json'
-        manifest = json.loads(manifest_path.read_text())
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
         manifest['entries'][0]['sha256'] = '0' * 64
-        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False))
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding='utf-8')
         process = subprocess.run([sys.executable, '-O', str(SCRIPT), str(root)],
                                  capture_output=True, text=True)
         self.assertNotEqual(process.returncode, 0)
@@ -274,11 +300,11 @@ class IntegrationTests(unittest.TestCase):
         archive.write_bytes(raw.replace(b'original text', b'altered  text', 1))
         # Reseal delivery checksum to ensure CRC is tested independently.
         manifest_path = root / 'historical-attachments-manifest.json'
-        manifest = json.loads(manifest_path.read_text())
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
         data = archive.read_bytes()
         item = manifest['items'][0]['delivery_files'][1]
         item['bytes'], item['sha256'] = len(data), sha(data)
-        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False))
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding='utf-8')
         with self.assertRaises(zipfile.BadZipFile):
             self.verify(root)
 
@@ -318,10 +344,10 @@ class IntegrationTests(unittest.TestCase):
             data = mkzip([('same.txt', b'one'), ('same.txt', b'two')])
         archive.write_bytes(data)
         manifest_path = root / 'historical-attachments-manifest.json'
-        manifest = json.loads(manifest_path.read_text())
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
         item = manifest['items'][0]['delivery_files'][1]
         item['bytes'], item['sha256'] = len(data), sha(data)
-        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False))
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding='utf-8')
         with self.assertRaisesRegex(mod.EvidenceError, 'duplicate ZIP member'):
             self.verify(root)
 
@@ -337,10 +363,10 @@ class IntegrationTests(unittest.TestCase):
             z.writestr(i, '../victim')
         archive.write_bytes(f.getvalue())
         manifest_path = root / 'historical-attachments-manifest.json'
-        m = json.loads(manifest_path.read_text())
+        m = json.loads(manifest_path.read_text(encoding='utf-8'))
         m['items'][0]['delivery_files'][1]['bytes'] = len(f.getvalue())
         m['items'][0]['delivery_files'][1]['sha256'] = sha(f.getvalue())
-        manifest_path.write_text(json.dumps(m, ensure_ascii=False))
+        manifest_path.write_text(json.dumps(m, ensure_ascii=False), encoding='utf-8')
         with self.assertRaisesRegex(mod.EvidenceError, 'symlink'):
             self.verify(root, dest)
         self.assertFalse(dest.exists())

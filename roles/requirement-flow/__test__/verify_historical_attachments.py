@@ -220,6 +220,16 @@ def verify(root, extract_to=None):
                     target = folder.joinpath(*relative.parts)
                     require(target.resolve().is_relative_to(folder.resolve()),
                             'path escapes extraction root: ' + info.filename)
+                    if target.exists():
+                        # The delivered README and archive ZIP already exist in
+                        # the relocated tree. Keep both unchanged, and extract
+                        # historical files alongside them under explicit names.
+                        reserved = {'README.md': 'README.archived.md',
+                                    'attachments.zip': 'attachments.archived.zip'}
+                        alias = reserved.get(relative.as_posix())
+                        require(alias is not None, 'target already exists: ' + str(target))
+                        relative = PurePosixPath(alias)
+                        target = folder / alias
                     require(not target.exists(), 'target already exists: ' + str(target))
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(data)
