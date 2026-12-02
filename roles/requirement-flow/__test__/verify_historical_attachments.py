@@ -12,6 +12,7 @@ import io
 import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
+import posixpath
 import re
 import shutil
 import sys
@@ -190,6 +191,8 @@ def verify(root, extract_to=None):
 
     def do_work(copy):
         shutil.copytree(root, copy)
+        extracted_paths = {}
+        delivery_paths = set()
         for item in items:
             require(item['historical_source_commit'] == 'unknown',
                     'history version incorrectly attributed: ' + item['path'])
@@ -202,6 +205,7 @@ def verify(root, extract_to=None):
                         'delivery file must be archive-relative: ' + path)
                 file_path = copy / path
                 _check_sha(file_path.read_bytes(), delivery['bytes'], delivery['sha256'], path)
+                delivery_paths.add(path)
             name = safe(item['path'])[0]
             folder = copy / 'historical-attachments' / name
             archive = folder / 'attachments.zip'
@@ -233,6 +237,7 @@ def verify(root, extract_to=None):
                     require(not target.exists(), 'target already exists: ' + str(target))
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_bytes(data)
+                    extracted_paths['historical-attachments/' + name + '/' + info.filename] = target
                     if relative.as_posix() != info.filename:
                         state['mapped'].append({'item': name, 'zip_entry': info.filename,
                                                 'extracted_as': relative.as_posix(),
@@ -241,11 +246,13 @@ def verify(root, extract_to=None):
                 f'missing or unexpected archived entries: {len(set(expected)-seen)} missing')
         links = 0
         # Deliberately exclude synthetic fixture links, which test failure cases.
-        pages = [copy / n for n in ('peer-review-final.md', 'peer-review-fixes.md', 'historical-attachments.md')]
-        pages += [copy / 'historical-attachments' / i['path'] for i in items if i['status'] == 'collected']
-        pages += [copy / 'historical-attachments' / e['path'] for e in entries
+        # Keep the original logical path alongside the actual extracted file.
+        pages = [(n, False) for n in ('peer-review-final.md', 'peer-review-fixes.md', 'historical-attachments.md')]
+        pages += [('historical-attachments/' + i['path'], False) for i in items if i['status'] == 'collected']
+        pages += [('historical-attachments/' + e['path'], True) for e in entries
                   if '!' not in e['path'] and e['path'].endswith(('/peer-review-final.md', '/peer-review-fixes.md', '/final-report.md'))]
-        for page in pages:
+        for logical_page, archived in pages:
+            page = extracted_paths[logical_page] if archived else copy / logical_page
             content = re.sub(r'`[^`\n]*`', '', page.read_text(encoding='utf-8'))
             for target in re.findall(r'\[[^\]\n]+\]\(([^)\n]+)\)', content):
                 url = urlsplit(target)
@@ -253,11 +260,24 @@ def verify(root, extract_to=None):
                         'absolute human navigation: ' + str(page) + ' → ' + target)
                 if url.path:
                     decoded = unquote(url.path)
-                    require(not PureWindowsPath(decoded).drive and '\\' not in decoded,
-                            'Windows path in navigation: ' + target)
-                    destination = (page.parent / decoded).resolve()
-                    require(destination.is_relative_to(copy.resolve()) and destination.exists(),
-                            'missing/escaping human navigation: ' + str(page) + ' → ' + target)
+                    require(not PureWindowsPath(decoded).drive and '\\' not in decoded
+                            and '\x00' not in decoded and not decoded.startswith('/'),
+                            'absolute or Windows path in navigation: ' + target)
+                    # Resolve in the original ZIP namespace first, never in __p/.
+                    logical = posixpath.normpath(posixpath.join(posixpath.dirname(logical_page), decoded))
+                    error = 'missing/escaping human navigation: ' + str(page) + ' → ' + target
+                    require(logical != '..' and not logical.startswith(('../', '/'))
+                            and not PureWindowsPath(logical).drive, error)
+                    # Delivery links keep their navigation README/ZIP; archived
+                    # reports prefer the corresponding original archive member.
+                    destination = (copy / logical if not archived and logical in delivery_paths
+                                   else extracted_paths.get(logical, copy / logical))
+                    try:
+                        destination = destination.resolve()
+                        exists = destination.is_relative_to(copy.resolve()) and destination.exists()
+                    except OSError as exc:
+                        raise EvidenceError(error) from exc
+                    require(exists, error)
                     links += 1
         # Mapping is a derived convenience index, not a change to any ZIP entry.
         (copy / 'historical-attachments-path-map.json').write_text(
