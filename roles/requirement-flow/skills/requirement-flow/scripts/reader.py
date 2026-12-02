@@ -62,6 +62,10 @@ class SourceRedirect(Exception):
     """A relative citation resolves to the destination's own versioned URL."""
 
 
+class HistoricalSourceNotice(Exception):
+    """An observation without a saved digest can only link to the current file."""
+
+
 def path_parts(name):
     parts = PurePosixPath(name).parts
     if (not parts or PurePosixPath(name).is_absolute() or '\\' in name
@@ -201,25 +205,32 @@ def reference_location(catalog, name, page_hash, model_hash, query=None):
         references = [ref for ref in owner.get('references', []) if ref.get('target') == name]
         if not references:
             continue
-        if observation is None and any(ref.get('binding', {}).get('status') == 'historical' for ref in references):
-            raise ReaderError('历史观察未保存原件摘要，请从卡片的来源与证据查看当前文件。', 409)
         citation = next((ref for ref in references if observation ==
                          ([ref['observation']] if ref.get('observation') else None)), None)
+        if observation is None:
+            # Older pages used the same href for business sources and observations.
+            citation = next((ref for ref in references if ref.get('binding', {}).get('status') == 'historical'), citation)
         if citation is None:
             raise ReaderError('此观察的来源版本未能确认，请从卡片的来源与证据核对原件。', 409)
         binding = citation.get('binding', {})
-        if binding and (binding.get('status') != 'bound' or checksum != [binding['sha256']]):
+        historical = binding.get('status') == 'historical'
+        if binding and not historical and (binding.get('status') != 'bound' or checksum != [binding['sha256']]):
             raise ReaderError('此链接缺少匹配的观察原件摘要，当前文件不能证明当时的观察。', 409)
-        if not binding and checksum is not None:
+        if (not binding or historical) and checksum is not None:
             raise ReaderError('来源链接与所记录的观察不一致。', 409)
         if 'error' in citation:
             raise ReaderError(citation['error'], citation['status'])
         target = next((page for page in catalog['task_pages'] if name in (page['path'], page['model_path'])), None)
         if target:
-            return '/task-page/{}/{}/{}'.format(target['sha256'], target['model_sha256'], quote(name))
-        source = next((source for source in catalog['sources'] if source['path'] == name), None)
-        if source:
-            return '/content/{}?sha256={}'.format(quote(name), binding.get('sha256', source['sha256']))
+            location = '/task-page/{}/{}/{}'.format(target['sha256'], target['model_sha256'], quote(name))
+        else:
+            source = next((source for source in catalog['sources'] if source['path'] == name), None)
+            if source is None:
+                continue
+            location = '/content/{}?sha256={}'.format(quote(name), binding.get('sha256', source['sha256']))
+        if historical:
+            raise HistoricalSourceNotice(location)
+        return location
     return None
 
 
@@ -772,10 +783,13 @@ class ReaderProject:
                 return True
             return False
 
+        while pending_references:
+            page, work = pending_references.pop()
+            page['references'] = panorama_references(self.root, page, work, sources, discover_pair)
         by_id = {}
         for page in task_pages.values():
             if isinstance(page.get('id'), str) and page['id'].strip() and (
-                    page['path'].startswith('.requirements/active/') or (page.get('format') and page['path'] in page_paths)):
+                    page['path'].startswith('.requirements/active/') or page.get('format')):
                 by_id.setdefault(page['id'], []).append(page)
         for work_id, candidates in by_id.items():
             if len(candidates) > 1:
@@ -784,9 +798,6 @@ class ReaderProject:
                 warnings.append(conflict)
                 for page in candidates:
                     page['identity_conflict'] = conflict
-        while pending_references:
-            page, work = pending_references.pop()
-            page['references'] = panorama_references(self.root, page, work, sources, discover_pair)
         warnings.extend(error['error'] for name, error in document_errors.items()
                         if name not in referenced_markdown and not error.get('scope_limited'))
         limited_count = sum(bool(error.get('scope_limited')) for error in document_errors.values())
@@ -1072,6 +1083,12 @@ def create_server(reader, port=0):
                     self.answer(204, b'')
                 else:
                     raise ReaderError('页面不存在', 404)
+            except HistoricalSourceNotice as notice:
+                page = ('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>当前引用文件</title>'
+                        '<main><h1>当前引用文件</h1><p><code>' + html_escape(name) + '</code></p>'
+                        '<p>历史观察未保存原件摘要，无法确认当前文件与观察时的内容是否一致。</p>'
+                        '<p><a href="' + html_escape(str(notice), quote=True) + '">查看当前文件</a></p></main></html>')
+                self.answer(200, page.encode(), 'text/html; charset=utf-8', "sandbox; default-src 'none'")
             except SourceRedirect as redirect:
                 location = str(redirect)
                 if location.startswith('/task-page/'):

@@ -3,10 +3,12 @@ import hashlib
 from html.parser import HTMLParser
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -181,6 +183,35 @@ class PanoramaTests(unittest.TestCase):
                          {"../evidence/mock.json": {"status": "historical"}})
         self.assertIn("历史观察未保存原件摘要", self.page())
         self.run_cli("check")
+
+    def test_binding_uses_comparable_handle_metadata_and_rejects_a_path_replacement(self):
+        receipt = self.root / "result.json"
+        receipt.write_bytes(b"same file")
+        bind = panorama.source_binder(self.card)
+        _, evidence = panorama.source_tools()
+        real_fstat = os.fstat
+
+        def handle_stat(fd):
+            info = real_fstat(fd)
+            fields = {name: getattr(info, name) for name in
+                      ("st_dev", "st_ino", "st_mode", "st_size", "st_mtime_ns")}
+            # Windows 3.12 path ctime can be creation time while handle ctime is change time.
+            return SimpleNamespace(**fields, st_ctime_ns=info.st_ctime_ns + 1000)
+
+        with patch.object(os, "fstat", handle_stat):
+            self.assertEqual(bind("../result.json"), {"status": "bound", "sha256": hashlib.sha256(b"same file").hexdigest()})
+
+        fingerprint = evidence["fingerprint"]
+
+        def replace_after_hash(path):
+            content = fingerprint(path)
+            other = self.root / "replacement.json"
+            other.write_bytes(b"same file")
+            other.replace(path)
+            return content
+
+        with patch.dict(evidence, fingerprint=replace_after_hash):
+            self.assertEqual(bind("../result.json"), {"status": "unavailable"})
 
     def test_impact_follows_changed_business_relationships(self):
         self.form["features"].append({"id": "notify", "title": "通知门店"})

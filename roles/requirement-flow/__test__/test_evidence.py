@@ -113,16 +113,20 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                 self.assert_no_acceptance_verdict(self.report(self.check(output)))
 
     def test_nonzero_exit_remains_a_recorded_execution_failure(self):
-        result = self.run_command("import sys; print('expected failure'); sys.exit(7)")
-        self.assertNotEqual(result.returncode, 0)
-        report = self.report(result)
-        self.assertEqual(report["execution"], "failed")
-        self.assertEqual(report["freshness"], "current")
-        receipt = json.loads(self.output.read_text(encoding="utf-8"))
-        self.assertEqual(receipt["exit_code"], 7)
-        checked = self.check()
-        self.assertNotEqual(checked.returncode, 0)
-        self.assertEqual(self.report(checked)["execution"], "failed")
+        for code in (7, 130, 143):
+            with self.subTest(exit_code=code):
+                output = self.project / f"receipts/literal-{code}.json"
+                result = self.run_command(f"print('expected failure'); raise SystemExit({code})", output=output)
+                self.assertNotEqual(result.returncode, 0)
+                report = self.report(result)
+                self.assertEqual(report["execution"], "failed")
+                self.assertEqual(report["freshness"], "current")
+                receipt = json.loads(output.read_text(encoding="utf-8"))
+                self.assertEqual(receipt["exit_code"], code)
+                self.assertNotIn("interruption", receipt)
+                checked = self.check(output)
+                self.assertNotEqual(checked.returncode, 0)
+                self.assertEqual(self.report(checked)["execution"], "failed")
 
     def test_collector_interruption_preserves_partial_output_and_checks_as_incomplete(self):
         windows = sys.platform == "win32"
@@ -200,6 +204,37 @@ while True:
         checked = self.check()
         self.assertNotEqual(checked.returncode, 0)
         self.assertEqual(self.report(checked)["execution"], "failed")
+
+    def test_shell_signal_status_preserves_exit_code_and_log_snapshot(self):
+        for code, name in ((130, "SIGINT"), (143, "SIGTERM")):
+            with self.subTest(exit_code=code):
+                output = self.project / f"receipts/{code}.json"
+                if sys.platform == "win32":
+                    recorded = self.cli("run", "--project", self.project, "--output", output, "--input", "src",
+                                        "--", "cmd.exe", "/d", "/c", f"echo partial result & exit /b {code}")
+                else:
+                    ready = f"ready-{code}"
+                    writer = ("import sys,time,signal; from pathlib import Path; "
+                              "signal.signal(signal.SIGINT, signal.SIG_IGN); signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                              f"print('partial result', flush=True); Path('{ready}').touch(); "
+                              "time.sleep(0.5); print('late output', flush=True)")
+                    foreground = ("import os,signal,time; from pathlib import Path\n"
+                                  f"while not Path('{ready}').exists(): time.sleep(0.01)\n"
+                                  f"signal.signal(signal.{name}, signal.SIG_DFL); os.kill(os.getpid(), signal.{name})")
+                    recorded = self.cli("run", "--project", self.project, "--output", output, "--input", "src",
+                                        "--", "/bin/sh", "-c", '"$1" -c "$2" & "$1" -c "$3"; exit "$?"',
+                                        "wrapper", sys.executable, writer, foreground)
+                    time.sleep(0.6)
+                self.assertEqual(recorded.returncode, 1, recorded.stderr)
+                receipt = json.loads(output.read_text(encoding="utf-8"))
+                self.assertEqual((receipt["execution"], receipt["exit_code"]), ("failed", code))
+                self.assertNotIn("interruption", receipt)
+                log = (self.project / receipt["log"]["path"]).read_text(encoding="utf-8")
+                self.assertIn("partial result", log)
+                self.assertNotIn("late output", log)
+                checked = self.check(output)
+                self.assertEqual(checked.returncode, 1)
+                self.assertEqual(self.report(checked)["freshness"], "current")
 
     def test_check_only_inspects_saved_facts_without_reexecuting_the_command(self):
         code = (

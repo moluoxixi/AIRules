@@ -315,8 +315,13 @@ def source_binder(card, project=None):
             name, _, _ = reader["link_target"](root, page, href)
             path = reader["local_path"](root, name)
             details, stamp = evidence["fingerprint"](path)
-            require(evidence["mark"](reader["local_path"](root, name).lstat()) == stamp,
-                    "采集期间原件已经变化")
+            # Windows can report creation time for lstat and change time for fstat.
+            flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            fd = os.open(reader["local_path"](root, name), flags)
+            try:
+                require(evidence["mark"](os.fstat(fd)) == stamp, "采集期间原件已经变化")
+            finally:
+                os.close(fd)
             return {"status": "bound", "sha256": details["sha256"]}
         except FileNotFoundError:
             return {"status": "missing"}

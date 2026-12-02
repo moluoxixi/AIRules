@@ -671,16 +671,25 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(self.get(second_route.replace('rf_observation=second', 'rf_observation=first'))[0], 409)
         for record in model['work']['records']:
             record.pop('sourceBindings')
-        model['work']['source'] = reference
-        (card / 'model.json').write_text(json.dumps(model))
-        (card / 'handbook.html').write_text(tools['render'](model), encoding='utf-8')
-        old_card = self.catalog()['task_pages'][0]
-        historical = old_card['references'][1]
-        self.assertEqual(historical['binding']['status'], 'historical')
-        self.assertIn('仅可查看当前文件', historical['note'])
-        self.assertNotIn('url', historical)
-        # Both the general source and the historical observation used this identical unmarked href.
-        self.assertEqual(self.get(urljoin(self.task_page_url(old_card), reference))[0], 409)
+        for business_source in (reference, draft['source']):
+            with self.subTest(business_source=business_source):
+                model['work']['source'] = business_source
+                (card / 'model.json').write_text(json.dumps(model))
+                (card / 'handbook.html').write_text(tools['render'](model), encoding='utf-8')
+                old_card = self.catalog()['task_pages'][0]
+                historical = old_card['references'][1]
+                self.assertEqual(historical['binding']['status'], 'historical')
+                self.assertIn('仅可查看当前文件', historical['note'])
+                self.assertNotIn('url', historical)
+                route = urljoin(self.task_page_url(old_card), reference)
+                status, notice, headers = self.get(route)
+                self.assertEqual((status, headers.get_content_type()), (200, 'text/html'))
+                self.assertIn('历史观察未保存原件摘要', notice.decode())
+                current = html_unescape(re.search(r'<a href="([^"]+)">查看当前文件</a>', notice.decode())[1])
+                self.assertEqual(self.get(current)[:2], (200, b'second observation'))
+                self.assertEqual(self.get(route + '?rf_sha256=' + '0' * 64)[0], 409)
+        receipt.write_bytes(b'third version')
+        self.assertEqual(self.get(current)[0], 409)
 
     def test_panorama_only_project_opens_without_creating_a_markdown_entry(self):
         html, model = self.task_pair()
@@ -724,7 +733,8 @@ class ReaderTest(unittest.TestCase):
         for name in ('first', 'second'):
             folder = '.requirements/active/' + name + '/'
             model = tools['make_model']({'id': 'same', 'title': name, 'goal': name,
-                                         'raw_request': name, 'source': '需求确认'})
+                                         'raw_request': name,
+                                         'source': '../second/model.json' if name == 'first' else '需求确认'})
             path = self.write(folder + 'model.json', json.dumps(model))
             self.write(folder + 'handbook.html', tools['render'](model))
         self.entry.write_text('# 需求入口\n' + ''.join(
@@ -737,6 +747,12 @@ class ReaderTest(unittest.TestCase):
             self.assertIn('多个入口', page['identity_conflict'])
             self.assertIn(page['identity_conflict'], catalog['warnings'])
             self.assertTrue(page['synchronized'])
+        reader = run_path(str(SCRIPT))['ReaderProject'](
+            self.project, entry='.requirements/active/first/handbook.html',
+            tasks=['.requirements/active/first/handbook.html'])
+        indirectly_found = reader.catalog()['task_pages']
+        self.assertEqual(len(indirectly_found), 2)
+        self.assertTrue(all('多个入口' in row['identity_conflict'] for row in indirectly_found))
         path.write_text(path.read_text().replace('"goal":', '"goal":"other","goal":'), encoding='utf-8')
         catalog = self.catalog()
         self.assertIn('重复的 JSON 字段', catalog['task_errors'][folder + 'model.json'])

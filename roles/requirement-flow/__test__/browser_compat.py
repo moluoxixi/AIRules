@@ -240,6 +240,33 @@ class ReaderBrowserCompatibility(unittest.TestCase):
         page.locator("#page-links").get_by_role("link", name="AI 记录", exact=True).click()
         expect(page.locator("#source-content")).to_contain_text('"revision": 8')
 
+    def test_older_card_shows_current_source_from_both_identical_references(self):
+        tools = run_path(str(self.session.skill / 'scripts/panorama.py'))
+        reference = '../../../evidence/receipt.txt'
+        model = tools['make_model']({'id': 'archived-proof', 'title': '历史核验', 'goal': '核对回执',
+            'raw_request': '检查回读', 'source': reference,
+            'records': [{'id': 'check', 'kind': 'verification', 'title': '保存回读', 'detail': '当时已回读',
+                         'sources': [reference]}]})
+        model['work']['records'][0].pop('sourceBindings', None)
+        card = '.requirements/active/archived-proof/'
+        self.session.write(card + 'model.json', json.dumps(model))
+        self.session.write(card + 'handbook.html', tools['render'](model))
+        self.session.write('evidence/receipt.txt', '最近一次回执')
+        self.expected_project = tree_snapshot(self.session.project)
+        self.refresh()
+        self.page.locator('#task-view').click()
+        self.page.locator('#article').get_by_role('link', name='历史核验', exact=True).click()
+        frame = self.page.frame_locator('iframe.original-task-frame')
+        for section in ('#overview', '#record-check'):
+            with self.subTest(section=section):
+                if section == '#record-check':
+                    self.refresh()
+                    frame.locator('#record-check summary').click()
+                frame.locator(section).get_by_role('link', name=reference, exact=True).click()
+                expect(frame.locator('main')).to_contain_text('历史观察未保存原件摘要')
+                frame.get_by_role('link', name='查看当前文件', exact=True).click()
+                expect(frame.locator('body')).to_contain_text('最近一次回执')
+
     def test_mouse_opens_the_same_versioned_image_from_markdown_and_panorama_evidence(self):
         png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGNYxTAzdD8DAAjkAljSjNb3AAAAAElFTkSuQmCC")
         evidence = 'evidence/审核图.png'

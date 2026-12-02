@@ -197,6 +197,9 @@ def run(args, project):
                             code, interruption = None, str(error) or "SIGINT"
                         if interruption:
                             stop_command(process, interruption)
+                        elif os.name == "posix" and code in (130, 143):
+                            # A shell can encode a signal as a normal exit. Reap its group but keep the observed code.
+                            stop_command(process, "SIGINT" if code == 130 else "SIGTERM")
                 except OSError as error:
                     code, launch_error = None, str(error)
                 finally:
