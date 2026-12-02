@@ -1,11 +1,13 @@
 """Black-box execution receipts: facts and freshness, never business acceptance."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "skills/requirement-flow/scripts/evidence.py"
@@ -274,18 +276,23 @@ import subprocess, sys, time
 subprocess.Popen([sys.executable, '-c', sys.argv[1]], stdout=sys.stdout, stderr=sys.stderr)
 while not Path('ready').exists(): time.sleep(0.02)
 """
-        try:
-            recorded = self.run_command(command, extra=(writer,))
-        finally:
-            (self.project / "continue").touch()
+        output = self.source / "run.json"
+        environment = {name: str(self.source) for name in ("TMPDIR", "TEMP", "TMP")}
+        with patch.dict(os.environ, environment):
+            try:
+                recorded = self.run_command(command, output=output, extra=(writer,))
+                while_running = self.check(output)
+            finally:
+                (self.project / "continue").touch()
         for _ in range(250):
             if (self.project / "finished").exists():
                 break
             time.sleep(0.02)
         self.assertTrue((self.project / "finished").is_file(), "The background service should finish its own work")
         self.assert_current_success(recorded)
-        self.assert_current_success(self.check())
-        receipt = json.loads(self.output.read_text(encoding="utf-8"))
+        self.assert_current_success(while_running)
+        self.assert_current_success(self.check(output))
+        receipt = json.loads(output.read_text(encoding="utf-8"))
         log = self.project / receipt["log"]["path"]
         self.assertEqual(log.stat().st_size, size)
         self.assertEqual(log.read_bytes(), b'x' * size)
@@ -441,6 +448,25 @@ while not Path('ready').exists(): time.sleep(0.02)
         self.assert_current_success(self.check())
         (self.source / "main.py").write_text("value = 4\n", encoding="utf-8")
         self.assert_stale(self.check())
+
+    def test_temp_and_receipt_inside_inputs_do_not_mask_real_file_or_directory_changes(self):
+        scratch = self.source / "temp"
+        scratch.mkdir()
+        environment = {name: str(scratch) for name in ("TMPDIR", "TEMP", "TMP")}
+        with patch.dict(os.environ, environment):
+            for name, code, changed in (
+                    ("untouched", "print('ok')", False),
+                    ("transient", "from pathlib import Path; p=Path('src/temp/user'); p.touch(); p.unlink()", True),
+                    ("source", "from pathlib import Path; Path('src/main.py').write_text('new value')", True)):
+                with self.subTest(name=name):
+                    output = scratch / (name + ".json")
+                    recorded = self.run_command(code, inputs=(".",), output=output)
+                    if changed:
+                        self.assertEqual(self.report(recorded)["freshness"], "changed_during_run")
+                        self.assert_stale(self.check(output))
+                    else:
+                        self.assert_current_success(recorded)
+                        self.assert_current_success(self.check(output))
 
     def test_check_rejects_a_receipt_outside_the_declared_project(self):
         self.assert_current_success(self.run_command())

@@ -139,6 +139,13 @@ class _LoopbackHTTPHandler(HTTPHandler):
         return super().http_open(request)
 
 
+def start_http_thread(server):
+    # A short shutdown poll keeps isolated HTTP tests from waiting half a second each.
+    thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.02}, daemon=True)
+    thread.start()
+    return thread
+
+
 def local_http_opener():
     """Preserve standard HTTP status/redirect handling without Windows TLS store scans."""
     opener = OpenerDirector()
@@ -221,10 +228,18 @@ class ReaderTest(unittest.TestCase):
         self.write("src/unrelated.py", "UNRELATED = True\n")
         self.write(".env", "FIXTURE_ONLY_DO_NOT_RENDER\n")
         self.opener = local_http_opener()
-        self.start_server()
+        self.process = None
+        self._url = None
+        self.addCleanup(self.stop_server)
+
+    @property
+    def url(self):
+        if self._url is None:
+            self.start_server()
+        return self._url
 
     def start_server(self, entry="docs/business/index.md", tasks=None):
-        self.__dict__.pop("url", None)
+        self.stop_server()
         task_args = [part for name in (tasks if tasks is not None else ["docs/changes"])
                      for part in ("--tasks", name)]
         self.process = subprocess.Popen(
@@ -233,7 +248,6 @@ class ReaderTest(unittest.TestCase):
             cwd=self.base, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8",
         )
-        self.addCleanup(self.stop_server)
         lines = queue.Queue()
 
         def read_output():
@@ -254,18 +268,20 @@ class ReaderTest(unittest.TestCase):
             output.append(line)
             found = re.search(r"http://127\.0\.0\.1:\d+", line)
             if found:
-                self.url = found.group()
+                self._url = found.group()
                 break
         else:
             sys.stderr.write("Reader startup diagnostics:\n" + "".join(output))
             sys.stderr.flush()
             self.fail("Reader did not print its local URL: " + "".join(output))
-        if not hasattr(self, "url"):
+        if self._url is None:
             sys.stderr.write("Reader startup diagnostics:\n" + "".join(output))
             sys.stderr.flush()
             self.fail("Reader exited before startup: " + "".join(output))
 
     def stop_server(self):
+        if self.process is None:
+            return
         if self.process.poll() is None:
             self.process.terminate()
             try:
@@ -275,6 +291,8 @@ class ReaderTest(unittest.TestCase):
                 self.process.wait(timeout=5)
         self.output_thread.join(timeout=2)
         self.process.stdout.close()
+        self.process = None
+        self._url = None
 
     def write(self, relative, content):
         path = self.project / relative
@@ -859,7 +877,6 @@ class ReaderTest(unittest.TestCase):
 
     def test_bad_task_model_is_warned_and_non_string_titles_use_the_existing_directory(self):
         _, model = self.task_pair()
-        self.stop_server()
         self.start_server(tasks=[model.parent.relative_to(self.project).as_posix()])
         for value in [b'{"work":{"title":NaN}}', b'{"work":{"title":Infinity}}', b'{broken']:
             with self.subTest(value=value):
@@ -880,7 +897,6 @@ class ReaderTest(unittest.TestCase):
         html, model = self.task_pair()
         for path in [html.parent, html, model]:
             with self.subTest(path=str(path)):
-                self.stop_server()
                 self.start_server(tasks=[path.relative_to(self.project).as_posix()])
                 pages = self.catalog()["task_pages"]
                 self.assertEqual(len(pages), 1)
@@ -1195,7 +1211,6 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(body, angle_source.read_bytes())
 
     def test_explicit_workflow_document_entry_is_readable_without_exposing_private_paths(self):
-        self.stop_server()
         entry = self.write(".moluoxixi/knowledge/index.md", """# 项目业务知识
 
 [业务现状](../../docs/business/index.md)
@@ -1399,6 +1414,7 @@ class ReaderTest(unittest.TestCase):
                 self.assertLess(len(body), 4096)
 
     def test_oversized_markdown_fails_clearly_and_can_be_replaced(self):
+        self.start_server()
         original = self.entry.read_bytes()
         try:
             self.entry.write_bytes(b"# Large\n" + b"x" * (3 * 1024 * 1024))
@@ -1469,8 +1485,7 @@ class ReaderServerTest(unittest.TestCase):
             expected = {"type": "requirement-flow:task-page-error", "request": token, "path": html,
                         "sha256": page["sha256"], "model_sha256": page["model_sha256"]}
             with module.create_server(reader, 0) as server:
-                thread = threading.Thread(target=server.serve_forever, daemon=True)
-                thread.start()
+                thread = start_http_thread(server)
                 opener = local_http_opener()
 
                 def get(target):
@@ -1570,8 +1585,7 @@ class ReaderServerTest(unittest.TestCase):
                 f"/content/{page['model_path']}?sha256={page['model_sha256']}",
                 *[f"/task-page/{page['sha256']}/{page['model_sha256']}/{name}" for name in (page["path"], page["model_path"])]]
             with module.create_server(reader, 0) as server:
-                thread = threading.Thread(target=server.serve_forever, daemon=True)
-                thread.start()
+                thread = start_http_thread(server)
                 opener = local_http_opener()
 
                 def get(route):
@@ -1864,8 +1878,7 @@ class ReaderServerTest(unittest.TestCase):
                 self.assertNotIn("scope_limited", links["large.txt"])
                 self.assertNotIn("large.txt", current["document_errors"])
                 with module.create_server(reader, 0) as server:
-                    thread = threading.Thread(target=server.serve_forever, daemon=True)
-                    thread.start()
+                    thread = start_http_thread(server)
                     opener = local_http_opener()
                     try:
                         for name in targets:
@@ -2406,8 +2419,7 @@ class ReaderServerTest(unittest.TestCase):
                 f"/content/{model}?sha256={model_sha}": raw_model,
             }
             with module.create_server(reader, 0) as server:
-                thread = threading.Thread(target=server.serve_forever, daemon=True)
-                thread.start()
+                thread = start_http_thread(server)
                 opener = local_http_opener()
                 try:
                     for route in routes:
@@ -2460,8 +2472,7 @@ class ReaderServerTest(unittest.TestCase):
                 healthy = snapshot["task_pages"][0]
                 page_sha = hashlib.sha256((project / html).read_bytes()).hexdigest()
                 model_sha = hashlib.sha256((project / model).read_bytes()).hexdigest()
-                thread = threading.Thread(target=server.serve_forever, daemon=True)
-                thread.start()
+                thread = start_http_thread(server)
                 opener = local_http_opener()
 
                 def get(route):
@@ -2543,8 +2554,7 @@ class ReaderServerTest(unittest.TestCase):
                         ("non-utf8-model", model, b'\xff', 415), ("non-utf8-html", html, b'\xff', 415),
                         ("missing-model", model, None, 404), ("missing-html", html, None, 404))
             with module.create_server(reader, 0) as server:
-                thread = threading.Thread(target=server.serve_forever, daemon=True)
-                thread.start()
+                thread = start_http_thread(server)
                 opener = local_http_opener()
 
                 def get(route):
@@ -3592,8 +3602,7 @@ class ReaderServerTest(unittest.TestCase):
                     self.assertGreater(server.server_address[1], 0)
                     self.assertEqual(server.server_port, server.server_address[1])
                     self.assertEqual(server.server_name, "127.0.0.1")
-                    worker = threading.Thread(target=server.serve_forever, daemon=True)
-                    worker.start()
+                    worker = start_http_thread(server)
                     try:
                         opener = local_http_opener()
                         with opener.open(f"http://127.0.0.1:{server.server_port}/api/catalog", timeout=5) as response:

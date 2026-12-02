@@ -55,16 +55,35 @@ def stop_command(process, interruption):
     process.wait()
 
 
+def open_spool(project, roots, output_dir):
+    if os.name != "nt":
+        return tempfile.NamedTemporaryFile(prefix="rf-command-output-", delete=False)
+    # Windows retains the name until the last inherited writer closes, possibly after check().
+    inputs = [project / name for name in roots]
+    candidates = [tempfile.gettempdir(), *(os.environ.get(key) for key in ("TMPDIR", "TEMP", "TMP")),
+                  output_dir, project, project.parent]
+    for value in candidates:
+        if not value:
+            continue
+        try:
+            directory = Path(value).resolve()
+            if any(directory.is_relative_to(root) for root in inputs):
+                continue
+            return tempfile.NamedTemporaryFile(prefix="rf-command-output-", dir=directory)
+        except (OSError, RuntimeError):
+            continue
+    raise ValueError("Set TMPDIR, TEMP or TMP to a writable directory outside the declared inputs")
+
+
 @contextmanager
-def capture_log(destination):
+def capture_log(destination, project, roots, output_dir):
     # Children inherit only the spool. The independent reader never moves their write cursor.
-    windows = os.name == "nt"
-    with tempfile.NamedTemporaryFile(prefix="rf-command-output-", delete=windows) as writer:
+    with open_spool(project, roots, output_dir) as writer:
         try:
             flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_TEMPORARY", 0)
             fd = os.open(writer.name, flags)
         finally:
-            if not windows:
+            if os.name != "nt":
                 os.unlink(writer.name)
         with os.fdopen(fd, "rb") as reader:
             try:
@@ -229,10 +248,10 @@ def run(args, project):
             owned.append(target)
             with exclusive(log) as stream:
                 owned.append(log)
-                before, before_marks = snapshot(project, roots, {output, log_name}, initial=True)
-                started = utc_now()
-                problems = []
-                with capture_log(stream) as spool:
+                with capture_log(stream, project, roots, log.parent) as spool:
+                    before, before_marks = snapshot(project, roots, {output, log_name}, initial=True)
+                    started = utc_now()
+                    problems = []
                     prior_term = signal.signal(signal.SIGTERM, interrupt_run)
                     try:
                         code, interruption, launch_error = execute(command, project, spool, problems)
