@@ -121,23 +121,92 @@ def local_path(root, name):
     return checked_path(root, name)[0]
 
 
-def text_file(root, name):
+READ_FLAGS = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0)
+
+
+def open_source(root, path):
+    if os.name == 'nt':
+        return os.open(path, READ_FLAGS)
+    dir_flags = READ_FLAGS | os.O_DIRECTORY
+    directory = os.open(root, dir_flags)
+    try:
+        for component in path.relative_to(root).parts[:-1]:
+            child = os.open(component, dir_flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        return os.open(path.name, READ_FLAGS, dir_fd=directory)
+    finally:
+        os.close(directory)
+
+
+@lru_cache(maxsize=1)
+def windows_final_name_api():
+    import ctypes
+    from ctypes import wintypes
+    api = ctypes.WinDLL('kernel32', use_last_error=True).GetFinalPathNameByHandleW
+    api.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD]
+    api.restype = wintypes.DWORD
+    return api
+
+
+def check_windows_location(fd, root, path):
+    import ctypes
+    import msvcrt
+    api = windows_final_name_api()
+    handle = msvcrt.get_osfhandle(fd)
+    capacity = len(str(path)) + 16
+    while True:
+        buffer = ctypes.create_unicode_buffer(capacity)
+        length = api(handle, buffer, capacity, 0)
+        if length == 0:
+            raise ReaderError('无法确认文件句柄的项目路径：' + str(path), 409)
+        if length < capacity:
+            break
+        capacity = length + 1
+    # The handle reports a normalized DOS or UNC path, typically with the extended prefix.
+    def dos_path(value):
+        if value.startswith('\\\\?\\UNC\\'):
+            return '\\\\' + value[8:]
+        return value[4:] if value.startswith('\\\\?\\') else value
+
+    target = dos_path(buffer.value)
+    def matches(base):
+        base = dos_path(str(base)).rstrip('\\') + '\\'
+        expected = os.path.join(base, str(path.relative_to(root)))
+        return target.startswith(base) and os.path.normcase(target) == os.path.normcase(expected)
+
+    if not matches(root):
+        canonical = root.resolve(strict=True)
+        # Only a spelling difference may be reconciled after opening the file.
+        if os.path.normcase(dos_path(str(canonical))) != os.path.normcase(dos_path(str(root))) or not matches(canonical):
+            raise ReaderError('文件句柄与检查的项目路径不一致：' + str(path), 409)
+
+
+def read_source_bytes(root, name, *, attachment=False):
+    # Direct Windows callers can pass an 8.3 project root. Resolve this alias before the path check.
+    if os.name == 'nt' and '~' in str(root):
+        root = root.resolve(strict=True)
     path, metadata = checked_path(root, name)
-    # Check the leaf before opening it, including FIFOs and other non-regular sources.
     if metadata is None or not stat.S_ISREG(metadata.st_mode):
         raise ReaderError('来源不存在或不是文件：' + name, 404)
-    if path.suffix.lower() not in TEXT_TYPES:
+    if not attachment and path.suffix.lower() not in TEXT_TYPES:
         raise ReaderError('不支持的文本来源：' + name, 415)
-    if name in PROJECT_FILES:
+    if attachment:
+        limit = 16 * 1024 * 1024
+        too_large = '附件超过 16 MiB：'
+    elif name in PROJECT_FILES:
         limit = PROJECT_FILE_LIMIT
         too_large = '项目全景原件超过阅读器的 16 MiB 单文件上限，可在本地直接打开 handbook.html 或读取 model.json：'
     else:
         limit = MAX_BYTES
         too_large = '来源超过 2 MiB，请缩小内容或使用外部链接：'
-    with path.open('rb') as stream:
-        opened = os.fstat(stream.fileno())
-        if not stat.S_ISREG(opened.st_mode):
-            raise ReaderError('来源不存在或不是文件：' + name, 404)
+    with os.fdopen(open_source(root, path), 'rb') as stream:
+        fd = stream.fileno()
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode) or not opened.st_ino or not os.path.samestat(metadata, opened):
+            raise ReaderError('来源在检查与打开之间变化：' + name, 409)
+        if os.name == 'nt':
+            check_windows_location(fd, root, path)
         size = opened.st_size
         if size > limit:
             raise ReaderError(too_large + name, 413)
@@ -145,8 +214,17 @@ def text_file(root, name):
         if len(data) > size and len(data) <= limit:
             # A writer grew this file after fstat. Consume the tail under the same cap.
             data += stream.read(limit + 1 - len(data))
-    if len(data) > limit:
-        raise ReaderError(too_large + name, 413)
+        if len(data) > limit:
+            raise ReaderError(too_large + name, 413)
+        final = os.fstat(fd)
+        if (not os.path.samestat(opened, final) or len(data) != final.st_size
+                or (final.st_size == size and opened.st_mtime_ns != final.st_mtime_ns)):
+            raise ReaderError('来源在读取期间变化：' + name, 409)
+    return data
+
+
+def text_file(root, name):
+    data = read_source_bytes(root, name)
     try:
         content = data.decode('utf-8')
     except UnicodeDecodeError:
@@ -160,16 +238,7 @@ def source_bytes(root, name):
     attachment = ATTACHMENTS.get(PurePosixPath(name).suffix.lower())
     if not attachment:
         return text_file(root, name)[0]
-    path = local_path(root, name)
-    if not path.is_file():
-        raise ReaderError('附件不存在：' + name, 404)
-    limit = 16 * 1024 * 1024
-    if path.stat().st_size > limit:
-        raise ReaderError('附件超过 16 MiB：' + name, 413)
-    with path.open('rb') as stream:
-        data = stream.read(limit + 1)
-    if len(data) > limit:
-        raise ReaderError('附件超过 16 MiB：' + name, 413)
+    data = read_source_bytes(root, name, attachment=True)
     if not data.startswith(attachment[1]):
         raise ReaderError('附件格式与扩展名不符：' + name, 415)
     return data

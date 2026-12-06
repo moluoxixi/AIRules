@@ -2065,23 +2065,23 @@ class ReaderServerTest(unittest.TestCase):
             source.write_bytes(b'original')
             self.assertEqual(reader['text_file'](root, 'sources/note.md')[0], b'original')
 
-            original_open = Path.open
+            original_fdopen = reader['os'].fdopen
             for tail in (b'', b' extended', b'x' * reader['MAX_BYTES']):
                 source.write_bytes(b'original')
                 sizes = []
 
                 @contextmanager
-                def opened(path, *args, **kwargs):
-                    with original_open(path, *args, **kwargs) as stream:
+                def opened(fd, *args, **kwargs):
+                    with original_fdopen(fd, *args, **kwargs) as stream:
                         def read(size):
                             if not sizes and tail:
-                                with original_open(path, 'ab') as writer:
+                                with source.open('ab') as writer:
                                     writer.write(tail)
                             sizes.append(size)
                             return stream.read(size)
                         yield Mock(fileno=stream.fileno, read=read)
 
-                with patch.object(Path, 'open', opened):
+                with patch.object(reader['os'], 'fdopen', opened):
                     if len(tail) == reader['MAX_BYTES']:
                         with self.assertRaises(reader['ReaderError']) as oversized:
                             reader['text_file'](root, 'sources/note.md')
@@ -2092,6 +2092,25 @@ class ReaderServerTest(unittest.TestCase):
                 if tail:
                     self.assertEqual(sum(sizes), reader['MAX_BYTES'] + 1)
             source.write_bytes(b'original')
+
+            other = root / 'different.txt'
+            other.write_bytes(b'different regular file')
+            image = folder / 'sample.png'
+            image.write_bytes(b'\x89PNG\r\n\x1a\n')
+            with patch.object(reader['os'], 'fstat', return_value=other.stat()):
+                for name in ('sources/note.md', 'sources/sample.png'):
+                    with self.assertRaises(reader['ReaderError']) as changed:
+                        reader['source_bytes'](root, name)
+                    self.assertEqual(changed.exception.status, 409)
+                    self.assertIn('检查与打开之间变化', str(changed.exception))
+            if sys.platform != 'win32':
+                os_module = reader['os']
+                with patch.object(os_module, 'open', wraps=os_module.open) as checked:
+                    self.assertEqual(reader['text_file'](root, 'sources/note.md')[0], b'original')
+                for call in checked.call_args_list:
+                    self.assertTrue(call.args[1] & os_module.O_NOFOLLOW)
+                self.assertTrue(checked.call_args_list[-1].args[1] & os_module.O_NONBLOCK)
+                self.assertIn('dir_fd', checked.call_args_list[-1].kwargs)
 
             # Emulate a directory replaced by a Windows junction between reads.
             reparse = Mock(st_mode=folder.stat().st_mode, st_file_attributes=0x400)
@@ -2135,13 +2154,13 @@ class ReaderServerTest(unittest.TestCase):
                 rule.symlink_to("ok.md")
             except OSError as error:
                 self.skipTest(str(error))
-            original_open = Path.open
+            original_open = module.open_source
 
-            def guarded_open(path, *args, **kwargs):
+            def guarded_open(root, path):
                 self.assertNotIn(path, {sign, rule, *targets}, "A symlink or its unrelated target was read")
-                return original_open(path, *args, **kwargs)
+                return original_open(root, path)
 
-            with patch.object(Path, "open", guarded_open):
+            with patch.object(module, "open_source", guarded_open):
                 current = reader.catalog()
                 for scope in ("all", "tasks"):
                     batch = reader.document_texts(scope)
