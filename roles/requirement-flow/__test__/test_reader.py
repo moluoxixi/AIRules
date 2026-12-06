@@ -2065,6 +2065,34 @@ class ReaderServerTest(unittest.TestCase):
             source.write_bytes(b'original')
             self.assertEqual(reader['text_file'](root, 'sources/note.md')[0], b'original')
 
+            original_open = Path.open
+            for tail in (b'', b' extended', b'x' * reader['MAX_BYTES']):
+                source.write_bytes(b'original')
+                sizes = []
+
+                @contextmanager
+                def opened(path, *args, **kwargs):
+                    with original_open(path, *args, **kwargs) as stream:
+                        def read(size):
+                            if not sizes and tail:
+                                with original_open(path, 'ab') as writer:
+                                    writer.write(tail)
+                            sizes.append(size)
+                            return stream.read(size)
+                        yield Mock(fileno=stream.fileno, read=read)
+
+                with patch.object(Path, 'open', opened):
+                    if len(tail) == reader['MAX_BYTES']:
+                        with self.assertRaises(reader['ReaderError']) as oversized:
+                            reader['text_file'](root, 'sources/note.md')
+                        self.assertEqual(oversized.exception.status, 413)
+                    else:
+                        self.assertEqual(reader['text_file'](root, 'sources/note.md')[0], b'original' + tail)
+                self.assertEqual(sizes[0], len(b'original') + 1)
+                if tail:
+                    self.assertEqual(sum(sizes), reader['MAX_BYTES'] + 1)
+            source.write_bytes(b'original')
+
             # Emulate a directory replaced by a Windows junction between reads.
             reparse = Mock(st_mode=folder.stat().st_mode, st_file_attributes=0x400)
             original_lstat = Path.lstat

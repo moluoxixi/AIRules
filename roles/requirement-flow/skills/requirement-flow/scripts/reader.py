@@ -12,6 +12,7 @@ from html import escape as html_escape
 from html.parser import HTMLParser
 import json
 import mimetypes
+import os
 from pathlib import Path, PurePosixPath
 import re
 from runpy import run_path
@@ -90,7 +91,7 @@ def path_parts(name):
     return parts
 
 
-def local_path(root, name):
+def checked_path(root, name):
     parts = path_parts(name)
     path = root
     for part in parts:
@@ -101,6 +102,7 @@ def local_path(root, name):
         try:
             metadata = path.lstat()
         except (FileNotFoundError, NotADirectoryError):
+            metadata = None
             continue
         if stat.S_ISLNK(metadata.st_mode):
             raise ReaderError('不读取符号链接：' + name)
@@ -112,12 +114,17 @@ def local_path(root, name):
     if (stored_credentials or codex_auth or path.name.casefold() in CREDENTIAL_FILES
             or path.suffix.lower() in {'.pem', '.key', '.p12', '.pfx'}):
         raise ReaderError('不读取凭据文件：' + name)
-    return path
+    return path, metadata
+
+
+def local_path(root, name):
+    return checked_path(root, name)[0]
 
 
 def text_file(root, name):
-    path = local_path(root, name)
-    if not path.is_file():
+    path, metadata = checked_path(root, name)
+    # Check the leaf before opening it, including FIFOs and other non-regular sources.
+    if metadata is None or not stat.S_ISREG(metadata.st_mode):
         raise ReaderError('来源不存在或不是文件：' + name, 404)
     if path.suffix.lower() not in TEXT_TYPES:
         raise ReaderError('不支持的文本来源：' + name, 415)
@@ -127,10 +134,17 @@ def text_file(root, name):
     else:
         limit = MAX_BYTES
         too_large = '来源超过 2 MiB，请缩小内容或使用外部链接：'
-    if path.stat().st_size > limit:
-        raise ReaderError(too_large + name, 413)
     with path.open('rb') as stream:
-        data = stream.read(limit + 1)
+        opened = os.fstat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode):
+            raise ReaderError('来源不存在或不是文件：' + name, 404)
+        size = opened.st_size
+        if size > limit:
+            raise ReaderError(too_large + name, 413)
+        data = stream.read(size + 1)
+        if len(data) > size and len(data) <= limit:
+            # A writer grew this file after fstat. Consume the tail under the same cap.
+            data += stream.read(limit + 1 - len(data))
     if len(data) > limit:
         raise ReaderError(too_large + name, 413)
     try:
@@ -492,8 +506,8 @@ def handbook_probe(root, name, handbooks, known_tasks):
 def read_handbook(root, name, probe):
     if 'sha256' not in probe and 'error' not in probe:
         try:
-            probe['page_exists'] = local_path(root, name).is_file()
             data, content = text_file(root, name)
+            probe['page_exists'] = True
             declaration = ModelFingerprint()
             declaration.feed(content)
             declaration.close()
@@ -504,6 +518,10 @@ def read_handbook(root, name, probe):
                 probe['page_lf_sha256'] = page_digest(content) if '\r' in content else probe['sha256']
         except (OSError, ReaderError) as error:
             probe['error'] = (str(error), getattr(error, 'status', 404))
+            try:
+                probe['page_exists'] = local_path(root, name).is_file()
+            except (OSError, ReaderError):
+                pass
 
 
 class ReaderProject:

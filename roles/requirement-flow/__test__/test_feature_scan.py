@@ -31,6 +31,13 @@ class FeatureScanTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def git(self, *args, expect=0):
+        p = subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Test",
+                            "-c", "user.email=test@example.org", "-c", "commit.gpgSign=false", *args],
+                           capture_output=True)
+        self.assertEqual(p.returncode, expect, p.stderr)
+        return p.stdout
+
     def test_worktree_evidence_across_repos_and_scopes(self):
         ui = self.write("ui/src/router.ts", 'const path = "old";\n')
         self.write("api/Handler.java", '@PostMapping("/submit")\npublic class SubmitJobHandler {}\n')
@@ -341,6 +348,62 @@ class FeatureScanTest(unittest.TestCase):
                 self.assertTrue(data["incomplete"])
                 self.assertEqual(data["warnings"][0]["fileDirectoryConflicts"],
                                  [{"gitPath": raw, "possibleDirectory": "src/catalog"}])
+
+    def test_stash_without_a_side_ref_reports_local_uncertainty_and_the_index_path(self):
+        self.git("init", "-q")
+        self.write("src/base.ts", 'router.get("/base");')
+        self.write("other/entry.ts", 'router.get("/other");')
+        self.git("add", ".")
+        self.git("commit", "-qm", "base")
+        self.write("src/catalog", "stashed file\n")
+        self.git("add", "src/catalog")
+        self.git("stash", "push", "-qm", "save file")
+        self.write("src/catalog/routes.ts", 'router.get("/current");')
+        self.git("add", ".")
+        self.git("commit", "-qm", "directory")
+        self.git("stash", "apply", expect=1)
+        raw = next(os.fsdecode(row[2:]) for row in self.git("ls-files", "-tz").split(b"\0")
+                   if row.startswith(b"M src/catalog"))
+        for scope in ("src", "src/catalog/routes.ts", "src/base.ts", raw):
+            report = self.scan("--scope", scope, "--summary")
+            self.assertTrue(report["incomplete"])
+            warning = report["warnings"][0]
+            self.assertEqual(warning["gitPaths"], [raw])
+            self.assertNotIn("fileDirectoryConflicts", warning)
+            self.assertEqual(warning["uncertainAttributions"],
+                             [{"gitPath": raw, "scope": "src", "reason": "unavailable-side",
+                               "possibleDirectories": ["src/catalog"], "possibleDirectoryCount": 1}])
+        self.assertFalse(self.scan("--scope", "other")["incomplete"])
+        missing_scope = self.scan("--scope", "src/absent", "--summary")
+        self.assertTrue(missing_scope["incomplete"])
+        self.assertEqual(missing_scope["warnings"][0]["uncertainAttributions"][0]["unverifiedMissingScopes"],
+                         ["src/absent"])
+
+    def test_same_blob_conflicts_use_complete_preserved_names_and_report_remaining_ambiguity(self):
+        names = ("cart", "cartItems", "cart~rev")
+        self.git("init", "-q")
+        self.git("commit", "--allow-empty", "-qm", "base")
+        self.git("checkout", "-qb", "files")
+        for name in names:
+            self.write("src/" + name, "same blob\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "files")
+        self.git("checkout", "-qb", "dirs", "HEAD~")
+        for name in names:
+            self.write("src/" + name + "/routes.ts", 'router.get("/current");')
+        self.git("add", ".")
+        self.git("commit", "-qm", "directories")
+        self.git("checkout", "-q", "files")
+        self.git("merge", "dirs", expect=1)
+        clean_name = self.scan("--scope", "src/cartItems")["warnings"][0]
+        self.assertEqual(clean_name["gitPaths"], ["src/cartItems~HEAD"])
+        self.assertEqual(clean_name["fileDirectoryConflicts"],
+                         [{"gitPath": "src/cartItems~HEAD", "possibleDirectory": "src/cartItems"}])
+        self.assertNotIn("uncertainAttributions", clean_name)
+        ambiguous = self.scan("--scope", "src/cart~rev", "--summary")["warnings"][0]
+        self.assertEqual(ambiguous["uncertainAttributions"],
+                         [{"gitPath": "src/cart~rev~HEAD", "scope": "src", "reason": "duplicate-blob",
+                           "possibleDirectories": ["src/cart", "src/cart~rev"], "possibleDirectoryCount": 2}])
 
 
 if __name__ == "__main__":

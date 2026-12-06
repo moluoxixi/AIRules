@@ -122,6 +122,7 @@ def conflict_directories(top, unmerged, starts):
         return None
 
     origins = {}
+    uncertain = {}
     for name, stages in unmerged.items():
         sides = stages.keys() & {2, 3}
         parent = Path(name).parent
@@ -130,17 +131,27 @@ def conflict_directories(top, unmerged, starts):
             continue
         stage = next(iter(sides))
         files = siblings(stage, parent)
-        if files is None:
-            origins[name] = None
+        leaf = Path(name).name
+        blob = ("blob", stages[stage])
+        if files is not None and files.get(leaf) == blob:
             continue
-        if Path(name).name in files:
-            continue
-        matches = [key for key, entry in files.items() if entry == ("blob", stages[stage])]
-        if matches:
-            other = siblings(3 if stage == 2 else 2, parent)
-            origins[name] = None if other is None else [
-                (parent / key).as_posix() for key in matches if other.get(key, ("", ""))[0] == "tree"]
-    return origins
+        matches = [key for key, entry in (files or {}).items() if entry == blob]
+        other = siblings(3 if stage == 2 else 2, parent)
+        directories = {key for key, entry in (other or {}).items() if entry[0] == "tree"}
+        if not matches or other is None:
+            # stash apply, for example, need not leave a ref for the stashed side.
+            uncertain[name] = "unavailable-side"
+            if not matches:
+                matches = [key for key in directories if leaf.startswith(key + "~")]
+        if other is not None:
+            matches = [key for key in matches if key in directories]
+        if len(matches) > 1:
+            prefixed = [key for key in matches if leaf.startswith(key + "~")]
+            matches = prefixed or matches
+            if len(matches) > 1:
+                uncertain.setdefault(name, "duplicate-blob")
+        origins[name] = sorted((parent / key).as_posix() for key in matches)
+    return origins, uncertain
 
 
 def git_sources(top, paths):
@@ -328,22 +339,34 @@ def scan(project, scopes, term, limit, max_files, summary=False):
         if repository["sourceScope"] == "tracked-and-unignored":
             try:
                 membership, unmerged = git_sources(top, paths)
-                origins = conflict_directories(top, unmerged, starts)
+                origins, uncertain = conflict_directories(top, unmerged, starts)
                 conflicts = {key for origins in membership.values() for key, state in origins.items()
                              if state == "unmerged"}
                 directory_conflicts = []
+                unresolved_origins = []
                 for name in sorted(unmerged):
                     path = top / name
                     raw_in_scope = any(in_scan(path, start) for start in starts)
                     candidates = origins.get(name, [])
-                    for original in candidates or ():
+                    for original in candidates:
                         logical = top / original
                         if raw_in_scope or any(in_scan(logical, s) or in_scan(s, logical) for s in starts):
-                            directory_conflicts.append({"gitPath": name, "possibleDirectory": original})
+                            if name not in uncertain:
+                                directory_conflicts.append({"gitPath": name, "possibleDirectory": original})
                             conflicts.add(name)
                             missing.difference_update([s for s in missing if in_scan(logical, s) or in_scan(s, logical)])
-                    if (raw_in_scope and (source_name(path) or candidates is None)) or path in starts:
+                    if (raw_in_scope and (source_name(path) or name in uncertain)) or path in starts:
                         conflicts.add(name)
+                    if uncertain.get(name) == "unavailable-side" or (name in uncertain and name in conflicts):
+                        conflicts.add(name)
+                        detail = {"gitPath": name, "scope": Path(name).parent.as_posix(), "reason": uncertain[name],
+                                  "possibleDirectories": candidates[:8], "possibleDirectoryCount": len(candidates)}
+                        if uncertain[name] == "unavailable-side":
+                            absent = [s for s in missing if in_scan(s, path.parent) or in_scan(path.parent, s)]
+                            if absent:
+                                detail["unverifiedMissingScopes"] = sorted(s.relative_to(root).as_posix() for s in absent)
+                                missing.difference_update(absent)
+                        unresolved_origins.append(detail)
                     if name in conflicts:
                         missing.difference_update([start for start in missing if in_scan(path, start)])
                 if conflicts:
@@ -355,6 +378,9 @@ def scan(project, scopes, term, limit, max_files, summary=False):
                     if directory_conflicts:
                         report["warnings"][-1]["fileDirectoryConflicts"] = directory_conflicts[:8]
                         report["warnings"][-1]["message"] += "。关联目录依据文件侧索引对象和另一侧提交树，目录内的入口需在解决冲突后复核"
+                    if unresolved_origins:
+                        report["warnings"][-1]["uncertainAttributions"] = unresolved_origins[:8]
+                        report["warnings"][-1]["message"] += "。冲突的原路径未能唯一核实，请按所列目录范围和索引路径复核"
             except OSError:
                 report["incomplete"] = True
                 report["warnings"].append({"path": owner, "message": "无法核对 Git 文件范围，已跳过该仓"})
