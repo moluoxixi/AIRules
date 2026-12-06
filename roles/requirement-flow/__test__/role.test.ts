@@ -197,7 +197,7 @@ it('projects both Codex skills and updates them without changing project documen
     const assets = [
       'SKILL.md',
       path.join('scripts', 'evidence.py'),
-      ...['project.py', 'project_view.py', 'feature_scan.py'].map(name => path.join('scripts', name)),
+      ...['cli_output.py', 'project.py', 'project_view.py', 'feature_scan.py'].map(name => path.join('scripts', name)),
       path.join('scripts', 'panorama.py'),
       path.join('scripts', 'panorama.html'),
       path.join('scripts', 'ponytail.py'),

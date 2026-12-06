@@ -3,7 +3,6 @@
 import argparse
 from collections import Counter, defaultdict
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
@@ -14,7 +13,7 @@ import threading
 import unicodedata
 
 sys.dont_write_bytecode = True  # A read-only scan can run from the project's installed skill.
-from workflow_conflicts import read_candidate
+from workflow_conflicts import console, read_candidate
 
 
 SOURCE = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".vue", ".java", ".kt", ".py", ".go",
@@ -94,7 +93,7 @@ def git_sources(top, paths):
     for path in paths:
         name = path.relative_to(top).as_posix()
         wanted[path_key(name)].append(name)
-    found = {}
+    found = defaultdict(dict)
     # A literal filename pathspec misses e.g. Routes.ts after a case-only rename on macOS.
     # Stream Git's names once per repository and keep only matches for the requested inputs.
     suffixes = sorted({path.suffix.lower() for path in paths})
@@ -116,9 +115,8 @@ def git_sources(top, paths):
                     for actual in wanted.get(path_key(name), ()):
                         if actual != name and not same_entry(top / actual, top / name):
                             continue
-                        # Only equivalent filesystem paths can inherit a tracked index spelling.
-                        if actual not in found or state == "tracked":
-                            found[actual] = (state, name)
+                        if found[actual].get(name) != "tracked":
+                            found[actual][name] = state
             proc.wait()
             if proc.returncode or tail:
                 raise OSError("Git 文件清单读取不完整")
@@ -194,6 +192,7 @@ def scan(project, scopes, term, limit, max_files, summary=False):
                     "head": git(path, "rev-parse", "--verify", "HEAD") if top else None,
                     "dirty": bool(status) if status is not None else None, "scannedFiles": 0,
                     "sourceScope": scope, "scannedBySource": Counter(), "excludedByGit": 0,
+                    "ambiguousGitPaths": 0,
                     "countsByKind": Counter(), "codegraph": {"projectPath": str(project_path),
                         "indexHint": index_hint(project_path), "queries": []}}
                 samples[key] = {}
@@ -258,10 +257,24 @@ def scan(project, scopes, term, limit, max_files, summary=False):
         for path in paths:
             relative = path.relative_to(root).as_posix()
             name = path.relative_to(top).as_posix()
-            if membership is not None and name not in membership:
-                repository["excludedByGit"] += 1
-                continue
-            source, git_name = membership[name] if membership is not None else ("filesystem", name)
+            source, git_name = "filesystem", name
+            if membership is not None:
+                origins = membership.get(name)
+                if not origins:
+                    repository["excludedByGit"] += 1
+                    continue
+                tracked = [key for key, state in origins.items() if state == "tracked"]
+                # Exact spelling alone cannot select a blob when multiple index entries share a disk file.
+                choices = tracked or ([name] if name in origins else list(origins))
+                if len(choices) != 1:
+                    report["incomplete"] = True
+                    repository["ambiguousGitPaths"] += 1
+                    report["warnings"].append({"path": relative, "gitPaths": sorted(choices)[:8],
+                                               "gitPathCount": len(choices),
+                                               "message": "工作树文件对应多个 Git 原件，已跳过该文件"})
+                    continue
+                git_name = choices[0]
+                source = origins[git_name]
             spelling = {"gitPath": git_name} if git_name != name else {}
             text = read_candidate(root, relative, report)
             if text is None:
@@ -317,7 +330,7 @@ def positive(value):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = console["ConsoleParser"](description=__doc__)
     parser.add_argument("--project", default=".", help="项目或多仓工作区")
     parser.add_argument("--scope", action="append", help="项目内源码目录或文件，可重复")
     parser.add_argument("--match", default="", help="按候选入口或源文件路径过滤（不区分大小写）")
@@ -330,8 +343,7 @@ def main():
                       args.max_files, args.summary)
     except (ValueError, OSError) as error:
         parser.exit(2, f"{error}\n")
-    ascii_only = (sys.stdout.encoding or "ascii").lower().replace("-", "") != "utf8"
-    print(json.dumps(result, ensure_ascii=ascii_only, indent=2))
+    console["print_json"](result)
 
 
 if __name__ == "__main__":

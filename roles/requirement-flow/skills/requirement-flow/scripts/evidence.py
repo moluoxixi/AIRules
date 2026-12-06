@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from runpy import run_path
 import signal
 import stat
 import subprocess
@@ -14,6 +15,7 @@ import sys
 import tempfile
 
 sys.dont_write_bytecode = True
+console = run_path(str(Path(__file__).with_name("cli_output.py")))
 
 OUTPUT_SUFFIX = ".output.txt"
 # POSIX signal exits and Windows STATUS_CONTROL_C_EXIT (unsigned or signed).
@@ -375,10 +377,10 @@ def main():
         project = Path(args.project).expanduser().resolve(strict=True)
         require(project.is_dir(), "Project must be a directory")
         answer = run(args, project) if args.operation == "run" else check(args, project)
-        print(json.dumps(answer, ensure_ascii=False, indent=2))
+        console["print_json"](answer)
         return 0 if answer["execution"] == "succeeded" and answer["freshness"] == "current" else 1
     except (OSError, ValueError, KeyError, TypeError) as error:
-        print(json.dumps({"error": str(error)}, ensure_ascii=False), file=sys.stderr)
+        console["print_json"]({"error": str(error)}, stream=sys.stderr, indent=None)
         return 2
 
 

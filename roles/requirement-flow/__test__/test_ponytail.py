@@ -126,6 +126,18 @@ class PonytailTest(unittest.TestCase):
             code = ponytail.main([operation, *home, "--cwd", str(self.project), *options])
         return code, json.loads(output.getvalue())
 
+    def test_unavailable_native_command_keeps_a_json_diagnostic_on_limited_console(self):
+        cwd = self.root / "Café"
+        cwd.mkdir()
+        result = subprocess.run([sys.executable, "-B", str(SCRIPT), "doctor", "--cwd", str(cwd),
+                                 "--codex-home", str(self.codex_home)], cwd=cwd, capture_output=True,
+                                env={**os.environ, "PATH": str(self.root / "empty-path"), "PYTHONIOENCODING": "cp1252:strict"})
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout.decode("utf-8"))
+        self.assertEqual(Path(report["cwd"]), cwd)
+        self.assertFalse(report["configuration_ready"])
+        self.assertTrue(report["problems"])
+
     def test_inherited_relative_codex_home_keeps_same_cache_for_rpc_in_another_cwd(self):
         invocation = self.root / "invocation"
         invocation.mkdir()

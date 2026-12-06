@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Publish a business requirement as a portable JSON record and an offline handbook."""
-import argparse
 from contextlib import contextmanager
 from copy import deepcopy
 from functools import lru_cache
@@ -15,6 +14,9 @@ import stat
 import sys
 import tempfile
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
+
+console = run_path(str(Path(__file__).with_name("cli_output.py")))
+print_message = console["print_text"]
 
 FORMAT = "panorama/1"
 PUBLICATION = {"human": "handbook.html", "agent": "model.json"}
@@ -39,11 +41,6 @@ def canonical(value):
 def page_text(value):
     """HTML interprets CRLF, CR and LF as one newline; business JSON retains its original bytes."""
     return value.replace("\r\n", "\n").replace("\r", "\n")
-
-
-def print_message(message, stream):
-    encoding = stream.encoding or "utf-8"
-    print(message.encode(encoding, errors="backslashreplace").decode(encoding), file=stream)
 
 
 def parse_json(text):
@@ -616,7 +613,7 @@ def publish(command, card, input_path=None, expected=None, project=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = console["ConsoleParser"](description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("create", "update", "check", "repair"):
         command = commands.add_parser(name)

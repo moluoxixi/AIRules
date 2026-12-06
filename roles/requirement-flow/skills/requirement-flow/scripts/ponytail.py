@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+from runpy import run_path
 import queue
 import re
 import subprocess
@@ -12,6 +13,7 @@ import threading
 import time
 
 sys.dont_write_bytecode = True
+console = run_path(str(Path(__file__).with_name("cli_output.py")))
 
 PLUGIN_ID = "ponytail@ponytail"
 OFFICIAL_REPOSITORY = "https://github.com/DietrichGebert/ponytail"
@@ -276,7 +278,7 @@ def main(argv=None):
         report = inspect(args)
     except (OSError, ValueError) as error:
         report = {"configuration_ready": False, "fresh_session_verified": False, "problems": [str(error)]}
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    console["print_json"](report)
     return 0 if report["configuration_ready"] else 1
 
 

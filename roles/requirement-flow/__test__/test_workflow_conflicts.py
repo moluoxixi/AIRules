@@ -4,6 +4,8 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -40,6 +42,24 @@ class WorkflowConflictScannerTest(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_limited_console_encoding_keeps_findings_and_exit_status(self):
+        project = self.project / "Café"
+        project.mkdir()
+        env = {**os.environ, "PYTHONIOENCODING": "cp1252:strict"}
+        command = [sys.executable, "-B", str(SCRIPT), "--project", str(project)]
+        for code in (0, 1):
+            if code:
+                write(project, "AGENTS.md", "必须用 Trellis task start 开始新任务。")
+            report = subprocess.run([*command, "--format", "json"], capture_output=True, env=env)
+            self.assertEqual(report.returncode, code, report.stderr)
+            self.assertEqual(Path(json.loads(report.stdout.decode("utf-8"))["project"]), project.resolve())
+            text = subprocess.run(command, capture_output=True, env=env)
+            self.assertEqual(text.returncode, code, text.stderr)
+            self.assertIn("Café", text.stdout.decode("cp1252"))
+        help_text = subprocess.run([*command, "--help"], capture_output=True, env=env)
+        self.assertEqual(help_text.returncode, 0)
+        self.assertIn(b"--format", help_text.stdout)
 
     def test_detects_mandatory_legacy_workflow_instruction(self):
         write(self.project, "AGENTS.md", "每个任务必须先使用 Trellis task start，再按 Plan -> Execute -> Finish 阶段推进。\n")

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """维护任务、产品需求与产品功能的同源全景图。"""
-import argparse
 from datetime import datetime, timezone
 from functools import lru_cache
 import json
@@ -324,7 +323,7 @@ def execute(args):
 
 
 def cli():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = common["console"]["ConsoleParser"](description=__doc__)
     parser.add_argument("--project", type=Path, default=Path.cwd(), help="项目根目录；本地来源相对于这里")
     cmds = parser.add_subparsers(dest="command", required=True)
     for name, usage in (("open", "新开任务卡"), ("resume", "按标识/标题接手；省略条件则列出候选"),
@@ -366,13 +365,7 @@ def cli():
 def main(argv=None):
     args = cli().parse_args(argv)
     try:
-        receipt = execute(args)
-        output = json.dumps(receipt, ensure_ascii=False, indent=2)
-        try:
-            output.encode(sys.stdout.encoding or "utf-8")
-        except UnicodeEncodeError:
-            output = json.dumps(receipt, ensure_ascii=True, indent=2)
-        print(output)
+        common["console"]["print_json"](execute(args))
         return 0
     except (OSError, ValueError) as error:
         common["print_message"](str(error), sys.stderr)

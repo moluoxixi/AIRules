@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Read-only inventory of project workflow settings that may conflict with RF + Ponytail full."""
-import argparse
 import json
 import os
 from pathlib import Path
+from runpy import run_path
 import re
 import stat
 import sys
 
 sys.dont_write_bytecode = True
+console = run_path(str(Path(__file__).with_name("cli_output.py")))
 
 FORMAT_VERSION = 1
 MAX_FILE_BYTES = 1024 * 1024
@@ -613,7 +614,7 @@ def render_text(report):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = console["ConsoleParser"](description=__doc__)
     parser.add_argument("--project", required=True, help="要检查的项目根目录")
     parser.add_argument("--format", choices=("text", "json"), default="text", help="输出格式，默认 text")
     args = parser.parse_args(argv)
@@ -623,14 +624,14 @@ def main(argv=None):
             raise ValueError("项目路径不是目录：" + str(project))
         report = scan_project(project)
         if args.format == "json":
-            print(json.dumps(report, ensure_ascii=False, indent=2))
+            console["print_json"](report)
         else:
-            print(render_text(report))
+            console["print_text"](render_text(report), sys.stdout)
         if report["incomplete"]:
             return 2
         return 1 if report["summary"]["total"] else 0
     except (OSError, ValueError) as error:
-        print(json.dumps({"error": str(error)}, ensure_ascii=False), file=sys.stderr)
+        console["print_json"]({"error": str(error)}, stream=sys.stderr, indent=None)
         return 2
 
 

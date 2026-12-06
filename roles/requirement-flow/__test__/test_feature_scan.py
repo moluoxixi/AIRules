@@ -171,6 +171,45 @@ class FeatureScanTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["candidates"][0]["entry"], "/审核")
 
+    def test_two_different_git_blobs_cannot_share_one_worktree_source(self):
+        def git(*args, data=None):
+            return subprocess.check_output(["git", "-C", str(self.root), "-c", "user.name=Test",
+                                            "-c", "user.email=test@example.org", "-c", "commit.gpgSign=false",
+                                            *args], input=data, stderr=subprocess.DEVNULL).strip()
+        git("init", "-q")
+        git("config", "core.precomposeunicode", "false")
+        pairs = [("Order.ts", "order.ts"), ("café.ts", "cafe\u0301.ts")]
+        rows = []
+        for pair in pairs:
+            for name, endpoint in zip(pair, ("/first", "/second")):
+                content = f'router.get("{endpoint}");'.encode()
+                blob = git("hash-object", "-w", "--stdin", data=content)
+                rows.append(b"100644 blob " + blob + b"\t" + name.encode())
+                # A folding filesystem can materialize only the first file of each pair.
+                if not (self.root / name).exists():
+                    (self.root / name).write_bytes(content)
+        tree = git("mktree", "-z", data=b"\0".join(rows) + b"\0").decode()
+        commit = git("commit-tree", tree, "-m", "two distinct spellings").decode()
+        git("update-ref", "HEAD", commit)
+        git("read-tree", "HEAD")
+        self.assertEqual({os.fsdecode(p) for p in git("ls-files", "-z").split(b"\0") if p},
+                         {name for pair in pairs for name in pair})
+        for first, second in pairs:
+            self.assertNotEqual(git("show", "HEAD:" + first), git("show", "HEAD:" + second))
+            folding = (self.root / first).samefile(self.root / second)
+            for name, expected in ((first, "/first"), (second, "/second")):
+                for flags in ((), ("--summary",)):
+                    data = self.scan("--scope", name, *flags)
+                    if folding:
+                        self.assertTrue(data["incomplete"])
+                        self.assertEqual(data["candidates"], [])
+                        self.assertEqual(set(data["warnings"][0]["gitPaths"]), {first, second})
+                        self.assertEqual(data["repositories"]["."]["excludedByGit"], 0)
+                    else:
+                        self.assertFalse(data["incomplete"])
+                        self.assertEqual(data["candidates"][0]["entry"], expected)
+                        self.assertNotIn("gitPath", data["candidates"][0])
+
 
 if __name__ == "__main__":
     unittest.main()

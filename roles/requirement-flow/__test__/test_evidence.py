@@ -25,6 +25,31 @@ class EvidenceTest(unittest.TestCase):
         (self.source / "main.py").write_text("value = 1\n", encoding="utf-8")
         self.output = self.project / ".requirements/evidence/run.json"
 
+    def test_legacy_console_encoding_keeps_receipt_status_and_raw_child_bytes(self):
+        for code, encoding in ((0, "cp1252"), (7, "utf-16")):
+            # Latin-only text is representable on CP1252, yet its raw bytes are not UTF-8.
+            output = f"Café-{code}.json"
+            env = {**os.environ, "PYTHONIOENCODING": encoding + ":strict"}
+            command = [sys.executable, "-B", str(SCRIPT)]
+            child = f"import os;os.write(1,b'out\\xff');os.write(2,b'err\\x80');raise SystemExit({code})"
+            run = subprocess.run([*command, "run", "--project", str(self.project), "--input", "src",
+                                  "--output", output, "--", sys.executable, "-c", child], capture_output=True, env=env)
+            self.assertEqual(run.returncode, int(code != 0), run.stderr)
+            report = json.loads(run.stdout.decode("utf-8"))
+            self.assertEqual(report["receipt"], output)
+            self.assertEqual(report["execution"], "failed" if code else "succeeded")
+            receipt = json.loads((self.project / output).read_text(encoding="utf8"))
+            self.assertEqual(receipt["exit_code"], code)
+            self.assertEqual((self.project / receipt["log"]["path"]).read_bytes(), b"out\xfferr\x80")
+            check = subprocess.run([*command, "check", "--project", str(self.project), output],
+                                   capture_output=True, env=env)
+            self.assertEqual(check.returncode, run.returncode, check.stderr)
+            self.assertEqual(json.loads(check.stdout.decode("utf-8")), report)
+        failed = subprocess.run([*command, "check", "--project", str(self.project), "尚未生成.json"],
+                                capture_output=True, env=env)
+        self.assertEqual(failed.returncode, 2)
+        self.assertTrue(json.loads(failed.stderr.decode("utf-8"))["error"])
+
     def cli(self, *arguments, windows_console=False):
         launcher = [sys.executable]
         if windows_console:
