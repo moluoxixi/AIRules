@@ -303,6 +303,45 @@ class FeatureScanTest(unittest.TestCase):
         (self.root / "src/routes~draft.ts").rmdir()
         self.assertTrue(self.scan("--scope", "src/routes~draft.ts")["incomplete"])
 
+    def test_rebase_uses_the_file_blob_and_tree_even_with_a_tilde_in_the_commit_title(self):
+        def git(*args, expect=0):
+            p = subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Test",
+                                "-c", "user.email=test@example.org", "-c", "commit.gpgSign=false", *args],
+                               capture_output=True)
+            self.assertEqual(p.returncode, expect, p.stderr)
+            return p.stdout
+        git("init", "-q")
+        ordinary = self.write("src/routes.ts~draft", "original\n")
+        self.write("src/routes.ts/healthy.ts", 'router.get("/healthy");\n')
+        git("add", ".")
+        git("commit", "-qm", "base")
+        git("checkout", "-qb", "file-side")
+        self.write("src/catalog", "extensionless file\n")
+        ordinary.write_text("modified\n", encoding="utf-8")
+        git("add", ".")
+        git("commit", "-qm", "update~business~case")
+        git("checkout", "-qb", "directory-side", "HEAD~")
+        entry = self.write("src/catalog/routes.ts", 'router.get("/catalog");\n')
+        git("rm", "src/routes.ts~draft")
+        git("add", ".")
+        git("commit", "-qm", "directory")
+        git("checkout", "-q", "file-side")
+        git("rebase", "directory-side", expect=1)
+        raw = next(os.fsdecode(row[2:]) for row in git("ls-files", "-tz").split(b"\0")
+                   if row.startswith(b"M src/catalog"))
+        self.assertIn("~business~case", raw)
+        self.assertFalse(self.scan("--scope", "src/routes.ts", "--summary")["incomplete"])
+        self.assertNotIn("fileDirectoryConflicts", self.scan("--scope", "src/routes.ts~draft")["warnings"][0])
+        for missing in (False, True):
+            if missing:
+                entry.unlink()
+                entry.parent.rmdir()
+            for scope in ("src/catalog", "src/catalog/routes.ts", raw):
+                data = self.scan("--scope", scope, "--summary")
+                self.assertTrue(data["incomplete"])
+                self.assertEqual(data["warnings"][0]["fileDirectoryConflicts"],
+                                 [{"gitPath": raw, "possibleDirectory": "src/catalog"}])
+
 
 if __name__ == "__main__":
     unittest.main()
