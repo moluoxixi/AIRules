@@ -421,6 +421,10 @@ def business_search_text(work):
     return '\n'.join(words(work))
 
 
+def page_digest(text):
+    return hashlib.sha256(panorama_tools()['page_text'](text).encode()).hexdigest()
+
+
 def handbook_probe(root, name, handbooks, known_tasks):
     if name not in handbooks:
         probe = {'kind': 'task-page' if name in known_tasks else 'source'}
@@ -444,13 +448,14 @@ def handbook_probe(root, name, handbooks, known_tasks):
                 probe['kind'] = 'task-page'
                 try:
                     project_tools('project.py')['validate'](model)
-                    rendered = project_tools('project_view.py')['render'](model)
+                    pages = project_tools('project_view.py')['published_pages'](model)
+                    matched = any(probe.get('page_lf_sha256') == page_digest(page) for page in pages)
                 except (ValueError, RecursionError) as error:
                     probe['model_error'] = ('项目全景记录无效：' + model_path + ' · ' + str(error), 422)
                     return probe
                 probe.update(work={'title': '项目全景图', 'revision': model['revision']}, model=model,
                              format=model['schema'], model_digest=model_digest(model),
-                             expected_page=hashlib.sha256(rendered.encode()).hexdigest())
+                             rendered_match=matched)
                 return probe
             protocol = model.get('protocol') if isinstance(model, dict) else None
             publication = protocol.get('publication') if isinstance(protocol, dict) else None
@@ -472,7 +477,7 @@ def handbook_probe(root, name, handbooks, known_tasks):
                 digest = model_digest(model)
                 if isinstance(protocol, dict) and protocol.get('version') == 'panorama/1':
                     rendered = panorama_tools()['render'](model)
-                    probe['expected_page'] = hashlib.sha256(rendered.encode()).hexdigest()
+                    probe['rendered_match'] = probe.get('page_lf_sha256') == page_digest(rendered)
                     probe['model'] = model
             except (ValueError, RecursionError) as error:
                 probe['model_error'] = ('任务 AI 记录无效：' + model_path + ' · ' + str(error), 422)
@@ -496,8 +501,7 @@ def read_handbook(root, name, probe):
             if declaration.embedded:
                 probe['embedded'] = declaration.embedded
             if declaration.values or declaration.embedded:
-                probe['page_lf_sha256'] = (hashlib.sha256(data.replace(b'\r\n', b'\n')).hexdigest()
-                                           if b'\r\n' in data else probe['sha256'])
+                probe['page_lf_sha256'] = page_digest(content) if '\r' in content else probe['sha256']
         except (OSError, ReaderError) as error:
             probe['error'] = (str(error), getattr(error, 'status', 404))
 
@@ -565,8 +569,8 @@ class ReaderProject:
         digest = probe['model_digest']
         declaration = probe['declaration']
         embedded = probe.get('embedded', [])
-        if 'expected_page' in probe:
-            sync = 'rendered' if probe.get('page_lf_sha256') == probe['expected_page'] else 'mismatch'
+        if 'rendered_match' in probe:
+            sync = 'rendered' if probe['rendered_match'] else 'mismatch'
         elif declaration and declaration != [digest]:
             sync = 'mismatch'
         elif embedded:

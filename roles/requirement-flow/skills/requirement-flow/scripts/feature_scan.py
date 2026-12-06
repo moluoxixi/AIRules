@@ -1,9 +1,8 @@
 """Read-only inventory of source entry points. Findings are leads for business investigation."""
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 import hashlib
-import itertools
 import json
 import os
 from pathlib import Path
@@ -11,6 +10,8 @@ import re
 import stat
 import subprocess
 import sys
+import threading
+import unicodedata
 
 sys.dont_write_bytecode = True  # A read-only scan can run from the project's installed skill.
 from workflow_conflicts import read_candidate
@@ -35,13 +36,14 @@ CONFIG = {".json", ".yaml", ".yml"}
 
 def matches(path, content):
     patterns = []
-    if path.suffix in WEB | CONFIG:
+    suffix = path.suffix.lower()
+    if suffix in WEB | CONFIG:
         if ROUTE_FILE.search(path.as_posix()) or "<Route " in content:
             patterns.append(("route", UI))
         patterns.append(("menu", MENU))
-    if path.suffix not in CONFIG:
+    if suffix not in CONFIG:
         patterns.extend((("http", HTTP), ("background", BACKGROUND)))
-    if path.suffix in WEB:
+    if suffix in WEB:
         patterns.append(("api-call", CLIENT))
     previous = ""
     for n, line in enumerate(content.splitlines(), 1):
@@ -57,19 +59,72 @@ def matches(path, content):
         previous = stripped.rstrip()
 
 
-def git_bytes(directory, *args):
+def git_command(directory, *args):
+    return ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(directory), *args]
+
+
+def git(directory, *args):
     try:
-        out = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false",
-                              "-C", str(directory), *args],
-                             capture_output=True, timeout=8, check=True)
-        return out.stdout
+        out = subprocess.run(git_command(directory, *args), capture_output=True, timeout=8, check=True)
+        return os.fsdecode(out.stdout).strip()
     except (OSError, subprocess.SubprocessError):
         return None
 
 
-def git(directory, *args):
-    data = git_bytes(directory, *args)
-    return os.fsdecode(data).strip() if data is not None else None
+def path_key(name):
+    return unicodedata.normalize("NFC", name.casefold())
+
+
+def same_entry(actual, indexed):
+    try:
+        info = actual.lstat()
+        if not os.path.samestat(info, indexed.lstat()) or not actual.parent.samefile(indexed.parent):
+            return False
+        if info.st_nlink > 1 and actual.name != indexed.name:
+            # Two differently spelled hard links can share an inode on a case-sensitive filesystem.
+            return not {actual.name, indexed.name}.issubset(os.listdir(actual.parent))
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def git_sources(top, paths):
+    """Match the checkout's bounded input set against Git's own spelling of file names."""
+    wanted = defaultdict(list)
+    for path in paths:
+        name = path.relative_to(top).as_posix()
+        wanted[path_key(name)].append(name)
+    found = {}
+    # A literal filename pathspec misses e.g. Routes.ts after a case-only rename on macOS.
+    # Stream Git's names once per repository and keep only matches for the requested inputs.
+    suffixes = sorted({path.suffix.lower() for path in paths})
+    specs = [":(icase,glob)**/*" + suffix for suffix in suffixes]
+    cmd = git_command(top, "ls-files", "-tz", "--cached", "--others", "--exclude-standard", "--", *specs)
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        timer = threading.Timer(8, proc.kill)
+        timer.start()
+        try:
+            tail = b""
+            while True:
+                chunk = proc.stdout.read(65536)
+                if not chunk:
+                    break
+                *rows, tail = (tail + chunk).split(b"\0")
+                for row in rows:
+                    name = os.fsdecode(row[2:])
+                    state = "untracked" if row.startswith(b"? ") else "tracked"
+                    for actual in wanted.get(path_key(name), ()):
+                        if actual != name and not same_entry(top / actual, top / name):
+                            continue
+                        # Only equivalent filesystem paths can inherit a tracked index spelling.
+                        if actual not in found or state == "tracked":
+                            found[actual] = (state, name)
+            proc.wait()
+            if proc.returncode or tail:
+                raise OSError("Git 文件清单读取不完整")
+        finally:
+            timer.cancel()
+    return found
 
 
 def linked(path):
@@ -168,7 +223,7 @@ def scan(project, scopes, term, limit, max_files, summary=False):
     def source_paths(start):
         nonlocal attempted
         for path in files(start):
-            if path.suffix not in SOURCE or re.search(r"\.(?:test|spec|min)\.|(?:Test|IT)\.java$", path.name):
+            if path.suffix.lower() not in SOURCE or re.search(r"\.(?:test|spec|min)\.|(?:Test|IT)\.java$", path.name):
                 continue
             if attempted >= max_files:
                 report["fileBudgetReached"] = report["incomplete"] = True
@@ -176,72 +231,61 @@ def scan(project, scopes, term, limit, max_files, summary=False):
             attempted += 1
             yield path
 
-    def sources(start):
-        for owner, group in itertools.groupby(source_paths(start), key=lambda path: repo(path.parent)):
-            repository = report["repositories"][owner]
-            if repository["sourceScope"] == "filesystem":
-                for path in group:
-                    yield path, owner, "filesystem"
-                continue
-            top = Path(repository["codegraph"]["projectPath"])
-            # Pathspecs bound Git's index lookup to this batch, including on large worktrees.
-            batch = []
-            size = 0
-            for path in itertools.chain(group, [None]):
-                name = path.relative_to(top).as_posix() if path is not None else ""
-                if batch and (len(batch) >= 64 or size + len(os.fsencode(name)) > 10000 or path is None):
-                    if repository["sourceScope"] == "git-unavailable":
-                        break
-                    data = git_bytes(top, "--literal-pathspecs", "ls-files", "-tz", "--cached", "--others",
-                                     "--exclude-standard", "--", *batch)
-                    if data is None:
-                        report["incomplete"] = True
-                        report["warnings"].append({"path": owner, "message": "无法核对 Git 文件范围，剩余文件已跳过"})
-                        repository["sourceScope"] = "git-unavailable"
-                        break
-                    valid = {os.fsdecode(row[2:]): ("untracked" if row.startswith(b"? ") else "tracked")
-                             for row in data.split(b"\0") if row}
-                    for relative in batch:
-                        if relative in valid:
-                            yield top / relative, owner, valid[relative]
-                        else:
-                            repository["excludedByGit"] += 1
-                    batch, size = [], 0
-                batch.append(name)
-                size += len(os.fsencode(name)) + 1
+    per_repo = defaultdict(list)
+    for start in starts:
+        repo(start if start.is_dir() else start.parent)
+        for path in source_paths(start):
+            per_repo[repo(path.parent)].append(path)
+        if report["fileBudgetReached"]:
+            break
 
     counts = Counter()
     needle = term.casefold()
-    for start in starts:
-        repo(start if start.is_dir() else start.parent)
-        for path, owner, source in sources(start):
+    for owner, paths in per_repo.items():
+        repository = report["repositories"][owner]
+        top = Path(repository["codegraph"]["projectPath"])
+        if repository["sourceScope"] == "git-unavailable":
+            continue
+        membership = None
+        if repository["sourceScope"] == "tracked-and-unignored":
+            try:
+                membership = git_sources(top, paths)
+            except OSError:
+                report["incomplete"] = True
+                report["warnings"].append({"path": owner, "message": "无法核对 Git 文件范围，已跳过该仓"})
+                repository["sourceScope"] = "git-unavailable"
+                continue
+        for path in paths:
             relative = path.relative_to(root).as_posix()
+            name = path.relative_to(top).as_posix()
+            if membership is not None and name not in membership:
+                repository["excludedByGit"] += 1
+                continue
+            source, git_name = membership[name] if membership is not None else ("filesystem", name)
+            spelling = {"gitPath": git_name} if git_name != name else {}
             text = read_candidate(root, relative, report)
             if text is None:
                 continue
-            repository = report["repositories"][owner]
             repository["scannedFiles"] += 1
             repository["scannedBySource"][source] += 1
             report["scannedFiles"] += 1
             digest = None
             path_matches = needle in relative.casefold()
-            for kind, line, name in matches(Path(relative), text):
-                if not path_matches and needle not in name.casefold():
+            for kind, line, entry in matches(Path(relative), text):
+                if not path_matches and needle not in entry.casefold():
                     continue
                 counts[kind] += 1
                 repository["countsByKind"][kind] += 1
                 report["matchedCandidates"] += 1
                 if kind not in samples[owner]:
-                    samples[owner][kind] = {"kind": kind, "entry": name, "path": relative,
-                                             "line": line, "repository": owner, "sourceState": source}
+                    samples[owner][kind] = {"kind": kind, "entry": entry, "path": relative,
+                                             "line": line, "repository": owner, "sourceState": source, **spelling}
                 if not summary and len(report["candidates"]) < limit:
                     if digest is None:
                         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-                    report["candidates"].append({"kind": kind, "entry": name, "path": relative,
+                    report["candidates"].append({"kind": kind, "entry": entry, "path": relative,
                                                  "line": line, "repository": owner, "sourceState": source,
-                                                 "utf8TextSha256": digest})
-        if report["fileBudgetReached"]:
-            break
+                                                 "utf8TextSha256": digest, **spelling})
     report["countsByKind"] = dict(sorted(counts.items()))
     # Give each checkout its own prompts even when the global detail limit is small.
     groups = list(samples.values())
@@ -286,7 +330,8 @@ def main():
                       args.max_files, args.summary)
     except (ValueError, OSError) as error:
         parser.exit(2, f"{error}\n")
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    ascii_only = (sys.stdout.encoding or "ascii").lower().replace("-", "") != "utf8"
+    print(json.dumps(result, ensure_ascii=ascii_only, indent=2))
 
 
 if __name__ == "__main__":

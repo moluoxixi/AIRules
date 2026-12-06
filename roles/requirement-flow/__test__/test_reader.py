@@ -733,7 +733,7 @@ class ReaderTest(unittest.TestCase):
                        '--environment', '分支', '--role', '门店', '--baseline', 'H5@123')['id']
         req = publish('requirement', '--title', '撤回条件', '--detail', '审核前允许撤回',
                       '--feature', feat, '--source', 'spec/申请条款.md')['id']
-        task = publish('open', '--title', '验证门店撤回', '--source', '对话原话',
+        task = publish('open', '--title', '验证门店撤回', '--source', '对话原话', '--detail', '原话\r\n条件\r例外',
                        '--requirement', req + '@1', '--feature', feat + '@1')['id']
         source.write_text('仅首次提交可撤回', encoding='utf-8')
         publish('requirement', '--id', req, '--revision', '1', '--title', '撤回条件',
@@ -750,15 +750,20 @@ class ReaderTest(unittest.TestCase):
         self.assertIn(f'href="#task-{task}@context-1"', html.decode())
         self.assertIn('审核前允许撤回', html.decode())
         self.assertIn('首次提交可撤回', html.decode())
+        self.assertIn('离线链接打开当前位置的文件，请核对登记摘要', html.decode())
         _, model, _ = self.get(urljoin(self.task_page_url(page), 'model.json'))
         self.assertEqual(json.loads(model)['tasks'][0]['contexts'][0]['requirements'][0]['revision'], 1)
+        self.assertEqual(json.loads(model)['tasks'][0]['detail'], '原话\r\n条件\r例外')
         refs = {r['observation']: r for r in page['references']}
         self.assertEqual(refs[f'requirement-{req}@v1']['status'], 409)
         self.assertEqual(self.get(refs[f'requirement-{req}@v2']['url'])[:2], (200, source.read_bytes()))
         _, raw, _ = self.get('/api/document-texts?scope=all')
         row = next(r for r in json.loads(raw)['records'] if r['path'] == page['path'])
         self.assertIn('首次提交可撤回', row['text'])
-        self.write(page['path'], html.decode().replace('首次提交可撤回', '失配文字'))
+        old_page = html.decode().replace('。离线链接打开当前位置的文件，请核对登记摘要；项目阅读器会自动核对原件。', '')
+        self.write(page['path'], old_page.replace('\r\n', '\n').replace('\r', '\n'))
+        self.assertEqual(next(p for p in self.catalog()['task_pages'] if p['path'] == page['path'])['sync'], 'rendered')
+        self.write(page['path'], old_page.replace('首次提交可撤回', '失配文字'))
         self.assertEqual(next(p for p in self.catalog()['task_pages'] if p['path'] == page['path'])['sync'], 'mismatch')
         self.entry.unlink()
         self.assertEqual(run_path(str(SCRIPT))['ReaderProject'](self.project).catalog()['entry'], page['path'])
@@ -776,7 +781,8 @@ class ReaderTest(unittest.TestCase):
         model['revision'] = 288
         tools['validate'](model)
         model_path.write_bytes(json.dumps(model, ensure_ascii=False).encode())
-        html_path.write_bytes(tools['renderer']()(model).encode())
+        render = run_path(str(SCRIPT.with_name('project_view.py')))['render']
+        html_path.write_bytes(render(model).encode())
         self.assertGreater(min(html_path.stat().st_size, model_path.stat().st_size), 2 * 1024 * 1024)
         self.task_pair()
         self.entry.unlink()
@@ -808,14 +814,14 @@ class ReaderTest(unittest.TestCase):
     def test_new_panorama_searches_business_content_and_detects_changed_visible_text(self):
         tools = run_path(str(SCRIPT.with_name('panorama.py')))
         model = tools['make_model']({
-            'id': 'order', 'title': '订单审核', 'goal': '确认审核结果', 'raw_request': '审核后展示凭据',
+            'id': 'order', 'title': '订单审核', 'goal': '确认审核结果', 'raw_request': '审核后展示凭据\r\n条件\r例外',
             'source': '原始需求', 'features': [{'id': 'review', 'title': '总部审核'}],
             'records': [{'id': 'v1', 'kind': 'verification', 'title': '保存回读', 'detail': '看到凭据',
                          'features': ['review'], 'actual': '保存后重新查询显示豁免原因'}]})
         self.write('.requirements/active/order/model.json', json.dumps(model, ensure_ascii=False))
         original = tools['render'](model)
         page_path = '.requirements/active/order/handbook.html'
-        html = self.write(page_path, original.replace('\n', '\r\n'))
+        html = self.write(page_path, tools['page_text'](original).replace('\n', '\r\n'))
         self.entry.write_text('# 业务入口\n[审核](../../' + page_path + ')\n', encoding='utf-8')
         for source, synced in ((None, True), (original.replace('<h1>订单审核</h1>', '<h1>旧订单</h1>'), False)):
             with self.subTest(synced=synced):

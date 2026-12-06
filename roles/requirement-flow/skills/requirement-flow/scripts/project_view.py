@@ -50,11 +50,13 @@ def citations(model):
                 yield citation(version, f'{kind}-{item["id"]}@v{version["revision"]}')
 
 
-def origin(item, key):
+def origin(item, key, offline_notice):
     value, href, _, binding = citation(item, key)
     link = (f'<a href="{escape(href)}" rel="noreferrer">{escape(value)}</a>' if href else escape(value))
     if binding["status"] == "bound":
         note = f'登记时 SHA-256 <code>{escape(binding["sha256"])}</code>'
+        if offline_notice:
+            note += '。离线链接打开当前位置的文件，请核对登记摘要；项目阅读器会自动核对原件。'
     else:
         note = escape(_panorama()["UNBOUND"][binding["status"]])
     return f'<p class="source">来源 · {link}<br>{note}</p>'
@@ -69,7 +71,13 @@ def related(title, links):
             if links else "")
 
 
-def render(model):
+def published_pages(model):
+    yield render(model)
+    # Early project-panorama/1 pages printed the digest without an offline instruction.
+    yield render(model, offline_notice=False)
+
+
+def render(model, *, offline_notice=True):
     """Call after model validation. Return deterministic HTML without third-party assets."""
     names = {kind: {item["id"]: item for item in model[group]}
              for group, kind in (("requirements", "requirement"), ("features", "feature"))}
@@ -90,7 +98,7 @@ def render(model):
     def task_card(task):
         key = "task-" + task["id"]
         parts = [f'<article id="{escape(key)}"><h3>{escape(task["title"])}</h3>',
-                 f'<p>{escape(task["detail"])}</p>{origin(task, key)}']
+                 f'<p>{escape(task["detail"])}</p>{origin(task, key, offline_notice)}']
         for context in task["contexts"]:
             number = context["revision"]
             anchor = f"{key}@context-{number}"
@@ -119,7 +127,7 @@ def render(model):
                                                    f'工作依据 {result["context"]}')]))
             else:
                 parts.append('<p class="muted">此结果未关联当时的工作依据。</p>')
-            parts.append(origin(result, result_key) + f'<small>{escape(result["recordedAt"])}</small></section>')
+            parts.append(origin(result, result_key, offline_notice) + f'<small>{escape(result["recordedAt"])}</small></section>')
         parts.append(f'<footer>开卡于 {escape(task["recordedAt"])}</footer></article>')
         return ''.join(parts)
 
@@ -142,7 +150,7 @@ def render(model):
                 parts.append(f'<p><strong>环境</strong> · {escape(ver["environment"])}<br>'
                              f'<strong>角色</strong> · {escape(ver["role"])}<br>'
                              f'<strong>基线</strong> · {escape(ver["baseline"])}</p>')
-            parts.append(f'<p>{escape(ver["detail"])}</p>{origin(ver, anchor)}')
+            parts.append(f'<p>{escape(ver["detail"])}</p>{origin(ver, anchor, offline_notice)}')
             if not feature:
                 parts.append(related("涉及功能", [jump("feature-" + fid, names["feature"][fid]["title"])
                                                    for fid in ver["features"]]))

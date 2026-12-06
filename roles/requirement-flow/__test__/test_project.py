@@ -1,7 +1,9 @@
 import concurrent.futures
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
+from runpy import run_path
 import subprocess
 import sys
 import tempfile
@@ -30,6 +32,54 @@ class ProjectTests(unittest.TestCase):
 
     def model(self):
         return json.loads((self.card / "model.json").read_text(encoding="utf8"))
+
+    def test_resume_preserves_original_mixed_newlines_across_checkout(self):
+        text = "门店原话\r\n收银说明\r业务异常\n待确认"
+        task = self.cmd("open", "--title", "多行描述", "--source", "本次对话", "--detail", text)["id"]
+        page = self.card / "handbook.html"
+        before = (self.card / "model.json").read_bytes()
+        self.assertEqual(self.cmd("resume", task)["task"]["detail"], text)
+        for newline in (b"\r\n", b"\n", b"\r"):
+            html = page.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+            page.write_bytes(html.replace(b"\n", newline))
+            self.cmd("check")
+            self.assertEqual(self.cmd("resume", task)["task"]["detail"], text)
+        self.assertEqual((self.card / "model.json").read_bytes(), before)
+
+    def test_redirected_legacy_codepage_returns_lossless_json_after_a_single_open(self):
+        root = self.root / "中文项目"
+        root.mkdir()
+        env = {**os.environ, "PYTHONIOENCODING": "cp1252:strict"}
+        command = [sys.executable, "-B", str(SCRIPT), "--project", str(root)]
+        created = subprocess.run([*command, "open", "--title", "核对🧪", "--source", "本次对话"],
+                                 env=env, capture_output=True)
+        self.assertEqual(created.returncode, 0, created.stderr)
+        receipt = json.loads(created.stdout.decode("cp1252"))
+        model = json.loads(Path(receipt["model"]).read_text(encoding="utf8"))
+        self.assertEqual([(x["id"], x["title"]) for x in model["tasks"]], [(receipt["id"], "核对🧪")])
+        resume = subprocess.run([*command, "resume", receipt["id"]], env=env, capture_output=True)
+        self.assertEqual(resume.returncode, 0, resume.stderr)
+        self.assertEqual(json.loads(resume.stdout.decode("cp1252"))["task"]["title"], "核对🧪")
+        missing = subprocess.run([*command, "resume", "不存在"], env=env, capture_output=True)
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("旧卡", missing.stderr.decode("unicode-escape"))
+
+    def test_existing_offline_handbook_stays_readable_until_next_publication(self):
+        (self.root / "rule.txt").write_text("原始条款", encoding="utf8")
+        task = self.cmd("open", "--title", "阅读", "--source", "rule.txt")["id"]
+        model = self.model()
+        page = self.card / "handbook.html"
+        current = page.read_bytes()
+        previous = run_path(str(SCRIPT.with_name("project_view.py")))["render"](model, offline_notice=False).encode()
+        self.assertNotEqual(previous, current)
+        page.write_bytes(previous)
+        self.assertEqual(self.cmd("resume", task)["task"]["source"], "rule.txt")
+        self.cmd("check")
+        self.assertEqual(page.read_bytes(), previous)
+        page.write_bytes(previous + b"X")
+        self.cmd("resume", task, error="不一致")
+        self.cmd("repair", "--revision", "1")
+        self.assertEqual(page.read_bytes(), current)
 
     def test_product_iteration_keeps_work_context_and_scoped_evidence(self):
         old = self.root / ".requirements/active/legacy"

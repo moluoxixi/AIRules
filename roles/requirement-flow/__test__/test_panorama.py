@@ -91,6 +91,33 @@ class PanoramaTests(unittest.TestCase):
     def page(self):
         return (self.card / "handbook.html").read_text(encoding="utf-8")
 
+    def test_source_line_endings_survive_publish_check_update_and_repair(self):
+        text = "原始要求\r\n角色 A\r角色 B\n可读回"
+        self.form["raw_request"] = text
+        self.create()
+        page = self.card / "handbook.html"
+        self.run_cli("check")
+        published = page.read_bytes()
+        self.assertIn(text.encode(), published)
+        for newline in (b"\r\n", b"\n", b"\r"):
+            html = published.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+            page.write_bytes(html.replace(b"\n", newline))
+            self.run_cli("check")
+        self.form["next"] = ["核对此次回读"]
+        self.update(1)
+        self.run_cli("repair", "--revision", 2)
+        self.run_cli("check")
+        self.assertEqual(self.model()["work"]["raw_request"], text)
+
+    def test_create_prints_a_receipt_for_unencodable_card_paths(self):
+        self.card = self.root / "中文目录"
+        self.write_draft()
+        run = subprocess.run([sys.executable, "-B", str(SCRIPT), "create", str(self.card), "--input", str(self.draft)],
+                             env={**os.environ, "PYTHONIOENCODING": "cp1252:strict"}, capture_output=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("md-review v1", run.stdout.decode("cp1252"))
+        self.run_cli("check")
+
     def test_cli_offline_projection_and_existing_links(self):
         self.form["goal"] += ' </script><img src=x onerror=alert(1)> & @@HASH@@'
         self.create()

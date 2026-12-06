@@ -22,8 +22,8 @@ GROUP = {"requirement": "requirements", "feature": "features", "task": "tasks"}
 
 
 @lru_cache(maxsize=1)
-def renderer():
-    return run_path(str(HERE / "project_view.py"))["render"]
+def view():
+    return run_path(str(HERE / "project_view.py"))
 
 
 def now():
@@ -251,7 +251,8 @@ def check_projection(page, model):
         actual = page.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as error:
         raise ValueError(f"无法读取全景图 {page}；{recovery}") from error
-    require(actual == renderer()(model), "全景图与模型不一致；" + recovery)
+    require(any(actual == common["page_text"](candidate) for candidate in view()["published_pages"](model)),
+            "全景图与模型不一致；" + recovery)
 
 
 def execute(args):
@@ -283,7 +284,7 @@ def execute(args):
             validate(model)
             if args.command == "repair":
                 require(args.revision == model["revision"], "项目修订冲突")
-                common["atomic"](page_path, renderer()(model).encode())
+                common["atomic"](page_path, view()["render"](model).encode())
                 return {**paths, "projectRevision": model["revision"]}
             check_projection(page_path, model)
         else:
@@ -295,7 +296,7 @@ def execute(args):
         if common["canonical"](model) != previous:
             model["revision"] += 1
             validate(model)
-            page = renderer()(model).encode()
+            page = view()["render"](model).encode()
             data = (json.dumps(model, ensure_ascii=False, indent=2) + "\n").encode()
             # JSON commits the change. A stopped process can regenerate either interrupted page from it.
             if exists:
@@ -365,10 +366,16 @@ def cli():
 def main(argv=None):
     args = cli().parse_args(argv)
     try:
-        print(json.dumps(execute(args), ensure_ascii=False, indent=2))
+        receipt = execute(args)
+        output = json.dumps(receipt, ensure_ascii=False, indent=2)
+        try:
+            output.encode(sys.stdout.encoding or "utf-8")
+        except UnicodeEncodeError:
+            output = json.dumps(receipt, ensure_ascii=True, indent=2)
+        print(output)
         return 0
     except (OSError, ValueError) as error:
-        print(str(error), file=sys.stderr)
+        common["print_message"](str(error), sys.stderr)
         return 1
 
 

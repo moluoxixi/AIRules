@@ -36,6 +36,16 @@ def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
+def page_text(value):
+    """HTML interprets CRLF, CR and LF as one newline; business JSON retains its original bytes."""
+    return value.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def print_message(message, stream):
+    encoding = stream.encoding or "utf-8"
+    print(message.encode(encoding, errors="backslashreplace").decode(encoding), file=stream)
+
+
 def parse_json(text):
     def unique(pairs):
         value = {}
@@ -549,7 +559,7 @@ def safe_pair(card):
 
 
 def check_page(path, model):
-    require(path.read_text(encoding="utf-8") == render(model),
+    require(path.read_text(encoding="utf-8") == page_text(render(model)),
             "handbook.html 与当前模型生成的页面不一致；核对原件后可用 repair 重新生成")
 
 
@@ -620,10 +630,10 @@ def main(argv=None):
     try:
         model = publish(args.command, args.card, getattr(args, "input", None), getattr(args, "revision", None),
                         getattr(args, "project", None))
-        print(f'{model["work"]["id"]} v{model["work"]["revision"]} · {args.card}')
+        print_message(f'{model["work"]["id"]} v{model["work"]["revision"]} · {args.card}', sys.stdout)
         return 0
     except (OSError, ValueError) as error:
-        print(str(error), file=sys.stderr)
+        print_message(str(error), sys.stderr)
         return 1
 
 

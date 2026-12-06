@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "skills/requirement-flow/scripts/feature_scan.py"
@@ -128,6 +129,47 @@ class FeatureScanTest(unittest.TestCase):
             self.skipTest("directory symlinks unavailable")
         self.assertNotEqual(self.run_scan("--scope", "redirect/router.ts").returncode, 0)
         self.assertEqual(self.scan()["scannedFiles"], 1)
+
+    def test_disk_spelling_and_canonical_git_name(self):
+        tracked = self.write("routes/Order.ts", 'const route = {path: "/orders"};')
+        accented = self.write("routes/café.ts", 'const route = {path: "/cafe"};')
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(self.root), "-c", "user.name=Test",
+                                            "-c", "user.email=test@example.org", "-c", "commit.gpgSign=false",
+                                            *args], stderr=subprocess.DEVNULL)
+        git("init", "-q")
+        git("add", ".")
+        git("commit", "-qm", "original files")
+        lower = tracked.with_name("order.ts")
+        decomposed = accented.with_name(unicodedata.normalize("NFD", accented.name))
+        tracked_before = {os.fsdecode(name) for name in git("ls-files", "-z").split(b"\0") if name}
+        if lower.exists():
+            tracked.rename(lower)
+            self.assertEqual(git("status", "--porcelain"), b"")
+        else:
+            lower.write_text('const route = {path: "/another"};', encoding="utf-8")
+        if not decomposed.exists():
+            decomposed.write_text('const route = {path: "/other-cafe"};', encoding="utf-8")
+        for path, flags in [(lower, []), (decomposed, ["--summary"])]:
+            relative = path.relative_to(self.root).as_posix()
+            data = self.scan("--scope", relative, *flags)
+            self.assertFalse(data["incomplete"])
+            self.assertEqual(len(data["candidates"]), 1)
+            entry = data["candidates"][0]
+            self.assertEqual(entry["path"], relative)
+            if path.samefile(tracked if path == lower else accented):
+                self.assertEqual(entry["sourceState"], "tracked")
+                self.assertIn(entry.get("gitPath", relative), tracked_before)
+            else:
+                self.assertEqual(entry["sourceState"], "untracked")
+                self.assertNotIn("gitPath", entry)
+
+    def test_chinese_summary_with_legacy_output_encoding(self):
+        self.write("routes/陈列.ts", 'const path = "/审核";')
+        result = subprocess.run([sys.executable, "-B", str(SCRIPT), "--project", str(self.root), "--summary"],
+                                env={**os.environ, "PYTHONIOENCODING": "cp1252:strict"}, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["candidates"][0]["entry"], "/审核")
 
 
 if __name__ == "__main__":
