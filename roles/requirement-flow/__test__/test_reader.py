@@ -2114,8 +2114,10 @@ class ReaderServerTest(unittest.TestCase):
 
             # Emulate a directory replaced by a Windows junction between reads.
             reparse = Mock(st_mode=folder.stat().st_mode, st_file_attributes=0x400)
+            # Hosted Windows runners may give tempfile an 8.3 spelling of the same directory.
+            folder_names = {folder, folder.resolve(strict=True)}
             original_lstat = Path.lstat
-            with patch.object(Path, 'lstat', lambda path: reparse if path == folder else original_lstat(path)):
+            with patch.object(Path, 'lstat', lambda path: reparse if path in folder_names else original_lstat(path)):
                 with self.assertRaisesRegex(reader['ReaderError'], '链接路径') as blocked:
                     reader['text_file'](root, 'sources/note.md')
                 self.assertEqual(blocked.exception.status, 403)
