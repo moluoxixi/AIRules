@@ -1,4 +1,4 @@
 interface:
-  display_name: 业务与交付上下文
-  short_description: 理解业务规则与变更影响，用同源全景图核对交付并接续工作
-  default_prompt: 使用 $requirement-flow 梳理受影响业务、当前变更和验证依据，在已有全景图中定位决定、实测结果与下一步。
+  display_name: 业务全景图
+  short_description: 从任务、产品需求与产品功能查看系统现状、迭代影响和交付证据
+  default_prompt: 使用 $requirement-flow 盘点这个模块已有的功能，核对需求变更与任务当时的证据。

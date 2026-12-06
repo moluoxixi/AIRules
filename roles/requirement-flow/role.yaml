@@ -1,9 +1,9 @@
 schema_version: 2
 role_id: requirement-flow
-role_version: 0.16.1
+role_version: 0.17.0
 status: experimental
 canonical_root: roles/requirement-flow
-description: Business understanding, same-source requirement panoramas, resumable context and reviewable evidence alongside Ponytail full.
+description: Project panoramas for tasks, product requirements and product features, with optional task cards and reviewable evidence.
 extends_roles: []
 provides:
   capabilities: []

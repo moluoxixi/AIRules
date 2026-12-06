@@ -36,7 +36,7 @@ VITEST_FILES = [
 ]
 PYTHON_SUITES = [
     ("test_evidence.py", 28), ("test_panorama.py", 15), ("test_second_projects.py", 6),
-    ("test_reader.py", 99), ("test_ponytail.py", 22),
+    ("test_project.py", 4), ("test_feature_scan.py", 3), ("test_reader.py", 100), ("test_ponytail.py", 22),
     ("test_workflow_conflicts.py", 31),
 ]
 
@@ -168,7 +168,7 @@ def sha256(path):
 def source_inputs():
     """Fingerprint shipped assets, existing tests, harness and dependency inputs."""
     result = {}
-    for directory in (REPO / "roles/requirement-flow/skills/requirement-flow",
+    for directory in (REPO / "roles/requirement-flow/skills",
                       ORIGINAL, REPO / "scripts/lib"):
         for path in sorted(directory.rglob("*")):
             if path.is_file() and not {"__pycache__", "node_modules", ".git"}.intersection(path.parts):

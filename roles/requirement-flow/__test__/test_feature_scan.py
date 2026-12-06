@@ -1,0 +1,98 @@
+from pathlib import Path
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "skills/requirement-flow/scripts/feature_scan.py"
+
+
+class FeatureScanTest(unittest.TestCase):
+    def setUp(self):
+        workspace = tempfile.TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.root = Path(workspace.name)
+
+    def write(self, name, content):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def run_scan(self, *args):
+        return subprocess.run([sys.executable, "-B", str(SCRIPT), "--project", str(self.root), *args],
+                              capture_output=True, text=True)
+
+    def scan(self, *args):
+        result = self.run_scan(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_worktree_evidence_across_repos_and_scopes(self):
+        ui = self.write("ui/src/router.ts", 'const path = "old";\n')
+        self.write("api/Handler.java", '@PostMapping("/submit")\npublic class SubmitJobHandler {}\n')
+        for repo in ("ui", "api"):
+            cwd = self.root / repo
+            subprocess.run(["git", "init", "-q"], cwd=cwd, check=True)
+            subprocess.run(["git", "add", "."], cwd=cwd, check=True)
+            subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.org",
+                            "-c", "commit.gpgSign=false", "commit", "-qm", "fixture"], cwd=cwd, check=True)
+        ui.write_text('const route = {path: "/orders", resCode: "store"};\n'
+                      'const reply = await request(\n  "/submit", {token: "do-not-print"});\n', encoding="utf-8")
+        self.write("ui/node_modules/pkg/router.ts", 'const path = "/unrelated";')
+        self.write("ui/src/router.test.ts", 'const path = "/example";')
+        self.write("ui/.codegraph/codegraph.db", "fixture for existence only")
+        (self.root / "api/.codegraph").mkdir()
+        result = self.scan("--scope", "ui", "--scope", "ui/src", "--scope", "api")
+        self.assertEqual(result["scannedFiles"], 2)
+        self.assertEqual(result["countsByKind"], {"api-call": 1, "background": 1, "http": 1, "menu": 1, "route": 1})
+        self.assertTrue(result["repositories"]["ui"]["dirty"])
+        self.assertFalse(result["repositories"]["api"]["dirty"])
+        for repo in ("ui", "api"):
+            self.assertEqual(len(result["repositories"][repo]["head"]), 40)
+        client = next(item for item in result["candidates"] if item["kind"] == "api-call")
+        self.assertEqual((client["path"], client["line"], client["repository"]), ("ui/src/router.ts", 3, "ui"))
+        self.assertEqual(len(client["utf8TextSha256"]), 64)
+        self.assertNotIn("do-not-print", json.dumps(result))
+        index = result["repositories"]["ui"]["codegraph"]
+        self.assertEqual(index["indexHint"], "database-present")
+        self.assertEqual(index["projectPath"], str((self.root / "ui").resolve()))
+        self.assertEqual(index["queries"], ["src/router.ts"])
+        self.assertEqual(result["repositories"]["api"]["codegraph"]["indexHint"], "directory-only")
+        summary = self.scan("--scope", "ui", "--scope", "api", "--summary", "--limit", "2")
+        self.assertEqual({c["repository"] for c in summary["candidates"]}, {"ui", "api"})
+        self.assertEqual(summary["repositories"]["ui"]["countsByKind"], {"api-call": 1, "menu": 1, "route": 1})
+        self.assertEqual(summary["omittedCandidates"], 3)
+        self.assertEqual(summary["repositories"]["ui"]["codegraph"], index)
+        self.assertNotIn("utf8TextSha256", summary["candidates"][0])
+
+    def test_filters_and_budget_show_omissions(self):
+        for i in range(3):
+            self.write(f"routes/{i}.ts", 'const a = { path: "/withdraw" }, b = { path: "/other" };')
+        report = self.scan("--match", "WITHDRAW", "--limit", "1", "--max-files", "2")
+        self.assertEqual(len(report["candidates"]), 1)
+        self.assertEqual(report["omittedCandidates"], 1)
+        self.assertEqual(report["matchedCandidates"], 2)
+        self.assertTrue(report["fileBudgetReached"])
+        self.assertIsNone(report["repositories"]["."]["dirty"])
+        self.assertEqual(report["repositories"]["."]["codegraph"]["indexHint"], "absent")
+        self.assertFalse(self.scan("--scope", "routes/0.ts")["incomplete"])
+
+    def test_project_boundary_and_input_errors(self):
+        self.assertNotEqual(self.run_scan("--scope", "../escape").returncode, 0)
+        self.assertNotEqual(self.run_scan("--scope", "missing").returncode, 0)
+        self.assertNotEqual(self.run_scan("--max-files", "0").returncode, 0)
+        self.write("real/router.ts", 'const path = "/actual";')
+        link = self.root / "redirect"
+        try:
+            os.symlink(self.root / "real", link, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("directory symlinks unavailable")
+        self.assertNotEqual(self.run_scan("--scope", "redirect/router.ts").returncode, 0)
+        self.assertEqual(self.scan()["scannedFiles"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -11,7 +11,7 @@ python3 <技能目录>/scripts/reader.py --project /path/to/project \
   --entry docs/business/index.md --port 8765
 ```
 
-省略 `--entry` 可发现项目中的 `.requirements/active/` 全景图；有现成导览可用 `--entry path/to/spec.md`。默认还会查找 `docs/changes/`。使用 `--tasks` 指定其他目录或配对文件。打开终端打印的本机 URL，使用后关闭服务。
+省略 `--entry` 时会发现项目的 `.requirements/panorama/` 和 `.requirements/active/`。目录内的「任务」「产品需求」「产品功能」可跳到项目全景图相应位置，按任务固定版本回溯，或查看指定环境和角色最近一次功能观察。有现成导览可用 `--entry path/to/spec.md`。默认还会查找 `docs/changes/`。使用 `--tasks` 指定其他目录或配对文件。打开终端打印的本机 URL，使用后关闭服务。
 
 当前需求可以引用 `.requirements/archive/` 内同一标识的历史卡。阅读器保留原图与 AI 记录的链接，在目录和详情标明「已归档」。多个当前入口使用同一标识时会列出候选路径，供接手者核对。
 

@@ -28,6 +28,7 @@ MAX_BYTES = 2 * 1024 * 1024
 MAX_DOCUMENTS = 500
 MARKDOWN = {'.md', '.markdown'}
 TASK_FILES = {'handbook.html', 'model.json'}
+PROJECT_PAGE = '.requirements/panorama/handbook.html'
 SYNC_NOTES = {
     'rendered': '已确认完整页面与当前 AI 记录重新生成的页面一致。',
     'embedded': '已核对旧图页内嵌模型与当前 AI 记录一致。',
@@ -175,8 +176,7 @@ def requirement_bucket(root, path):
     return None
 
 
-def panorama_references(root, page, work, sources, discover_pair):
-    references = []
+def card_citations(work):
     tools = panorama_tools()
     values = {(work['source'], None): None}
     for record in work.get('records', []):
@@ -184,12 +184,18 @@ def panorama_references(root, page, work, sources, discover_pair):
         for value in record.get('sources', []):
             values[value, observation['id'] if observation else None] = observation
     for (value, observation_id), observation in values.items():
-        item = {'label': value}
-        href = tools['reference_href'](value)
         if observation:
-            item['observation'] = observation_id
-            item['binding'] = tools['source_binding'](observation, value)
-            href = tools['observation_href'](observation, value)
+            yield value, tools['observation_href'](observation, value), observation_id, tools['source_binding'](observation, value)
+        else:
+            yield value, tools['reference_href'](value), None, None
+
+
+def panorama_references(root, page, citations, sources, discover_pair):
+    references = []
+    for value, href, observation, binding in citations:
+        item = {'label': value}
+        if observation:
+            item.update(observation=observation, binding=binding)
         if href is None:
             item['kind'] = 'text'
             references.append(item)
@@ -205,7 +211,6 @@ def panorama_references(root, page, work, sources, discover_pair):
             if kind != 'external' and name not in sources:
                 sources[name] = source_info(root, name)
             if observation and kind != 'external':
-                binding = item['binding']
                 if binding['status'] == 'bound':
                     if sources[name]['sha256'] != binding['sha256']:
                         raise ReaderError('观察原件已变更：当前文件与记录中的 SHA-256 不一致。', 409)
@@ -391,6 +396,11 @@ def panorama_tools():
     return run_path(str(Path(__file__).with_name('panorama.py')))
 
 
+@lru_cache(maxsize=2)
+def project_tools(script):
+    return run_path(str(Path(__file__).with_name(script)))
+
+
 def business_search_text(work):
     def words(value):
         if isinstance(value, str):
@@ -417,6 +427,18 @@ def handbook_probe(root, name, handbooks, known_tasks):
                 model = panorama_tools()['parse_json'](model_data)
             except (ValueError, RecursionError) as error:
                 probe['model_error'] = ('任务 AI 记录不是有效 JSON：' + model_path + ' · ' + str(error), 422)
+                return probe
+            if isinstance(model, dict) and model.get('schema') == 'project-panorama/1':
+                probe['kind'] = 'task-page'
+                try:
+                    project_tools('project.py')['validate'](model)
+                    rendered = project_tools('project_view.py')['render'](model)
+                except (ValueError, RecursionError) as error:
+                    probe['model_error'] = ('项目全景记录无效：' + model_path + ' · ' + str(error), 422)
+                    return probe
+                probe.update(work={'title': '项目全景图', 'revision': model['revision']}, model=model,
+                             format=model['schema'], model_digest=model_digest(model),
+                             expected_page=hashlib.sha256(rendered.encode()).hexdigest())
                 return probe
             protocol = model.get('protocol') if isinstance(model, dict) else None
             publication = protocol.get('publication') if isinstance(protocol, dict) else None
@@ -461,6 +483,7 @@ def read_handbook(root, name, probe):
             probe.update(sha256=hashlib.sha256(data).hexdigest(), declaration=declaration.values)
             if declaration.embedded:
                 probe['embedded'] = declaration.embedded
+            if declaration.values or declaration.embedded:
                 probe['page_lf_sha256'] = (hashlib.sha256(data.replace(b'\r\n', b'\n')).hexdigest()
                                            if b'\r\n' in data else probe['sha256'])
         except (OSError, ReaderError) as error:
@@ -474,10 +497,13 @@ class ReaderProject:
         if not self.root.is_dir():
             raise ReaderError('项目根必须是目录')
         if entry is None:
-            entry = next((name for name in ('docs/business/index.md', '.requirements/rules/index.md')
-                          if local_path(self.root, name).is_file()), None)
-            if not entry and not tasks and not local_path(self.root, '.requirements/active').is_dir():
-                raise ReaderError('未找到业务入口或 .requirements/active；可用 --entry 指定业务 Markdown 或全景图。', 404)
+            entries = ['docs/business/index.md', '.requirements/rules/index.md']
+            if tasks is None:
+                entries.append(PROJECT_PAGE)
+            entry = next((name for name in entries if local_path(self.root, name).is_file()), None)
+            if (not entry and not tasks and not local_path(self.root, '.requirements/active').is_dir()
+                    and not local_path(self.root, '.requirements/panorama').is_dir()):
+                raise ReaderError('未找到业务入口或 .requirements 下的全景图；可用 --entry 指定业务 Markdown 或全景图。', 404)
         self.entry = self.relative(entry) if entry else None
         self.start_page = None
         if self.entry:
@@ -542,7 +568,7 @@ class ReaderProject:
         return {'path': page_path, 'id': work.get('id'), 'title': title,
                 'sha256': probe['sha256'], 'model_path': model_path,
                 'model_sha256': probe['model_sha256'], 'revision': work.get('revision'),
-                'format': 'panorama/1' if 'model' in probe else None,
+                'format': probe.get('format', 'panorama/1' if 'model' in probe else None),
                 'sync': sync, 'sync_note': SYNC_NOTES[sync],
                 'synchronized': sync in ('rendered', 'embedded'), 'backlinks': []}
 
@@ -605,7 +631,9 @@ class ReaderProject:
                 task_pages[page_path] = page
                 model = handbooks[page_path].get('model')
                 if model and page.get('synchronized'):
-                    pending_references.append((page, model['work']))
+                    citations = (project_tools('project_view.py')['citations'](model) if page['format'] == 'project-panorama/1'
+                                 else card_citations(model['work']))
+                    pending_references.append((page, citations))
                 with self.metadata_lock:
                     self.confirmed_tasks.add(page_path)
                 for path, checksum in [(page['path'], page['sha256']),
@@ -614,7 +642,7 @@ class ReaderProject:
             return task_pages[page_path]
         tasks = list(self.tasks or [])
         if self.tasks is None:
-            for name in ('docs/changes', '.requirements/active'):
+            for name in ('docs/changes', '.requirements/active', '.requirements/panorama'):
                 try:
                     if local_path(self.root, name).is_dir():
                         tasks.append(name)
@@ -629,6 +657,10 @@ class ReaderProject:
                     raise ReaderError('任务入口不存在：' + name, 404)
                 if path.is_file() and path.suffix.lower() not in MARKDOWN and path.name not in TASK_FILES:
                     raise ReaderError('任务文件必须是 Markdown、handbook.html 或 model.json：' + name)
+                if self.tasks is None and name == '.requirements/panorama':
+                    explicit_pages.add(PROJECT_PAGE)
+                    known_tasks.add(PROJECT_PAGE)
+                    continue
                 if self.tasks is None and name == '.requirements/active':
                     for child in path.iterdir():
                         try:
@@ -812,8 +844,8 @@ class ReaderProject:
             return False
 
         while pending_references:
-            page, work = pending_references.pop()
-            page['references'] = panorama_references(self.root, page, work, sources, discover_pair)
+            page, citations = pending_references.pop()
+            page['references'] = panorama_references(self.root, page, citations, sources, discover_pair)
         by_id = {}
         for page in task_pages.values():
             bucket = requirement_bucket(self.root, page['path'])
@@ -998,7 +1030,8 @@ class ReaderProject:
                     row = {'kind': 'task-page', 'path': page['path'], 'sha256': page['sha256'],
                            'model_sha256': page['model_sha256']}
                     if scope == 'all' and page.get('sync') == 'rendered':
-                        row['text'] = business_search_text(json.loads(data)['work'])
+                        model = json.loads(data)
+                        row['text'] = business_search_text(model.get('work', model))
                     yield row
                 except (OSError, ReaderError) as error:
                     yield {'kind': 'task-page', 'path': page['path'], 'error': str(error),

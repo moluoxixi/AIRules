@@ -153,7 +153,7 @@ function snapshot(root: string): Record<string, string> {
   return files
 }
 
-it('projects one Codex skill and updates it without changing project documentation or instructions', async () => {
+it('projects both Codex skills and updates them without changing project documentation or instructions', async () => {
   const sandbox = mkdtempSync(path.join(os.tmpdir(), 'airules-flow-role-'))
   try {
     const homeDir = path.join(sandbox, 'distribution')
@@ -183,7 +183,7 @@ it('projects one Codex skill and updates it without changing project documentati
     const installPaths = { ...getDefaultInstallPaths(userHome), moluoHome: homeDir }
     async function projectRole() {
       const inventory = await rebuildVendorAssets({ homeDir, role, manifestPath, manifest })
-      expect(inventory.skills).toEqual([role])
+      expect(inventory.skills).toEqual([role, 'requirement-task'])
       ensureInstallRoot(installPaths)
       ensureGlobalSkillLink(installPaths)
       expect(await verifyGlobalAgentSkills(homeDir, userHome)).toBe(true)
@@ -191,10 +191,13 @@ it('projects one Codex skill and updates it without changing project documentati
       expect(await verifyHost('codex', homeDir, userHome, role)).toBe(true)
     }
     await projectRole()
-    expect(readdirSync(path.join(userHome, '.agents', 'skills'))).toEqual([role])
+    expect(readdirSync(path.join(userHome, '.agents', 'skills')).sort()).toEqual([role, 'requirement-task'])
+    const taskSkill = path.join('skills', 'requirement-task')
+    expect(snapshot(path.join(userHome, '.agents', taskSkill))).toEqual(snapshot(path.join(checkout, taskSkill)))
     const assets = [
       'SKILL.md',
       path.join('scripts', 'evidence.py'),
+      ...['project.py', 'project_view.py', 'feature_scan.py'].map(name => path.join('scripts', name)),
       path.join('scripts', 'panorama.py'),
       path.join('scripts', 'panorama.html'),
       path.join('scripts', 'ponytail.py'),
@@ -204,7 +207,7 @@ it('projects one Codex skill and updates it without changing project documentati
       path.join('reader', 'metadata.mjs'),
       ...['ink-landscape-light.jpg', 'ink-landscape-dark.jpg'].map(name => path.join('reader', 'assets', name)),
       ...['reader.js', 'reader.css', 'search.js', 'vendor/marked.umd.js', 'vendor/purify.min.js', 'vendor/mermaid.tiny.js', 'vendor/minisearch.umd.js', 'vendor/parse5.cjs'].map(name => path.join('reader', 'assets', name)),
-      ...['business', 'work', 'verification', 'reader', 'workflow-conflicts'].map(name => path.join('references', `${name}.md`)),
+      ...['project', 'business', 'work', 'verification', 'reader', 'workflow-conflicts'].map(name => path.join('references', `${name}.md`)),
     ]
     for (const relative of assets) {
       expect(readFileSync(path.join(userHome, skill, relative))).toEqual(readFileSync(path.join(checkout, 'skills', role, relative)))
@@ -226,7 +229,7 @@ it('projects one Codex skill and updates it without changing project documentati
   }
 }, 60_000)
 
-it.each(['test_evidence.py', 'test_panorama.py', 'test_second_projects.py', 'test_reader.py', 'test_ponytail.py', 'test_workflow_conflicts.py'])('runs the role regressions in %s', (name) => {
+it.each(['test_project.py', 'test_feature_scan.py', 'test_evidence.py', 'test_panorama.py', 'test_second_projects.py', 'test_reader.py', 'test_ponytail.py', 'test_workflow_conflicts.py'])('runs the role regressions in %s', (name) => {
   expect(existsSync(path.join(tests, name))).toBe(true)
   const py = python()
   // The 651-task reader fixture's Windows temporary-tree cleanup can exceed

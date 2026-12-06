@@ -723,6 +723,46 @@ class ReaderTest(unittest.TestCase):
                 self.assertEqual(catalog['entry'], page['path'] if entry else None)
                 self.assertFalse(self.entry.exists())
 
+    def test_project_panorama_serves_pinned_relations_and_sources_with_legacy_cards(self):
+        tools = run_path(str(SCRIPT.with_name('project.py')))
+        def publish(*command):
+            args = tools['cli']().parse_args(['--project', str(self.project), *command])
+            return tools['execute'](args)
+        source = self.write('spec/申请条款.md', '启用复核')
+        feat = publish('feature', '--title', '撤回', '--detail', '提交后允许撤回', '--source', '核对源码',
+                       '--environment', '分支', '--role', '门店', '--baseline', 'H5@123')['id']
+        req = publish('requirement', '--title', '撤回条件', '--detail', '审核前允许撤回',
+                      '--feature', feat, '--source', 'spec/申请条款.md')['id']
+        task = publish('open', '--title', '验证门店撤回', '--source', '对话原话',
+                       '--requirement', req + '@1', '--feature', feat + '@1')['id']
+        source.write_text('仅首次提交可撤回', encoding='utf-8')
+        publish('requirement', '--id', req, '--revision', '1', '--title', '撤回条件',
+                '--detail', '首次提交可撤回', '--source', 'spec/申请条款.md')
+        self.task_pair()
+        self.start_server(tasks=[])
+        catalog = self.catalog()
+        self.assertEqual(len(catalog['task_pages']), 2)
+        page = next(p for p in catalog['task_pages'] if p['format'] == 'project-panorama/1')
+        self.assertTrue(page['synchronized'])
+        status, html, _ = self.get(self.task_page_url(page))
+        self.assertEqual(status, 200)
+        self.assertIn(f'href="#requirement-{req}@v1"', html.decode())
+        self.assertIn(f'href="#task-{task}@context-1"', html.decode())
+        self.assertIn('审核前允许撤回', html.decode())
+        self.assertIn('首次提交可撤回', html.decode())
+        _, model, _ = self.get(urljoin(self.task_page_url(page), 'model.json'))
+        self.assertEqual(json.loads(model)['tasks'][0]['contexts'][0]['requirements'][0]['revision'], 1)
+        refs = {r['observation']: r for r in page['references']}
+        self.assertEqual(refs[f'requirement-{req}@v1']['status'], 409)
+        self.assertEqual(self.get(refs[f'requirement-{req}@v2']['url'])[:2], (200, source.read_bytes()))
+        _, raw, _ = self.get('/api/document-texts?scope=all')
+        row = next(r for r in json.loads(raw)['records'] if r['path'] == page['path'])
+        self.assertIn('首次提交可撤回', row['text'])
+        self.write(page['path'], html.decode().replace('首次提交可撤回', '失配文字'))
+        self.assertEqual(next(p for p in self.catalog()['task_pages'] if p['path'] == page['path'])['sync'], 'mismatch')
+        self.entry.unlink()
+        self.assertEqual(run_path(str(SCRIPT))['ReaderProject'](self.project).catalog()['entry'], page['path'])
+
     def test_new_panorama_searches_business_content_and_detects_changed_visible_text(self):
         tools = run_path(str(SCRIPT.with_name('panorama.py')))
         model = tools['make_model']({

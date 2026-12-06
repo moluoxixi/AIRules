@@ -23,11 +23,11 @@ python3 ~/.agents/skills/requirement-flow/scripts/ponytail.py setup --default fu
 airules verify requirement-flow --host codex
 ```
 
-RF 分发一个技能，Ponytail 通过官方插件机制单独安装、升级和切档。首次按提示完成原生 hooks 审查，再开新会话；专项能力按需调用。无需逐项目初始化，安装与运行验证的边界见角色说明。
+RF 分发 `requirement-task`（开卡与接续）和 `requirement-flow`（维护任务、产品需求、产品功能全景图），Ponytail 通过官方插件机制单独安装、升级和切档。首次按提示完成原生 hooks 审查，再开新会话；专项能力按需调用。无需逐项目初始化，安装与运行验证的边界见角色说明。
 
 ### 功能
 
-简单任务直接推进。需要持续理解和接手的需求，在同一结构化模型里关联业务目标、功能、决定、实现、实测和缺口。AI 读 `model.json`，人从同源生成的 `handbook.html` 查看需求全景图；项目已有规范、原型和回执作为来源链接。
+简单任务直接推进。项目全景图保存最新确认的需求口径、按环境核实的功能和每次任务采用的版本、实测与缺口。AI 读 `model.json`，人从同源生成的 `handbook.html` 查看需求全景图；项目已有规范、原型和回执作为来源链接。
 
 可选项目阅读器按业务或功能查找全景图，查看已有 Markdown 导览、原文及证据。命令采证工具保存原始输出与输入摘要，业务结论以具体断言和环境观察为依据。
 

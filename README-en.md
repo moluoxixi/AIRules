@@ -23,11 +23,11 @@ python3 ~/.agents/skills/requirement-flow/scripts/ponytail.py setup --default fu
 airules verify requirement-flow --host codex
 ```
 
-RF provides one skill. Ponytail is installed and updated through its official plugin mechanism, with full as the default and specialist capabilities used when needed. Review its native hooks when prompted, then open a fresh session. No project initialization is needed; the role guide distinguishes installation checks from runtime verification.
+RF provides two skills. `requirement-task` opens and resumes task cards. `requirement-flow` maintains a shared panorama of tasks, product requirements and product features. Ponytail is installed and updated through its official plugin mechanism, with full as the default and specialist capabilities used when needed. Review its native hooks when prompted, then open a fresh session. No project initialization is needed; the role guide distinguishes installation checks from runtime verification.
 
 ### Features
 
-Simple changes can proceed directly. For a requirement that needs durable context, one structured model links its goal, features, decisions, implementation, observations and open questions. AI reads `model.json`. People explore the same data in the generated `handbook.html`. Link to existing specifications, prototypes and evidence at their original locations.
+Simple changes can proceed directly. One project model links confirmed product requirements, observed product features and the revisions, evidence and gaps from each task. AI reads `model.json`. People explore the same data in the generated `handbook.html`. Link to existing specifications, prototypes and evidence at their original locations.
 
 The optional reader finds requirements and features alongside project Markdown. The evidence helper captures command output and declared inputs. The business conclusion depends on what the assertions and environment observations actually show.
 
