@@ -763,6 +763,48 @@ class ReaderTest(unittest.TestCase):
         self.entry.unlink()
         self.assertEqual(run_path(str(SCRIPT))['ReaderProject'](self.project).catalog()['entry'], page['path'])
 
+    def test_medium_project_pair_and_oversize_directory_fallback(self):
+        tools = run_path(str(SCRIPT.with_name('project.py')))
+        args = tools['cli']().parse_args(['--project', str(self.project), 'open', '--title', '试用',
+                                         '--source', '对话', '--detail', '试用。' * 840])
+        files = tools['execute'](args)
+        model_path = Path(files['model'])
+        html_path = model_path.with_name('handbook.html')
+        model = json.loads(model_path.read_bytes())
+        first = model['tasks'][0]
+        model['tasks'] = [dict(first, id='task-' + str(i)) for i in range(288)]
+        model['revision'] = 288
+        tools['validate'](model)
+        model_path.write_bytes(json.dumps(model, ensure_ascii=False).encode())
+        html_path.write_bytes(tools['renderer']()(model).encode())
+        self.assertGreater(min(html_path.stat().st_size, model_path.stat().st_size), 2 * 1024 * 1024)
+        self.task_pair()
+        self.entry.unlink()
+        module = run_path(str(SCRIPT))
+        page_path = module['PROJECT_PAGE']
+        reader = module['ReaderProject'](self.project)
+        catalog = reader.catalog()
+        self.assertEqual(catalog['entry'], page_path)
+        page = next(p for p in catalog['task_pages'] if p['path'] == page_path)
+        self.assertTrue(page['synchronized'])
+        for target in (page['path'], page['model_path']):
+            self.assertEqual(reader.task_page_content(target, page['sha256'], page['model_sha256']),
+                             (self.project / target).read_bytes())
+        rows = {r['path']: r for r in reader.document_texts('all')['records']}
+        self.assertIn('试用。', rows[page_path]['text'])
+        for oversized in (html_path, model_path):
+            with self.subTest(file=oversized.name):
+                saved = oversized.read_bytes()
+                with oversized.open('wb') as output:
+                    output.truncate(module['PROJECT_FILE_LIMIT'] + 1)
+                fresh = module['ReaderProject'](self.project)
+                fallback = fresh.catalog()
+                self.assertIsNone(fallback['entry'])
+                self.assertEqual(fallback['task_error_statuses'][page_path], 413)
+                self.assertIn('本地直接打开', fallback['task_errors'][page_path])
+                self.assertEqual([p['id'] for p in fallback['task_pages']], ['locker'])
+                oversized.write_bytes(saved)
+
     def test_new_panorama_searches_business_content_and_detects_changed_visible_text(self):
         tools = run_path(str(SCRIPT.with_name('panorama.py')))
         model = tools['make_model']({
@@ -2059,13 +2101,13 @@ class ReaderServerTest(unittest.TestCase):
                 rule.symlink_to("ok.md")
             except OSError as error:
                 self.skipTest(str(error))
-            original_read = Path.read_bytes
+            original_open = Path.open
 
-            def guarded_read(path):
+            def guarded_open(path, *args, **kwargs):
                 self.assertNotIn(path, {sign, rule, *targets}, "A symlink or its unrelated target was read")
-                return original_read(path)
+                return original_open(path, *args, **kwargs)
 
-            with patch.object(Path, "read_bytes", guarded_read):
+            with patch.object(Path, "open", guarded_open):
                 current = reader.catalog()
                 for scope in ("all", "tasks"):
                     batch = reader.document_texts(scope)

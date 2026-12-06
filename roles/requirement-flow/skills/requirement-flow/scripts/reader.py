@@ -29,6 +29,8 @@ MAX_DOCUMENTS = 500
 MARKDOWN = {'.md', '.markdown'}
 TASK_FILES = {'handbook.html', 'model.json'}
 PROJECT_PAGE = '.requirements/panorama/handbook.html'
+PROJECT_FILES = {PROJECT_PAGE, '.requirements/panorama/model.json'}
+PROJECT_FILE_LIMIT = 16 * 1024 * 1024
 SYNC_NOTES = {
     'rendered': '已确认完整页面与当前 AI 记录重新生成的页面一致。',
     'embedded': '已核对旧图页内嵌模型与当前 AI 记录一致。',
@@ -119,11 +121,18 @@ def text_file(root, name):
         raise ReaderError('来源不存在或不是文件：' + name, 404)
     if path.suffix.lower() not in TEXT_TYPES:
         raise ReaderError('不支持的文本来源：' + name, 415)
-    if path.stat().st_size > MAX_BYTES:
-        raise ReaderError('来源超过 2 MiB，请缩小内容或使用外部链接：' + name, 413)
-    data = path.read_bytes()
-    if len(data) > MAX_BYTES:
-        raise ReaderError('来源超过 2 MiB：' + name, 413)
+    if name in PROJECT_FILES:
+        limit = PROJECT_FILE_LIMIT
+        too_large = '项目全景原件超过阅读器的 16 MiB 单文件上限，可在本地直接打开 handbook.html 或读取 model.json：'
+    else:
+        limit = MAX_BYTES
+        too_large = '来源超过 2 MiB，请缩小内容或使用外部链接：'
+    if path.stat().st_size > limit:
+        raise ReaderError(too_large + name, 413)
+    with path.open('rb') as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ReaderError(too_large + name, 413)
     try:
         content = data.decode('utf-8')
     except UnicodeDecodeError:
@@ -420,6 +429,9 @@ def handbook_probe(root, name, handbooks, known_tasks):
         if probe.get('declaration'):
             probe['kind'] = 'task-page'
         model_path = PurePosixPath(name).with_name('model.json').as_posix()
+        if name == PROJECT_PAGE and 'error' in probe:
+            probe['kind'] = 'task-page'
+            return probe
         try:
             model_data, _ = text_file(root, model_path)
             probe['model_sha256'] = hashlib.sha256(model_data).hexdigest()
@@ -498,8 +510,6 @@ class ReaderProject:
             raise ReaderError('项目根必须是目录')
         if entry is None:
             entries = ['docs/business/index.md', '.requirements/rules/index.md']
-            if tasks is None:
-                entries.append(PROJECT_PAGE)
             entry = next((name for name in entries if local_path(self.root, name).is_file()), None)
             if (not entry and not tasks and not local_path(self.root, '.requirements/active').is_dir()
                     and not local_path(self.root, '.requirements/panorama').is_dir()):
@@ -509,7 +519,8 @@ class ReaderProject:
         if self.entry:
             path = PurePosixPath(self.entry)
             if path.name in TASK_FILES:
-                text_file(self.root, self.entry)
+                if self.entry not in PROJECT_FILES:
+                    text_file(self.root, self.entry)
                 self.start_page = path.with_name('handbook.html').as_posix()
                 self.entry = None
             elif path.suffix.lower() in MARKDOWN:
@@ -924,7 +935,10 @@ class ReaderProject:
             destinations.add(destination)
             navigation.append({'path': link['target'], 'label': link['label'],
                                'fragment': link['fragment'], 'query': link['query']})
-        return {'project': self.root.name, 'entry': self.entry or self.start_page,
+        start = self.entry or self.start_page
+        if start == PROJECT_PAGE or (start is None and self.tasks is None):
+            start = PROJECT_PAGE if PROJECT_PAGE in task_pages else None
+        return {'project': self.root.name, 'entry': start,
                 'read_at': datetime.now(timezone.utc).isoformat(),
                 'navigation': navigation,
                 'documents': list(documents.values()), 'document_errors': document_errors,

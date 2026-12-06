@@ -8,7 +8,7 @@ import { ensureGlobalSkillLink, ensureInstallRoot, getDefaultInstallPaths, proje
 import { resolveRoleInheritance } from '../../../scripts/lib/roles.js'
 import { rebuildVendorAssets } from '../../../scripts/lib/vendor-staging.js'
 import { loadVendorManifest } from '../../../scripts/lib/vendors.js'
-import { verifyGlobalAgentSkills, verifyHost } from '../../../scripts/lib/verify.js'
+import { verifyGlobalAgentSkills, verifyHost, verifyInstalledRole } from '../../../scripts/lib/verify.js'
 
 const role = 'requirement-flow'
 const tests = fileURLToPath(new URL('.', import.meta.url))
@@ -211,6 +211,15 @@ it('projects both Codex skills and updates them without changing project documen
     ]
     for (const relative of assets) {
       expect(readFileSync(path.join(userHome, skill, relative))).toEqual(readFileSync(path.join(checkout, 'skills', role, relative)))
+    }
+
+    for (const name of [role, 'requirement-task']) {
+      const entry = path.join(checkout, 'skills', name, 'SKILL.md')
+      const original = readFileSync(entry)
+      rmSync(entry)
+      await expect(rebuildVendorAssets({ homeDir, role, manifestPath, manifest })).rejects.toThrow(/SKILL.md/u)
+      expect(() => verifyInstalledRole(manifest, homeDir, userHome, role)).toThrow(/SKILL.md/u)
+      writeFileSync(entry, original)
     }
 
     const changed = path.join(checkout, 'skills', role, 'SKILL.md')

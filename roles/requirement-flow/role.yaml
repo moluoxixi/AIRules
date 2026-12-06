@@ -17,6 +17,11 @@ installation:
     projections:
       - kind: role-assets
         source_dir: roles/requirement-flow
+      - kind: skills
+        source_base_dir: roles/requirement-flow/skills
+        skills:
+          - requirement-flow
+          - requirement-task
   distribution:
     bootstrap_manifest: role.yaml
     full_role_path_required: true

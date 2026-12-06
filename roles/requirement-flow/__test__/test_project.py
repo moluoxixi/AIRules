@@ -67,7 +67,10 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual({x["revision"] for x in handoff["current"]["features"][fid]}, {1, 2})
         self.cmd("link", task, "--requirement", req + "@2")
         self.cmd("result", task, "--detail", "新证据", "--source", "回读记录", error="--context")
-        self.cmd("result", task, "--detail", "新证据", "--source", "回读记录", "--context", "1")
+        receipt = self.cmd("result", task, "--detail", "新证据", "--source", "回读记录", "--context", "1")
+        self.assertEqual(receipt["context"], 1)
+        repeated_result = self.cmd("result", task, "--detail", "新证据", "--source", "回读记录", "--context", "1")
+        self.assertEqual(receipt, repeated_result)
         handoff = self.cmd("resume", task)
         self.assertEqual(handoff["task"]["contexts"][1]["features"], [{"id": fid, "revision": 1}])
         self.assertEqual(handoff["task"]["results"][-1]["context"], 1)
@@ -101,6 +104,46 @@ class ProjectTests(unittest.TestCase):
         before = p.read_bytes()
         self.cmd("open", "--title", "新卡", "--source", "对话", error="缺少字段")
         self.assertEqual(p.read_bytes(), before)
+
+    def test_resume_checks_full_pair_for_named_tasks_and_candidate_lists(self):
+        self.assertEqual(self.cmd("resume"), {"candidates": []})
+        task = self.cmd("open", "--title", "接续任务", "--source", "对话")["id"]
+        page = self.card / "handbook.html"
+        model = self.card / "model.json"
+        original = model.read_bytes()
+        good = page.read_text(encoding="utf8")
+        page.write_text(good.replace("接续任务", "过时任务"), encoding="utf8")
+        for args in ((), (task,), ("接续任务",)):
+            self.cmd("resume", *args, error="可单独读取")
+        page.unlink()
+        for args in ((), (task,)):
+            self.cmd("resume", *args, error="repair --revision 1")
+        self.assertEqual(model.read_bytes(), original)
+        self.cmd("repair", "--revision", "1")
+        self.assertEqual(self.cmd("resume", task)["id"], task)
+        self.assertEqual(self.cmd("resume")["candidates"][0]["id"], task)
+        model.unlink()
+        for args in ((), (task,)):
+            self.cmd("resume", *args, error="缺少配对模型")
+
+    def test_resume_expands_current_feature_scope_without_changing_pins(self):
+        common = ("--source", "业务描述", "--detail", "源码观察", "--baseline", "src@abc", "--role", "门店")
+        old = self.cmd("feature", "--title", "旧撤回", "--environment", "源码", *common)["id"]
+        new = self.cmd("feature", "--title", "新撤回", "--environment", "源码", *common)["id"]
+        self.cmd("feature", "--id", new, "--revision", "1", "--title", "新撤回", "--environment", "UAT", *common)
+        self.cmd("feature", "--title", "无关功能", "--environment", "源码", *common)
+        req = self.cmd("requirement", "--title", "撤回规则", "--detail", "旧流程", "--source", "评审一",
+                       "--feature", old)["id"]
+        task = self.cmd("open", "--title", "撤回验证", "--source", "用户对话", "--requirement", req + "@1",
+                        "--feature", old + "@1")["id"]
+        self.cmd("requirement", "--id", req, "--revision", "1", "--title", "撤回规则", "--detail", "新流程",
+                 "--source", "评审二", "--feature", new)
+        handoff = self.cmd("resume", task)
+        self.assertEqual(handoff["current"]["requirements"][req]["features"], [new])
+        self.assertEqual(set(handoff["current"]["features"]), {old, new})
+        self.assertEqual({v["environment"] for v in handoff["current"]["features"][new]}, {"源码", "UAT"})
+        self.assertEqual(handoff["pinned"]["requirements"][req + "@1"]["features"], [old])
+        self.assertEqual(list(handoff["pinned"]["features"]), [old + "@1"])
 
     def test_same_title_can_represent_independent_capabilities(self):
         args = ("requirement", "--title", "审核", "--source", "已确认口径")

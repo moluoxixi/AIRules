@@ -80,6 +80,42 @@ class FeatureScanTest(unittest.TestCase):
         self.assertEqual(report["repositories"]["."]["codegraph"]["indexHint"], "absent")
         self.assertFalse(self.scan("--scope", "routes/0.ts")["incomplete"])
 
+    def test_clean_worktrees_at_same_head_skip_ignored_local_routes(self):
+        self.write("original/src/router.ts", 'const path = "/real";')
+        self.write("original/.gitignore", "local-routes/\n")
+        original = self.root / "original"
+        def git(*args):
+            subprocess.run(["git", "-C", str(original), "-c", "user.name=Test", "-c",
+                            "user.email=test@example.org", "-c", "commit.gpgSign=false", *args],
+                           check=True, capture_output=True)
+        git("init", "-q")
+        git("add", ".")
+        # A tracked file stays in scope even inside an ignored directory.
+        self.write("original/local-routes/tracked.ts", 'const path = "/tracked";')
+        git("add", "-f", "local-routes/tracked.ts")
+        git("commit", "-qm", "fixture")
+        git("worktree", "add", "--detach", str(self.root / "second"), "HEAD")
+        self.write("original/local-routes/local-only.ts", 'const path = "/local-only";')
+        for flags in ((), ("--summary",)):
+            data = self.scan("--scope", "original", "--scope", "second", *flags)
+            a, b = (data["repositories"][key] for key in ("original", "second"))
+            self.assertEqual(a["head"], b["head"])
+            self.assertIs(a["dirty"], False)
+            self.assertIs(b["dirty"], False)
+            self.assertEqual(a["countsByKind"], b["countsByKind"])
+            self.assertEqual(a["scannedBySource"], {"tracked": 2})
+            self.assertEqual((a["excludedByGit"], b["excludedByGit"]), (1, 0))
+            self.assertNotIn("/local-only", [c["entry"] for c in data["candidates"]])
+        direct = self.scan("--scope", "original/local-routes/local-only.ts")
+        self.assertEqual((direct["scannedFiles"], direct["matchedCandidates"]), (0, 0))
+        limited = self.scan("--scope", "original/local-routes", "--max-files", "1")
+        self.assertTrue(limited["fileBudgetReached"])
+        self.assertTrue(limited["incomplete"])
+        self.write("original/src/new-router.ts", 'const path = "/in-progress";')
+        local = self.scan("--scope", "original/src/new-router.ts", "--summary")
+        self.assertEqual(local["candidates"][0]["sourceState"], "untracked")
+        self.assertTrue(local["repositories"]["original"]["dirty"])
+
     def test_project_boundary_and_input_errors(self):
         self.assertNotEqual(self.run_scan("--scope", "../escape").returncode, 0)
         self.assertNotEqual(self.run_scan("--scope", "missing").returncode, 0)

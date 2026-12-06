@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -56,14 +57,19 @@ def matches(path, content):
         previous = stripped.rstrip()
 
 
-def git(directory, *args):
+def git_bytes(directory, *args):
     try:
         out = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false",
                               "-C", str(directory), *args],
                              capture_output=True, timeout=8, check=True)
-        return os.fsdecode(out.stdout).strip()
+        return out.stdout
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+def git(directory, *args):
+    data = git_bytes(directory, *args)
+    return os.fsdecode(data).strip() if data is not None else None
 
 
 def linked(path):
@@ -112,7 +118,7 @@ def scan(project, scopes, term, limit, max_files, summary=False):
               "limit": limit, "maxFiles": max_files, "scannedFiles": 0, "matchedCandidates": 0,
               "fileBudgetReached": False, "repositories": {}, "candidates": [],
               "warnings": [], "incomplete": False, "excludedDirectories": sorted(EXCLUDED),
-              "limitations": "仅列出源码中可识别的静态入口；覆盖指定范围的本地文件。动态注册、隐藏目录、依赖、生成物和测试未覆盖。权限、部署、用户结果需另行核对。",
+              "limitations": "Git 仓扫描索引跟踪和非忽略的未跟踪源码（均读取工作树内容）；非 Git 项目扫描本地源码。动态注册、隐藏目录、依赖、生成物和测试未覆盖。权限、部署、用户结果需另行核对。",
               "indexLimitations": "indexHint 仅检查本地索引文件是否存在。查询结果须与当前检出核对，未提交修改尤其可能与索引不同。"}
     owners = {}
     samples = {}
@@ -124,9 +130,15 @@ def scan(project, scopes, term, limit, max_files, summary=False):
                 top = git(path, "rev-parse", "--show-toplevel")
                 project_path = Path(top) if top else path
                 status = git(path, "status", "--porcelain", "--untracked-files=normal") if top else None
+                scope = "tracked-and-unignored" if top else "filesystem"
+                if not top and any((folder / ".git").exists() for folder in (path, *path.parents)):
+                    scope = "git-unavailable"
+                    report["warnings"].append({"path": key, "message": "无法核对 Git 忽略范围，已跳过该仓"})
+                    report["incomplete"] = True
                 report["repositories"][key] = {
                     "head": git(path, "rev-parse", "--verify", "HEAD") if top else None,
                     "dirty": bool(status) if status is not None else None, "scannedFiles": 0,
+                    "sourceScope": scope, "scannedBySource": Counter(), "excludedByGit": 0,
                     "countsByKind": Counter(), "codegraph": {"projectPath": str(project_path),
                         "indexHint": index_hint(project_path), "queries": []}}
                 samples[key] = {}
@@ -151,26 +163,65 @@ def scan(project, scopes, term, limit, max_files, summary=False):
                 if not name.startswith("."):
                     yield base / name
 
-    counts = Counter()
     attempted = 0
-    needle = term.casefold()
-    for start in starts:
-        repo(start if start.is_dir() else start.parent)
+
+    def source_paths(start):
+        nonlocal attempted
         for path in files(start):
             if path.suffix not in SOURCE or re.search(r"\.(?:test|spec|min)\.|(?:Test|IT)\.java$", path.name):
                 continue
             if attempted >= max_files:
-                report["fileBudgetReached"] = True
-                report["incomplete"] = True
-                break
+                report["fileBudgetReached"] = report["incomplete"] = True
+                return
             attempted += 1
+            yield path
+
+    def sources(start):
+        for owner, group in itertools.groupby(source_paths(start), key=lambda path: repo(path.parent)):
+            repository = report["repositories"][owner]
+            if repository["sourceScope"] == "filesystem":
+                for path in group:
+                    yield path, owner, "filesystem"
+                continue
+            top = Path(repository["codegraph"]["projectPath"])
+            # Pathspecs bound Git's index lookup to this batch, including on large worktrees.
+            batch = []
+            size = 0
+            for path in itertools.chain(group, [None]):
+                name = path.relative_to(top).as_posix() if path is not None else ""
+                if batch and (len(batch) >= 64 or size + len(os.fsencode(name)) > 10000 or path is None):
+                    if repository["sourceScope"] == "git-unavailable":
+                        break
+                    data = git_bytes(top, "--literal-pathspecs", "ls-files", "-tz", "--cached", "--others",
+                                     "--exclude-standard", "--", *batch)
+                    if data is None:
+                        report["incomplete"] = True
+                        report["warnings"].append({"path": owner, "message": "无法核对 Git 文件范围，剩余文件已跳过"})
+                        repository["sourceScope"] = "git-unavailable"
+                        break
+                    valid = {os.fsdecode(row[2:]): ("untracked" if row.startswith(b"? ") else "tracked")
+                             for row in data.split(b"\0") if row}
+                    for relative in batch:
+                        if relative in valid:
+                            yield top / relative, owner, valid[relative]
+                        else:
+                            repository["excludedByGit"] += 1
+                    batch, size = [], 0
+                batch.append(name)
+                size += len(os.fsencode(name)) + 1
+
+    counts = Counter()
+    needle = term.casefold()
+    for start in starts:
+        repo(start if start.is_dir() else start.parent)
+        for path, owner, source in sources(start):
             relative = path.relative_to(root).as_posix()
             text = read_candidate(root, relative, report)
             if text is None:
                 continue
-            owner = repo(path.parent)
             repository = report["repositories"][owner]
             repository["scannedFiles"] += 1
+            repository["scannedBySource"][source] += 1
             report["scannedFiles"] += 1
             digest = None
             path_matches = needle in relative.casefold()
@@ -182,12 +233,12 @@ def scan(project, scopes, term, limit, max_files, summary=False):
                 report["matchedCandidates"] += 1
                 if kind not in samples[owner]:
                     samples[owner][kind] = {"kind": kind, "entry": name, "path": relative,
-                                             "line": line, "repository": owner}
+                                             "line": line, "repository": owner, "sourceState": source}
                 if not summary and len(report["candidates"]) < limit:
                     if digest is None:
                         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
                     report["candidates"].append({"kind": kind, "entry": name, "path": relative,
-                                                 "line": line, "repository": owner,
+                                                 "line": line, "repository": owner, "sourceState": source,
                                                  "utf8TextSha256": digest})
         if report["fileBudgetReached"]:
             break
@@ -227,7 +278,7 @@ def main():
     parser.add_argument("--scope", action="append", help="项目内源码目录或文件，可重复")
     parser.add_argument("--match", default="", help="按候选入口或源文件路径过滤（不区分大小写）")
     parser.add_argument("--limit", type=positive, help="最多展示的候选条数（默认明细 200、摘要 12）")
-    parser.add_argument("--max-files", type=positive, default=4000, help="最多检查的源码文件数")
+    parser.add_argument("--max-files", type=positive, default=4000, help="最多检查的源码路径数，含 Git 范围过滤")
     parser.add_argument("--summary", action="store_true", help="按仓与入口类型各取代表来源，输出精简 JSON")
     args = parser.parse_args()
     try:

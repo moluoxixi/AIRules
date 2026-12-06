@@ -224,26 +224,34 @@ def task_resume(model, query):
         if len(matches) > 1:
             return candidates(matches)
         task = matches[0]
-    pinned = {}
-    current = {}
-    for group in ("requirements", "features"):
-        pins = {}
-        current[group] = {}
-        for ctx in task["contexts"]:
+    pinned = {"requirements": {}, "features": {}}
+    linked = {"requirements": set(), "features": set()}
+    for ctx in task["contexts"]:
+        for group, versions in pinned.items():
             for ref in ctx[group]:
-                key = ref["id"]
-                key_version = f'{key}@{ref["revision"]}'
-                pins[key_version] = at_version(model[group], ref)
-                if key in current[group]:
-                    continue
-                versions = by_id(model[group], key)["versions"]
-                if group == "requirements":
-                    current[group][key] = versions[-1]
-                else:
-                    scopes = {(v["environment"], v["role"]): v for v in versions}
-                    current[group][key] = list(scopes.values())
-        pinned[group] = pins
+                linked[group].add(ref["id"])
+                versions[f'{ref["id"]}@{ref["revision"]}'] = at_version(model[group], ref)
+    current = {"requirements": {}, "features": {}}
+    for item in model["requirements"]:
+        if item["id"] in linked["requirements"]:
+            latest = item["versions"][-1]
+            current["requirements"][item["id"]] = latest
+            linked["features"].update(latest["features"])
+    for item in model["features"]:
+        if item["id"] in linked["features"]:
+            scopes = {(v["environment"], v["role"]): v for v in item["versions"]}
+            current["features"][item["id"]] = list(scopes.values())
     return {"id": task["id"], "task": task, "pinned": pinned, "current": current}
+
+
+def check_projection(page, model):
+    recovery = (f'可单独读取 {page.with_name("model.json")}；'
+                f'用 repair --revision {model["revision"]} 从该版模型恢复图页')
+    try:
+        actual = page.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        raise ValueError(f"无法读取全景图 {page}；{recovery}") from error
+    require(actual == renderer()(model), "全景图与模型不一致；" + recovery)
 
 
 def execute(args):
@@ -252,21 +260,19 @@ def execute(args):
     card = project / ".requirements" / "panorama"
     model_path, page_path = common["safe_pair"](card)
     paths = {"model": str(model_path), "handbook": str(page_path)}
-    if args.command == "resume":
+    if args.command in ("resume", "check"):
         if not model_path.exists():
-            require(not args.task and not page_path.exists(), "未找到项目任务，可查旧卡 .requirements/{active,archive}/ 或项目阅读器")
-            return {**paths, "candidates": []}
+            require(not page_path.exists(), f"图页缺少配对模型；请从备份恢复 {model_path} 后运行 check")
+            require(args.command == "resume" and not args.task,
+                    "未找到项目任务，可查旧卡 .requirements/{active,archive}/ 或项目阅读器")
+            return {"candidates": []}
         model = common["read_json"](model_path)
         validate(model)
-        info = task_resume(model, args.task)
+        check_projection(page_path, model)
+        info = task_resume(model, args.task) if args.command == "resume" else {}
         if "id" in info:
             paths["handbook"] += "#task-" + info["id"]
         return {**info, **paths, "projectRevision": model["revision"]}
-    if args.command == "check":
-        model = common["read_json"](model_path)
-        validate(model)
-        require(page_path.read_text(encoding="utf-8") == renderer()(model), "全景图与模型不一致；请用 repair 从模型重新生成")
-        return {**paths, "projectRevision": model["revision"]}
     if args.command in ("open", "requirement", "feature"):
         card.mkdir(parents=True, exist_ok=True)
     with common["writer_lock"](card):
@@ -279,7 +285,7 @@ def execute(args):
                 require(args.revision == model["revision"], "项目修订冲突")
                 common["atomic"](page_path, renderer()(model).encode())
                 return {**paths, "projectRevision": model["revision"]}
-            require(page_path.read_text(encoding="utf-8") == renderer()(model), "全景图与模型不一致；请用 repair 从模型重新生成")
+            check_projection(page_path, model)
         else:
             require(args.command in ("open", "requirement", "feature"), "尚未建立项目全景图")
             require(not any(p.name != ".panorama-write.lock" for p in card.iterdir()), "全景目录已有其他文件，保留原件")
@@ -309,6 +315,8 @@ def execute(args):
         if observed is not None:
             paths["handbook"] += "@v" + str(observed)
             info.update(revision=observed, latestRevision=len(item["versions"]))
+        elif args.command == "result":
+            info["context"] = item["results"][-1]["context"]
         else:
             info["context"] = len(item["contexts"]) or None
         return {**info, **paths}
