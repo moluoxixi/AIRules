@@ -259,6 +259,50 @@ class FeatureScanTest(unittest.TestCase):
         git("add", "-u", "--", "renamed/routes.ts")
         self.assertFalse(self.scan()["incomplete"])
 
+    def test_file_directory_merge_tracks_the_relocated_index_source_in_both_directions(self):
+        def git(*args, expect=0):
+            p = subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Test",
+                                "-c", "user.email=test@example.org", "-c", "commit.gpgSign=false",
+                                *args], capture_output=True)
+            self.assertEqual(p.returncode, expect, p.stderr)
+            return p.stdout
+        git("init", "-q")
+        self.write("other/routes.ts", 'router.get("/unaffected");\n')
+        ordinary = self.write("src/legacy.ts~label", "base\n")
+        self.write("src/legacy.ts/entry.ts", 'router.get("/legacy");\n')
+        git("add", ".")
+        git("commit", "-qm", "base")
+        git("checkout", "-qb", "side-file")
+        self.write("src/routes~draft.ts", 'router.get("/file-side");\n')
+        ordinary.write_text("file branch\n", encoding="utf-8")
+        git("add", ".")
+        git("commit", "-qm", "file")
+        git("checkout", "-qb", "side-dir", "HEAD~")
+        self.write("src/routes~draft.ts/entry.ts", 'router.get("/directory-side");\n')
+        ordinary.write_text("directory branch\n", encoding="utf-8")
+        git("add", ".")
+        git("commit", "-qm", "directory")
+        for head, other in (("side-file", "side-dir"), ("side-dir", "side-file")):
+            git("checkout", "-q", head)
+            git("merge", other, expect=1)
+            raw = next(os.fsdecode(row[2:]) for row in git("ls-files", "-tz").split(b"\0")
+                       if row.startswith(b"M src/routes~draft.ts~"))
+            for scope in (".", "src/routes~draft.ts", "src/routes~draft.ts/entry.ts", raw):
+                report = self.scan("--scope", scope, "--summary")
+                self.assertTrue(report["incomplete"], scope)
+                self.assertEqual(report["warnings"][0]["fileDirectoryConflicts"],
+                                 [{"gitPath": raw, "possibleDirectory": "src/routes~draft.ts"}])
+                self.assertNotIn("/file-side", [row["entry"] for row in report["candidates"]])
+                if scope == "src/routes~draft.ts":
+                    self.assertEqual(report["candidates"][0]["entry"], "/directory-side")
+            for scope in ("other", "src/legacy.ts"):
+                self.assertFalse(self.scan("--scope", scope)["incomplete"])
+            if head == "side-file":
+                git("merge", "--abort")
+        (self.root / "src/routes~draft.ts/entry.ts").unlink()
+        (self.root / "src/routes~draft.ts").rmdir()
+        self.assertTrue(self.scan("--scope", "src/routes~draft.ts")["incomplete"])
+
 
 if __name__ == "__main__":
     unittest.main()

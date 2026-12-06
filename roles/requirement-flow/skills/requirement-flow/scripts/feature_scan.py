@@ -110,11 +110,11 @@ def git_sources(top, paths):
         name = path.relative_to(top).as_posix()
         wanted[path_key(name)].append(name)
     found = defaultdict(dict)
-    unmerged = set()
+    unmerged = defaultdict(set)
     # A literal filename pathspec misses e.g. Routes.ts after a case-only rename on macOS.
     # Stream Git's names once per repository and keep only matches for the requested inputs.
     # All index entries are needed: a rename/delete conflict may have no worktree file.
-    cmd = git_command(top, "ls-files", "-tz", "--cached", "--others", "--exclude-standard")
+    cmd = git_command(top, "ls-files", "-tz", "--stage", "--cached", "--others", "--exclude-standard")
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         timer = threading.Timer(8, proc.kill)
         timer.start()
@@ -126,13 +126,16 @@ def git_sources(top, paths):
                     break
                 *rows, tail = (tail + chunk).split(b"\0")
                 for row in rows:
-                    name = os.fsdecode(row[2:])
-                    if row.startswith(b"M "):
+                    tag, payload = row[:1], row[2:]
+                    # Only untracked rows omit the index metadata preceding the first tab.
+                    metadata, raw = (b"", payload) if tag == b"?" else payload.split(b"\t", 1)
+                    name = os.fsdecode(raw)
+                    if tag == b"M":
                         state = "unmerged"
-                        if source_name(Path(name)):
-                            unmerged.add(name)
+                        if source_name(Path(name)) or "~" in Path(name).name:
+                            unmerged[name].add(metadata[-1:])
                     else:
-                        state = "untracked" if row.startswith(b"? ") else "tracked"
+                        state = "untracked" if tag == b"?" else "tracked"
                     for actual in wanted.get(path_key(name), ()):
                         if actual != name and not same_entry(top / actual, top / name):
                             continue
@@ -287,9 +290,24 @@ def scan(project, scopes, term, limit, max_files, summary=False):
                 membership, unmerged = git_sources(top, paths)
                 conflicts = {key for origins in membership.values() for key, state in origins.items()
                              if state == "unmerged"}
-                for name in unmerged:
+                directory_conflicts = []
+                for name in sorted(unmerged):
                     path = top / name
-                    if any(in_scan(path, start) for start in starts):
+                    raw_in_scope = any(in_scan(path, start) for start in starts)
+                    stem, tilde, label = path.name.rpartition("~")
+                    possible_directory = False
+                    # A directory/file merge can move one side's file to <name>~<label>.
+                    # A tilde alone does not identify the original; report the index spelling verbatim.
+                    if (tilde and label and stem not in ("", ".", "..")
+                            and len(unmerged[name] & {b"2", b"3"}) == 1):
+                        logical = path.with_name(stem)
+                        possible_directory = (source_name(logical) or logical.is_dir()) and (
+                            raw_in_scope or any(in_scan(logical, start) or in_scan(start, logical) for start in starts))
+                        if possible_directory:
+                            directory_conflicts.append({"gitPath": name,
+                                                        "possibleDirectory": logical.relative_to(top).as_posix()})
+                            missing.difference_update([start for start in missing if in_scan(logical, start)])
+                    if possible_directory or (raw_in_scope and source_name(path)) or path in starts:
                         conflicts.add(name)
                         missing.difference_update([start for start in missing if in_scan(path, start)])
                 if conflicts:
@@ -298,6 +316,9 @@ def scan(project, scopes, term, limit, max_files, summary=False):
                     report["warnings"].append({"path": owner, "gitPaths": sorted(conflicts)[:8],
                                                "gitPathCount": len(conflicts),
                                                "message": "扫描范围内的 Git 合并冲突尚未解决，相关路径已跳过"})
+                    if directory_conflicts:
+                        report["warnings"][-1]["fileDirectoryConflicts"] = directory_conflicts[:8]
+                        report["warnings"][-1]["message"] += "。按单侧索引路径前缀提示可能关联的目录，目录中的入口需在解决冲突后复核"
             except OSError:
                 report["incomplete"] = True
                 report["warnings"].append({"path": owner, "message": "无法核对 Git 文件范围，已跳过该仓"})
