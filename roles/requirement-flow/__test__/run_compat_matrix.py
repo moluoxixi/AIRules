@@ -36,7 +36,7 @@ VITEST_FILES = [
 ]
 PYTHON_SUITES = [
     ("test_evidence.py", 29), ("test_panorama.py", 17), ("test_second_projects.py", 6),
-    ("test_project.py", 9), ("test_feature_scan.py", 7), ("test_reader.py", 101), ("test_ponytail.py", 23),
+    ("test_project.py", 9), ("test_feature_scan.py", 8), ("test_reader.py", 101), ("test_ponytail.py", 23),
     ("test_workflow_conflicts.py", 32),
 ]
 

@@ -35,6 +35,21 @@ export function requireRoleInheritance(value: unknown, location: string, schemaV
   return [...value]
 }
 
+export function requiredSkillFiles(contract: RoleContractData): Record<string, string[]> | undefined {
+  const distribution = contract.distribution
+  if (!distribution || typeof distribution !== 'object' || !('required_skill_files' in distribution))
+    return undefined
+  const location = `${contract.path} installation.distribution.required_skill_files`
+  const declared = requireRecord(distribution.required_skill_files, location)
+  const validPath = (file: unknown): file is string => typeof file === 'string' && !file.includes('\0')
+    && !/[\\:]/u.test(file) && file.split('/').every(part => part && part !== '.' && part !== '..')
+  return Object.fromEntries(Object.entries(declared).map(([skill, files]) => {
+    if (!validPath(skill) || skill.includes('/') || !Array.isArray(files) || !files.length || !files.every(validPath))
+      throw new TypeError(`${location} must map skill names to non-empty lists of relative file paths`)
+    return [skill, files]
+  }))
+}
+
 export function readRoleContract(contractPath: string): RoleContractData {
   const location = `Role contract "${contractPath}"`
   const document = parseDocument(fs.readFileSync(contractPath, 'utf8'), {

@@ -87,6 +87,22 @@ def same_entry(actual, indexed):
         return False
 
 
+def source_name(path):
+    return (path.suffix.lower() in SOURCE
+            and not re.search(r"\.(?:test|spec|min)\.|(?:Test|IT)\.java$", path.name))
+
+
+def in_scan(path, start):
+    if len(path.parts) < len(start.parts):
+        return False
+    base = Path(*path.parts[:len(start.parts)])
+    if str(base) != str(start) and not same_entry(start, base):
+        return False
+    tail = path.parts[len(start.parts):]
+    return not any(part.startswith(".") for part in tail) and not any(
+        part.casefold() in EXCLUDED for part in tail[:-1])
+
+
 def git_sources(top, paths):
     """Match the checkout's bounded input set against Git's own spelling of file names."""
     wanted = defaultdict(list)
@@ -94,11 +110,11 @@ def git_sources(top, paths):
         name = path.relative_to(top).as_posix()
         wanted[path_key(name)].append(name)
     found = defaultdict(dict)
+    unmerged = set()
     # A literal filename pathspec misses e.g. Routes.ts after a case-only rename on macOS.
     # Stream Git's names once per repository and keep only matches for the requested inputs.
-    suffixes = sorted({path.suffix.lower() for path in paths})
-    specs = [":(icase,glob)**/*" + suffix for suffix in suffixes]
-    cmd = git_command(top, "ls-files", "-tz", "--cached", "--others", "--exclude-standard", "--", *specs)
+    # All index entries are needed: a rename/delete conflict may have no worktree file.
+    cmd = git_command(top, "ls-files", "-tz", "--cached", "--others", "--exclude-standard")
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         timer = threading.Timer(8, proc.kill)
         timer.start()
@@ -111,18 +127,24 @@ def git_sources(top, paths):
                 *rows, tail = (tail + chunk).split(b"\0")
                 for row in rows:
                     name = os.fsdecode(row[2:])
-                    state = "untracked" if row.startswith(b"? ") else "tracked"
+                    if row.startswith(b"M "):
+                        state = "unmerged"
+                        if source_name(Path(name)):
+                            unmerged.add(name)
+                    else:
+                        state = "untracked" if row.startswith(b"? ") else "tracked"
                     for actual in wanted.get(path_key(name), ()):
                         if actual != name and not same_entry(top / actual, top / name):
                             continue
-                        if found[actual].get(name) != "tracked":
+                        previous = found[actual].get(name)
+                        if previous != "unmerged" and (previous != "tracked" or state == "unmerged"):
                             found[actual][name] = state
             proc.wait()
             if proc.returncode or tail:
                 raise OSError("Git 文件清单读取不完整")
         finally:
             timer.cancel()
-    return found
+    return found, unmerged
 
 
 def linked(path):
@@ -155,14 +177,23 @@ def scan(project, scopes, term, limit, max_files, summary=False):
     if not root.is_dir():
         raise ValueError("项目路径必须是目录")
     starts = []
+    missing = set()
     for scope in scopes or ["."]:
         part = Path(scope)
         if part.is_absolute() or ".." in part.parts:
             raise ValueError("范围必须是项目内的相对路径")
         target = root / part
-        if any(linked(parent) for parent in [target, *target.parents] if parent.is_relative_to(root)):
-            raise ValueError("扫描范围不能经过符号链接")
-        if not (target.is_file() or target.is_dir()):
+        for parent in [target, *target.parents]:
+            if not parent.is_relative_to(root):
+                break
+            try:
+                if linked(parent):
+                    raise ValueError("扫描范围不能经过符号链接")
+            except FileNotFoundError:
+                continue
+        if not target.exists():
+            missing.add(target)
+        elif not (target.is_file() or target.is_dir()):
             raise ValueError("扫描范围必须是文件或目录")
         starts.append(target)
     # Scan nested/overlapping requested ranges only once.
@@ -192,7 +223,7 @@ def scan(project, scopes, term, limit, max_files, summary=False):
                     "head": git(path, "rev-parse", "--verify", "HEAD") if top else None,
                     "dirty": bool(status) if status is not None else None, "scannedFiles": 0,
                     "sourceScope": scope, "scannedBySource": Counter(), "excludedByGit": 0,
-                    "ambiguousGitPaths": 0,
+                    "ambiguousGitPaths": 0, "unmergedGitPaths": 0,
                     "countsByKind": Counter(), "codegraph": {"projectPath": str(project_path),
                         "indexHint": index_hint(project_path), "queries": []}}
                 samples[key] = {}
@@ -211,6 +242,8 @@ def scan(project, scopes, term, limit, max_files, summary=False):
             return
         for current, dirs, names in os.walk(start, onerror=walk_error):
             base = Path(current)
+            if ".git" in dirs or ".git" in names:
+                per_repo.setdefault(repo(base), [])
             dirs[:] = [name for name in sorted(dirs) if not name.startswith(".")
                        and name.casefold() not in EXCLUDED and not linked(base / name)]
             for name in sorted(names):
@@ -222,7 +255,7 @@ def scan(project, scopes, term, limit, max_files, summary=False):
     def source_paths(start):
         nonlocal attempted
         for path in files(start):
-            if path.suffix.lower() not in SOURCE or re.search(r"\.(?:test|spec|min)\.|(?:Test|IT)\.java$", path.name):
+            if not source_name(path):
                 continue
             if attempted >= max_files:
                 report["fileBudgetReached"] = report["incomplete"] = True
@@ -231,8 +264,11 @@ def scan(project, scopes, term, limit, max_files, summary=False):
             yield path
 
     per_repo = defaultdict(list)
+    for start in sorted(set(starts) | missing):
+        per_repo.setdefault(repo(start if start.is_dir() else start.parent), [])
     for start in starts:
-        repo(start if start.is_dir() else start.parent)
+        if start in missing:
+            continue
         for path in source_paths(start):
             per_repo[repo(path.parent)].append(path)
         if report["fileBudgetReached"]:
@@ -248,7 +284,20 @@ def scan(project, scopes, term, limit, max_files, summary=False):
         membership = None
         if repository["sourceScope"] == "tracked-and-unignored":
             try:
-                membership = git_sources(top, paths)
+                membership, unmerged = git_sources(top, paths)
+                conflicts = {key for origins in membership.values() for key, state in origins.items()
+                             if state == "unmerged"}
+                for name in unmerged:
+                    path = top / name
+                    if any(in_scan(path, start) for start in starts):
+                        conflicts.add(name)
+                        missing.difference_update([start for start in missing if in_scan(path, start)])
+                if conflicts:
+                    report["incomplete"] = True
+                    repository["unmergedGitPaths"] = len(conflicts)
+                    report["warnings"].append({"path": owner, "gitPaths": sorted(conflicts)[:8],
+                                               "gitPathCount": len(conflicts),
+                                               "message": "扫描范围内的 Git 合并冲突尚未解决，相关路径已跳过"})
             except OSError:
                 report["incomplete"] = True
                 report["warnings"].append({"path": owner, "message": "无法核对 Git 文件范围，已跳过该仓"})
@@ -262,6 +311,8 @@ def scan(project, scopes, term, limit, max_files, summary=False):
                 origins = membership.get(name)
                 if not origins:
                     repository["excludedByGit"] += 1
+                    continue
+                if "unmerged" in origins.values():
                     continue
                 tracked = [key for key, state in origins.items() if state == "tracked"]
                 # Exact spelling alone cannot select a blob when multiple index entries share a disk file.
@@ -299,6 +350,9 @@ def scan(project, scopes, term, limit, max_files, summary=False):
                     report["candidates"].append({"kind": kind, "entry": entry, "path": relative,
                                                  "line": line, "repository": owner, "sourceState": source,
                                                  "utf8TextSha256": digest, **spelling})
+    if missing:
+        raise ValueError("扫描范围不存在，且未核实到该路径的 Git 合并冲突：" +
+                         "、".join(str(path.relative_to(root)) for path in sorted(missing)))
     report["countsByKind"] = dict(sorted(counts.items()))
     # Give each checkout its own prompts even when the global detail limit is small.
     groups = list(samples.values())

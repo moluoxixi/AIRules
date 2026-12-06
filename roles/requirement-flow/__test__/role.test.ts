@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
+import { parse, stringify } from 'yaml'
 import { ensureGlobalSkillLink, ensureInstallRoot, getDefaultInstallPaths, projectHostById } from '../../../scripts/lib/install.js'
 import { resolveRoleInheritance } from '../../../scripts/lib/roles.js'
 import { rebuildVendorAssets } from '../../../scripts/lib/vendor-staging.js'
@@ -212,6 +213,30 @@ it('projects both Codex skills and updates them without changing project documen
     for (const relative of assets) {
       expect(readFileSync(path.join(userHome, skill, relative))).toEqual(readFileSync(path.join(checkout, 'skills', role, relative)))
     }
+    const runtimeFiles = assets.filter(name => name !== 'SKILL.md').map(name => name.split(path.sep).join('/'))
+    expect(new Set(manifest.requiredSkillFiles?.[role])).toEqual(new Set(runtimeFiles))
+
+    const upstreamManifest = path.join(checkout, 'role.yaml')
+    const originalManifest = readFileSync(upstreamManifest)
+    const upstream = parse(originalManifest.toString())
+    // An older source cannot drop requirements declared by the locally installed bootstrap.
+    delete upstream.installation.distribution.required_skill_files
+    writeFileSync(upstreamManifest, stringify(upstream))
+    for (const name of ['scripts/project.py', 'scripts/cli_output.py', 'scripts/panorama.html', 'reader/assets/vendor/parse5.cjs']) {
+      const entry = path.join(checkout, 'skills', role, name)
+      const original = readFileSync(entry)
+      rmSync(entry)
+      await expect(rebuildVendorAssets({ homeDir, role, manifestPath, manifest })).rejects.toThrow(name)
+      expect(() => verifyInstalledRole(manifest, homeDir, userHome, role)).toThrow(name)
+      expect(readFileSync(path.join(userHome, skill, name))).toEqual(original)
+      writeFileSync(entry, original)
+    }
+    // A newer source may introduce a required runtime asset before the local bootstrap lists it.
+    upstream.installation.distribution.required_skill_files = { [role]: ['scripts/future.py'] }
+    writeFileSync(upstreamManifest, stringify(upstream))
+    await expect(rebuildVendorAssets({ homeDir, role, manifestPath, manifest })).rejects.toThrow('scripts/future.py')
+    expect(() => verifyInstalledRole(manifest, homeDir, userHome, role)).toThrow('scripts/future.py')
+    writeFileSync(upstreamManifest, originalManifest)
 
     for (const name of [role, 'requirement-task']) {
       const entry = path.join(checkout, 'skills', name, 'SKILL.md')

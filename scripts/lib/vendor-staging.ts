@@ -17,7 +17,7 @@ import path from 'node:path'
 import { isPathInside } from './canonical-path.js'
 import { loadMcpCatalog, mergeMcpServer, readMcpServerFile, setupIdentity } from './mcp-catalog.js'
 import { requireRoleName } from './role-assets.js'
-import { readRoleContract } from './role-contract.js'
+import { readRoleContract, requiredSkillFiles } from './role-contract.js'
 import { collectFlattenedSkillSources } from './skill-projection.js'
 import { loadVendorManifest } from './vendors.js'
 
@@ -186,6 +186,7 @@ function requireCanonicalRoleContract(roleRoot: string, role: string, vendorId: 
     throw new Error(`Role "${role}" is missing its declared skills directory: ${skillsPath}`)
   return {
     skillsRoot,
+    requiredSkillFiles: requiredSkillFiles(contract),
     skillsOnly: assets?.skills !== undefined && Object.keys(assets).length === 1,
     mcp: requireRoleAssetRoot(assets, 'mcp', roleManifest),
   }
@@ -413,10 +414,12 @@ export function buildStagingPlan(
   let roleVendorId: string | undefined
   let roleMcpPath: string | undefined
   let roleAssets: PlannedAsset[] = []
+  let sourceRequiredFiles: VendorManifest['requiredSkillFiles']
   if (roleDeclaration !== undefined) {
     roleSource = resolveRoleSource(homeDir, role, roleDeclaration.vendorId, roleDeclaration.source)
     roleVendorId = roleDeclaration.vendorId
     const roots = requireCanonicalRoleContract(roleSource, role, roleVendorId)
+    sourceRequiredFiles = roots.requiredSkillFiles
     roleAssets = expandRoleAssets(roleSource, roots.skillsRoot, roleVendorId, roleDeclaration.setup, roleDeclaration.origin)
     if (roots.skillsOnly && roleAssets.length === 0 && !uniqueOrdinary.some(asset => asset.kind === 'skill'))
       throw new Error(`Role "${role}" declares only skills but its distribution contains no SKILL.md`)
@@ -424,6 +427,15 @@ export function buildStagingPlan(
     roleMcpPath = mcpRoot ? path.join(mcpRoot, 'mcp.json') : undefined
   }
   const assets = requireNoTargetConflicts([...uniqueOrdinary, ...roleAssets], 'Role/shared managed target conflict')
+  for (const declaration of [manifest.requiredSkillFiles, sourceRequiredFiles]) {
+    for (const [skill, files] of Object.entries(declaration ?? {})) {
+      const asset = assets.find(item => item.kind === 'skill' && item.target === path.join('skills', skill))
+      if (!asset)
+        throw new Error(`Missing skill "${skill}" required by role "${role}"`)
+      for (const file of files)
+        requireSource(asset.source, file, 'file', asset.vendorId)
+    }
+  }
   return {
     assets,
     ...(roleSource === undefined ? {} : { roleSource }),

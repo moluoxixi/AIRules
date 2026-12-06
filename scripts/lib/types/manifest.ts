@@ -81,6 +81,7 @@ export interface Vendor {
 export interface VendorManifest {
   hosts?: string[]
   packages?: RolePackageConfig[]
+  requiredSkillFiles?: Record<string, string[]>
   version: number
   vendors: Record<string, Vendor>
   origins?: Record<string, { vendor: string[], links: string[][] }>

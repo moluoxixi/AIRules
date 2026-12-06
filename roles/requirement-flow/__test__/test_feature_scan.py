@@ -210,6 +210,55 @@ class FeatureScanTest(unittest.TestCase):
                         self.assertEqual(data["candidates"][0]["entry"], expected)
                         self.assertNotIn("gitPath", data["candidates"][0])
 
+    def test_unmerged_files_are_gaps_only_in_the_requested_scope(self):
+        def git(*args, expect=0):
+            p = subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Test",
+                                "-c", "user.email=test@example.org", "-c", "commit.gpgSign=false",
+                                "-c", "merge.renames=true", *args], capture_output=True)
+            self.assertEqual(p.returncode, expect, p.stderr)
+            return p.stdout
+        git("init", "-q")
+        conflicted = self.write("src/routes.ts", 'router.get("/base");\n')
+        healthy = self.write("other/routes.ts", 'router.get("/healthy");\n')
+        self.write("src/old.ts", 'const old = () => fetch("/original-endpoint");\n')
+        git("add", ".")
+        git("commit", "-qm", "base")
+        git("checkout", "-qb", "theirs")
+        conflicted.write_text('router.get("/theirs");\n', encoding="utf-8")
+        moved = self.root / "renamed/routes.ts"
+        moved.parent.mkdir()
+        git("mv", "src/old.ts", "renamed/routes.ts")
+        git("commit", "-qam", "rename on theirs")
+        git("checkout", "-qb", "ours", "HEAD~")
+        git("rm", "-q", "src/old.ts")
+        conflicted.write_text('router.get("/ours");\n', encoding="utf-8")
+        git("commit", "-qam", "delete on ours")
+        git("merge", "theirs", expect=1)
+        self.assertIn(b"M src/routes.ts\0", git("ls-files", "-tz", "--cached"))
+        self.assertIn(b"M renamed/routes.ts\0", git("ls-files", "-tz", "--cached"))
+        moved.unlink()
+        moved.parent.rmdir()
+        for flags in ((), ("--summary",)):
+            report = self.scan(*flags)
+            self.assertTrue(report["incomplete"])
+            self.assertEqual(report["repositories"]["."]["unmergedGitPaths"], 2)
+            self.assertEqual(set(report["warnings"][0]["gitPaths"]), {"src/routes.ts", "renamed/routes.ts"})
+            self.assertEqual([c["entry"] for c in report["candidates"]], ["/healthy"])
+            for missing in ("renamed/routes.ts", "renamed"):
+                gap = self.scan("--scope", missing, *flags)
+                self.assertTrue(gap["incomplete"])
+                self.assertEqual(gap["warnings"][0]["gitPaths"], ["renamed/routes.ts"])
+                self.assertEqual(gap["scannedFiles"], 0)
+            self.assertFalse(self.scan("--scope", healthy.relative_to(self.root).as_posix(), *flags)["incomplete"])
+        conflicted.write_text('router.get("/chosen");\n', encoding="utf-8")
+        self.assertEqual(self.scan("--scope", "src")["candidates"], [])
+        git("add", "src/routes.ts")
+        resolved = self.scan("--scope", "src")
+        self.assertFalse(resolved["incomplete"])
+        self.assertEqual(resolved["candidates"][0]["entry"], "/chosen")
+        git("add", "-u", "--", "renamed/routes.ts")
+        self.assertFalse(self.scan()["incomplete"])
+
 
 if __name__ == "__main__":
     unittest.main()
