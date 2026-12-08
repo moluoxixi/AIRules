@@ -276,7 +276,7 @@ function createDiamondFixture(sandbox) {
       const contract = {
         schema_version: 2,
         role_id: role,
-        canonical_root: `roles/${role}`,
+        canonical_root: `bundles/${role}`,
         extends_roles: parents,
         provides: { capabilities },
         installation: {
@@ -285,13 +285,13 @@ function createDiamondFixture(sandbox) {
             name: `${role}-role`,
             source,
             setup: role === 'diamond' ? roleSetup : [{ command: 'parent-setup-must-not-run' }],
-            projections: [{ kind: 'role-assets', source_dir: `roles/${role}` }],
+            projections: [{ kind: 'role-assets', source_dir: `bundles/${role}` }],
           },
         },
       }
-      writeYaml(path.join(seed, 'roles', role, 'role.yaml'), contract)
-      writeYaml(path.join(sandbox.runtime, 'roles', role, 'role.yaml'), contract)
-      writeFile(path.join(seed, 'roles', role, 'skills', `${role}-private`, 'SKILL.md'), `---\nname: ${role}-private\ndescription: Private fixture\n---\n`)
+      writeYaml(path.join(seed, 'bundles', role, 'role.yaml'), contract)
+      writeYaml(path.join(sandbox.runtime, 'bundles', role, 'role.yaml'), contract)
+      writeFile(path.join(seed, 'bundles', role, 'skills', `${role}-private`, 'SKILL.md'), `---\nname: ${role}-private\ndescription: Private fixture\n---\n`)
     }
     writeFile(path.join(seed, 'capabilities', 'install-base', 'skills', 'base-skill', 'SKILL.md'), '---\nname: base-skill\ndescription: Shared base\n---\n')
     writeJson(path.join(seed, 'capabilities', 'install-base', 'mcps.json'), { mcps: { memory: { mcp: server, setup: serverSetup } } })
@@ -329,7 +329,7 @@ function createDiamondFixture(sandbox) {
     const contract = {
       schema_version: 2,
       role_id: 'diamond',
-      canonical_root: 'roles/diamond',
+      canonical_root: 'bundles/diamond',
       extends_roles: ['left', 'right'],
       provides: { capabilities: ['install-base'] },
       installation: { hosts: ['claude', 'codex', 'opencode'], role_vendor: {
@@ -337,10 +337,10 @@ function createDiamondFixture(sandbox) {
         source: rolesRemote.source,
         revision,
         setup: roleSetup,
-        projections: [{ kind: 'role-assets', source_dir: 'roles/diamond' }],
+        projections: [{ kind: 'role-assets', source_dir: 'bundles/diamond' }],
       } },
     }
-    writeYaml(path.join(sandbox.runtime, 'roles', 'diamond', 'role.yaml'), contract)
+    writeYaml(path.join(sandbox.runtime, 'bundles', 'diamond', 'role.yaml'), contract)
   }
   pinRole(rolesRemote.revision)
   return { marker, server, rolesRemote, skillsRemote, pinRole }
@@ -362,7 +362,7 @@ function installSuccess(sandbox, fixture) {
   assert.match(codex, /env = \{ MODE = "fixture" \}/u)
   for (const [name, source] of [
     ['shared', path.join(fixture.skillsRemote.seed, 'skills', 'methods', 'shared', 'SKILL.md')],
-    ['diamond-private', path.join(fixture.rolesRemote.seed, 'roles', 'diamond', 'skills', 'diamond-private', 'SKILL.md')],
+    ['diamond-private', path.join(fixture.rolesRemote.seed, 'bundles', 'diamond', 'skills', 'diamond-private', 'SKILL.md')],
   ]) {
     assert.deepEqual(fs.readFileSync(path.join(sandbox.home, 'vendor', 'skills', name, 'SKILL.md')), fs.readFileSync(source))
   }
@@ -396,7 +396,7 @@ export const roleInstallScenarios = [
     const before = installedSnapshot(sandbox)
     const setupBefore = fs.readFileSync(fixture.marker, 'utf8')
     if (kind === 'skill') {
-      writeFile(path.join(fixture.rolesRemote.seed, 'roles', 'diamond', 'skills', 'shared', 'SKILL.md'), '---\nname: shared\ndescription: Conflicting private skill\n---\n')
+      writeFile(path.join(fixture.rolesRemote.seed, 'bundles', 'diamond', 'skills', 'shared', 'SKILL.md'), '---\nname: shared\ndescription: Conflicting private skill\n---\n')
     }
     else {
       writeJson(path.join(fixture.rolesRemote.seed, 'capabilities', 'install-left', 'mcps.json'), { mcps: { memory: { mcp: { command: 'incompatible' } } } })
@@ -411,9 +411,9 @@ export const roleInstallScenarios = [
   ['preserves the installed version when a real setup process fails', (sandbox, fixture) => {
     installSuccess(sandbox, fixture)
     const before = installedSnapshot(sandbox)
-    writeFile(path.join(fixture.rolesRemote.seed, 'roles', 'diamond', 'skills', 'diamond-private', 'SKILL.md'), '---\nname: diamond-private\ndescription: Uncommitted installation\n---\nupdated\n')
+    writeFile(path.join(fixture.rolesRemote.seed, 'bundles', 'diamond', 'skills', 'diamond-private', 'SKILL.md'), '---\nname: diamond-private\ndescription: Uncommitted installation\n---\nupdated\n')
     fixture.pinRole(commitRemote(sandbox, fixture.rolesRemote))
-    const contractPath = path.join(sandbox.runtime, 'roles', 'diamond', 'role.yaml')
+    const contractPath = path.join(sandbox.runtime, 'bundles', 'diamond', 'role.yaml')
     const failureScript = path.join(sandbox.root, 'fail.mjs')
     writeFile(failureScript, 'process.exit(7)\n')
     const contract = parse(fs.readFileSync(contractPath, 'utf8'))

@@ -52,9 +52,9 @@ function printHelp() {
   airules --version
 
 Commands:
-  install        更新 AIRules 并安装、验证一个角色
-  verify         校验一个已安装角色的宿主投影
-  sync           install 的兼容别名；角色仍为必填
+  install        更新 AIRules 并安装、验证一套能力套装
+  verify         校验一套已安装套装的宿主投影
+  sync           install 的兼容别名；套装名称仍为必填
   contract-diff  确定性比对两个 OpenAPI 3.x 契约
 
 Selectable hosts:

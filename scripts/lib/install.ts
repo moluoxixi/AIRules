@@ -20,7 +20,9 @@ import {
 
 import os from 'node:os'
 import path from 'node:path'
+import { BUNDLE_SOURCE_DIRECTORIES, bundleRootFromManifestPath } from './bundle-layout.js'
 import { areSamePaths, canonicalPath, canonicalPathKey, isPathInside } from './canonical-path.js'
+import { projectCommandsToHost } from './command-projection.js'
 import { findHostConfig, resolveGlobalAgentSkillsPath, resolveHostPaths } from './hosts.js'
 import { buildLinkPlan } from './links.js'
 import { loadMcpCatalog, mergeMcpServer, readMcpServerFile, setupIdentity } from './mcp-catalog.js'
@@ -352,12 +354,12 @@ export function syncFlattenedSkills(
  */
 export async function syncFirstPartySkillsToVendor(sourceRoot: string, moluoHome: string, role = DEFAULT_ROLE) {
   const legacySkillsDir = path.join(sourceRoot, 'skills')
-  const rolesRoot = path.join(sourceRoot, 'roles')
-  const lineage = existsSync(rolesRoot) ? await resolveRoleInheritance(sourceRoot, role) : []
+  const sourceBundleRoots = BUNDLE_SOURCE_DIRECTORIES.map(directory => path.join(sourceRoot, directory)).filter(existsSync)
+  const lineage = sourceBundleRoots.length > 0 ? await resolveRoleInheritance(sourceRoot, role) : []
   const isV2 = lineage.at(-1)?.contract?.schemaVersion === 2
   const selectedRoles = isV2 ? lineage.slice(-1) : lineage
   const sourceSkillRoots = selectedRoles
-    .map(entry => path.join(sourceRoot, 'roles', entry.role, (entry.contract?.assets as { skills?: string } | undefined)?.skills ?? 'skills'))
+    .map(entry => path.join(bundleRootFromManifestPath(entry.manifestPath), (entry.contract?.assets as { skills?: string } | undefined)?.skills ?? 'skills'))
     .filter(existsSync)
 
   if (!isV2 && sourceSkillRoots.length === 0 && existsSync(legacySkillsDir)) {
@@ -400,10 +402,10 @@ export async function syncFirstPartySkillsToVendor(sourceRoot: string, moluoHome
   }
   const currentSkillNames = new Set(skillSources.map(skill => skill.name))
   const normalizedSourceSkillRoots = sourceSkillRoots.map(canonicalPath)
-  const normalizedManagedSkillRoots = existsSync(rolesRoot)
-    ? readdirSync(rolesRoot, { withFileTypes: true })
+  const normalizedManagedSkillRoots = sourceBundleRoots.length > 0
+    ? sourceBundleRoots.flatMap(directory => readdirSync(directory, { withFileTypes: true })
         .filter(entry => entry.isDirectory())
-        .map(entry => path.join(rolesRoot, entry.name, 'skills'))
+        .map(entry => path.join(directory, entry.name, 'skills')))
         .filter(existsSync)
         .map(canonicalPath)
     : normalizedSourceSkillRoots
@@ -436,7 +438,8 @@ export async function syncFirstPartySkillsToVendor(sourceRoot: string, moluoHome
 
 export async function rebuildVendorSkillLinks({ homeDir, manifestPath }: { homeDir: string, manifestPath: string }): Promise<LinkEntry[]> {
   const manifest = await loadVendorManifest(manifestPath)
-  const plan = buildLinkPlan(manifest, homeDir)
+  // Command sources belong to the staging/projection pipeline, never vendor/skills.
+  const plan = buildLinkPlan(manifest, homeDir).filter(entry => entry.kind !== 'commands-dir')
   const vendorSkillsDir = vendorSkillsPath(homeDir)
   const targetSources = new Map<string, string>()
 
@@ -789,7 +792,7 @@ export function projectToHost({
 }
 
 /**
- * 将 skills 投影到指定宿主，并返回是否成功（宿主目录不存在则跳过）。
+ * 将受管资产投影到指定宿主，并返回是否成功（宿主目录不存在则跳过）。
  */
 export function projectHostById(
   host: string,
@@ -815,6 +818,11 @@ export function projectHostById(
     console.warn(`[skip] 宿主目录不存在，跳过投影: ${host} (${hostHomePath})`)
     return { success: false }
   }
+
+  // Clear obsolete command files before normal skills can take over the same name.
+  // Preflight also preserves modified command files instead of overwriting them with a skill link.
+  if (hasHostHome)
+    projectCommandsToHost(config, moluoHome, userHome)
 
   projectToHost({
     userHome,

@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { BUNDLE_SOURCE_DIRECTORIES, selectBundleLayout } from './bundle-layout.js'
 import { isPathInside } from './canonical-path.js'
 import { requireRoleName } from './role-assets.js'
 import { resolveRoleManifestPath } from './roles.js'
@@ -132,6 +133,7 @@ export async function loadRolePackageWorkspace(repoRoot: string, roleValue: unkn
   const role = requireRoleName(roleValue)
   const manifestPath = resolveRoleManifestPath(repoRoot, role)
   const roleRoot = roleRootFromManifestPath(manifestPath)
+  const rolePath = path.relative(fs.realpathSync(path.resolve(repoRoot)), roleRoot).split(path.sep).join('/')
   const manifest = await loadVendorManifest(manifestPath)
   if (!manifest.packages || manifest.packages.length === 0)
     throw new Error(`AIRules role "${role}" does not declare publishable packages`)
@@ -139,18 +141,18 @@ export async function loadRolePackageWorkspace(repoRoot: string, roleValue: unkn
   const packages = manifest.packages.map((config): ResolvedRolePackage => {
     const requestedDirectory = path.resolve(roleRoot, config.path)
     if (!fs.existsSync(requestedDirectory))
-      throw new Error(`Role package directory does not exist: roles/${role}/${config.path}`)
+      throw new Error(`Role package directory does not exist: ${rolePath}/${config.path}`)
     const directory = fs.realpathSync(requestedDirectory)
     if (!isPathInside(roleRoot, directory))
-      throw new Error(`Role package directory escapes roles/${role}: ${config.path}`)
+      throw new Error(`Role package directory escapes ${rolePath}: ${config.path}`)
     const packageJsonPath = path.join(directory, 'package.json')
     if (!fs.existsSync(packageJsonPath) || !fs.statSync(packageJsonPath).isFile())
-      throw new Error(`Role package is missing package.json: roles/${role}/${config.path}`)
+      throw new Error(`Role package is missing package.json: ${rolePath}/${config.path}`)
 
     const packageJson = readPackageJson(packageJsonPath)
     if (packageJson.name !== config.name) {
       throw new Error(
-        `Role package name mismatch at roles/${role}/${config.path}: configured ${config.name}, found ${String(packageJson.name)}`,
+        `Role package name mismatch at ${rolePath}/${config.path}: configured ${config.name}, found ${String(packageJson.name)}`,
       )
     }
     if (typeof packageJson.version !== 'string' || !semverPattern.test(packageJson.version))
@@ -183,24 +185,29 @@ export async function loadRolePackageWorkspace(repoRoot: string, roleValue: unkn
 }
 
 export async function discoverRolePackageWorkspaces(repoRoot: string): Promise<RolePackageWorkspace[]> {
-  const rolesRoot = path.join(fs.realpathSync(path.resolve(repoRoot)), 'roles')
-  if (!fs.existsSync(rolesRoot))
-    return []
+  const root = fs.realpathSync(path.resolve(repoRoot))
+  const roleNames = new Set<string>()
+  for (const directory of BUNDLE_SOURCE_DIRECTORIES) {
+    const sourceRoot = path.join(root, directory)
+    if (!fs.existsSync(sourceRoot))
+      continue
+    for (const entry of fs.readdirSync(sourceRoot, { withFileTypes: true })) {
+      if (entry.isDirectory())
+        roleNames.add(entry.name)
+    }
+  }
 
   const workspaces: RolePackageWorkspace[] = []
-  const roleNames = fs.readdirSync(rolesRoot, { withFileTypes: true })
-    .filter(entry => entry.isDirectory())
-    .map(entry => entry.name)
-    .sort()
-  for (const roleName of roleNames) {
-    const roleRoot = path.join(rolesRoot, roleName)
-    const manifestPath = [
+  for (const roleName of [...roleNames].sort()) {
+    const roleRoot = path.join(root, selectBundleLayout(root, roleName), roleName)
+    const hasManifest = [
       path.join(roleRoot, 'role.yaml'),
       path.join(roleRoot, 'constants', 'skills.ts'),
       path.join(roleRoot, 'constants', 'skills.js'),
-    ].find(candidate => fs.existsSync(candidate))
-    if (manifestPath === undefined)
+    ].some(candidate => fs.existsSync(candidate))
+    if (!hasManifest)
       continue
+    const manifestPath = resolveRoleManifestPath(root, roleName)
     const manifest = await loadVendorManifest(manifestPath)
     if ((manifest.packages?.length ?? 0) > 0)
       workspaces.push(await loadRolePackageWorkspace(repoRoot, roleName))
@@ -227,18 +234,18 @@ export function affectedRolePackageWorkspaces(
 ): RolePackageWorkspace[] {
   const normalizedPaths = changedPaths.map(filePath => filePath.replaceAll('\\', '/').replace(/^\.\//u, ''))
   return workspaces.filter((workspace) => {
-    const rolePrefix = `roles/${workspace.role}/`
-    const exactPaths = new Set([
+    const rolePrefixes = BUNDLE_SOURCE_DIRECTORIES.map(directory => `${directory}/${workspace.role}/`)
+    const exactPaths = new Set(rolePrefixes.flatMap(rolePrefix => [
       `${rolePrefix}role.yaml`,
       `${rolePrefix}constants/skills.js`,
       `${rolePrefix}constants/skills.ts`,
       `${rolePrefix}package.json`,
       `${rolePrefix}pnpm-lock.yaml`,
       `${rolePrefix}pnpm-workspace.yaml`,
-    ])
-    const packagePrefixes = workspace.packages.map(
+    ]))
+    const packagePrefixes = rolePrefixes.flatMap(rolePrefix => workspace.packages.map(
       rolePackage => `${rolePrefix}${rolePackage.relativePath.replaceAll('\\', '/').replace(/\/$/u, '')}/`,
-    )
+    ))
     return normalizedPaths.some(filePath => exactPaths.has(filePath)
       || packagePrefixes.some(prefix => filePath.startsWith(prefix)))
   })

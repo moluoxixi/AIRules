@@ -13,6 +13,7 @@ import type { RoleContractData } from './types/roles.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL, URL } from 'node:url'
+import { isBundleSourceDirectory } from './bundle-layout.js'
 import { CAPABILITY_NAMES, capabilityRegistry, composeCapabilities } from './capabilities.js'
 import { HOST_IDS } from './hosts.js'
 import { setupIdentity } from './mcp-catalog.js'
@@ -174,6 +175,14 @@ function buildLinksForEntry(entry: any): VendorLink[] {
       return projection.skills.map((skillDef: any) =>
         buildSkillLink(projection.sourceBaseDir, skillDef),
       )
+    }
+
+    if (projection.kind === 'commands') {
+      return [{
+        kind: 'commands-dir',
+        source: projection.sourceDir,
+        target: 'vendor/commands',
+      }]
     }
 
     if (projection.kind === 'role-assets') {
@@ -344,7 +353,7 @@ function capabilityVendorOrigins(vendors: Record<string, Vendor>, capabilities: 
 /**
  * 定位清单对应的 role.yaml 角色契约。
  * 源码与 checkout 布局下契约位于清单的角色根目录；
- * dist 布局（dist/roles/<role>/constants/skills.js）下回退到包根的 roles/<role>/role.yaml。
+ * dist/bundles 或兼容 dist/roles 布局回查同布局的包根 role.yaml。
  */
 function resolveRoleContractPath(manifestPath: string): string {
   const resolvedManifest = path.resolve(manifestPath)
@@ -358,8 +367,8 @@ function resolveRoleContractPath(manifestPath: string): string {
 
   const rolesDir = path.dirname(roleRoot)
   const distRoot = path.dirname(rolesDir)
-  if (path.basename(rolesDir) === 'roles' && path.basename(distRoot) === 'dist') {
-    const packagedContract = path.join(path.dirname(distRoot), 'roles', path.basename(roleRoot), 'role.yaml')
+  if (isBundleSourceDirectory(path.basename(rolesDir)) && path.basename(distRoot) === 'dist') {
+    const packagedContract = path.join(path.dirname(distRoot), path.basename(rolesDir), path.basename(roleRoot), 'role.yaml')
     if (fs.existsSync(packagedContract))
       return packagedContract
   }
@@ -381,8 +390,8 @@ function tryLoadRoleContract(manifestPath: string): RoleContractData | undefined
     else {
       const rolesDir = path.dirname(roleRoot)
       const distRoot = path.dirname(rolesDir)
-      if (path.basename(rolesDir) === 'roles' && path.basename(distRoot) === 'dist') {
-        const packagedContract = path.join(path.dirname(distRoot), 'roles', path.basename(roleRoot), 'role.yaml')
+      if (isBundleSourceDirectory(path.basename(rolesDir)) && path.basename(distRoot) === 'dist') {
+        const packagedContract = path.join(path.dirname(distRoot), path.basename(rolesDir), path.basename(roleRoot), 'role.yaml')
         if (fs.existsSync(packagedContract))
           contractPath = packagedContract
       }
@@ -515,7 +524,7 @@ function normalizeProjectionDefinitions(value: unknown, location: string): Vendo
         skills: skills.map((skill, skillIndex) => normalizeSkillDefinition(skill, `${projectionLocation}.skills[${skillIndex}]`)),
       }
     }
-    if (kind === 'role-assets') {
+    if (kind === 'role-assets' || kind === 'commands') {
       return {
         kind,
         sourceDir: manifestString(manifestField(record, 'source_dir', 'sourceDir'), `${projectionLocation}.source_dir`),

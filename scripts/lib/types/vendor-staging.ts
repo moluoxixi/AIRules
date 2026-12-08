@@ -4,6 +4,7 @@ export interface VendorAssetInventory {
   role: string
   roleRoot?: string
   skills: string[]
+  commands: string[]
 }
 
 export interface RebuildVendorAssetsOptions {
@@ -16,7 +17,8 @@ export interface RebuildVendorAssetsOptions {
 
 export interface PlannedAsset {
   vendorId: string
-  kind: VendorLink['kind']
+  kind: VendorLink['kind'] | 'command'
+  commandName?: string
   source: string
   target: string
   setup: SetupCommand[]
@@ -42,6 +44,7 @@ export type SourceKind = 'file' | 'directory'
 
 export interface CanonicalRoleAssetRoots {
   skills: string
+  commands: string
   mcp: string
 }
 

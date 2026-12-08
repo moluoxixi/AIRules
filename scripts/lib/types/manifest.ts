@@ -43,6 +43,10 @@ export type VendorProjection
     skills: SkillDef[]
   }
   | {
+    kind: 'commands'
+    sourceDir: string
+  }
+  | {
     kind: 'role-assets'
     sourceDir: string
   }
@@ -64,7 +68,7 @@ export type VendorNode = VendorRepo | { [category: string]: VendorNode[] }
 export type VendorsConfig = VendorNode[]
 
 export interface VendorLink {
-  kind: 'namespace-dir' | 'skill' | 'role-assets-dir' | 'mcp-file'
+  kind: 'namespace-dir' | 'skill' | 'commands-dir' | 'role-assets-dir' | 'mcp-file'
   source: string
   target: string
   setup?: SetupCommand[]

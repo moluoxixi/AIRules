@@ -6,19 +6,19 @@
     "moduleResolution": "NodeNext",
     "paths": {
       "@moluoxixi/airules-moluoxixi-core": [
-        "./roles/moluoxixi/packages/core/src/index.ts"
+        "./bundles/moluoxixi/packages/core/src/index.ts"
       ],
       "@moluoxixi/airules-moluoxixi-core/channel": [
-        "./roles/moluoxixi/packages/core/src/channel/index.ts"
+        "./bundles/moluoxixi/packages/core/src/channel/index.ts"
       ],
       "@moluoxixi/airules-moluoxixi-core/mem": [
-        "./roles/moluoxixi/packages/core/src/mem/index.ts"
+        "./bundles/moluoxixi/packages/core/src/mem/index.ts"
       ],
       "@moluoxixi/airules-moluoxixi-core/task": [
-        "./roles/moluoxixi/packages/core/src/task/index.ts"
+        "./bundles/moluoxixi/packages/core/src/task/index.ts"
       ],
       "@moluoxixi/airules-moluoxixi-core/testing": [
-        "./roles/moluoxixi/packages/core/src/testing/index.ts"
+        "./bundles/moluoxixi/packages/core/src/testing/index.ts"
       ]
     },
     "types": ["node"],
@@ -35,9 +35,9 @@
     "coverage",
     "dist",
     "node_modules",
-    "roles/*/packages/**",
-    "roles/*/runtime/source/**",
-    "roles/*/skills/*/assets/**",
+    "bundles/*/packages/**",
+    "bundles/*/runtime/source/**",
+    "bundles/*/skills/*/assets/**",
     "vendor"
   ]
 }

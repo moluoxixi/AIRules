@@ -14,7 +14,9 @@ import type {
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { BUNDLE_SOURCE_DIRECTORIES } from './bundle-layout.js'
 import { isPathInside } from './canonical-path.js'
+import { discoverCommandSources } from './command-source.js'
 import { loadMcpCatalog, mergeMcpServer, readMcpServerFile, setupIdentity } from './mcp-catalog.js'
 import { requireRoleName } from './role-assets.js'
 import { readRoleContract, requiredSkillFiles } from './role-contract.js'
@@ -25,6 +27,7 @@ export type { RebuildVendorAssetsOptions, VendorAssetInventory } from './types/v
 
 const defaultCanonicalRoleAssetRoots: CanonicalRoleAssetRoots = {
   skills: 'skills',
+  commands: 'commands',
   mcp: 'mcp',
 }
 
@@ -156,7 +159,7 @@ function requireRoleAssetRoot(
   return normalized
 }
 
-function requireCanonicalRoleContract(roleRoot: string, role: string, vendorId: string) {
+function requireCanonicalRoleContract(roleRoot: string, role: string, vendorId: string, sourceDir: string) {
   const roleManifest = path.join(roleRoot, 'role.yaml')
   const roleManifestStats = fs.lstatSync(roleManifest, { throwIfNoEntry: false })
   if (!roleManifestStats?.isFile() || roleManifestStats.isSymbolicLink()) {
@@ -173,8 +176,8 @@ function requireCanonicalRoleContract(roleRoot: string, role: string, vendorId: 
   if (contract.roleId !== role) {
     throw new Error(`Vendor "${vendorId}" role.yaml role_id must equal selected role "${role}"`)
   }
-  if (contract.canonicalRoot !== undefined && contract.canonicalRoot !== `roles/${role}`) {
-    throw new Error(`Vendor "${vendorId}" role.yaml canonical_root must equal roles/${role}`)
+  if (contract.canonicalRoot !== undefined && contract.canonicalRoot !== sourceDir) {
+    throw new Error(`Vendor "${vendorId}" role.yaml canonical_root must equal ${sourceDir}`)
   }
 
   if (contract.assets !== undefined && !isRecord(contract.assets))
@@ -184,8 +187,13 @@ function requireCanonicalRoleContract(roleRoot: string, role: string, vendorId: 
   const skillsRoot = resolveRoleChild(roleRoot, skillsPath, 'directory')
   if (assets?.skills !== undefined && !skillsRoot)
     throw new Error(`Role "${role}" is missing its declared skills directory: ${skillsPath}`)
+  const commandsPath = requireRoleAssetRoot(assets, 'commands', roleManifest)
+  const commandsRoot = resolveRoleChild(roleRoot, commandsPath, 'directory')
+  if (assets?.commands !== undefined && !commandsRoot)
+    throw new Error(`Role "${role}" is missing its declared commands directory: ${commandsPath}`)
   return {
     skillsRoot,
+    commandsRoot,
     requiredSkillFiles: requiredSkillFiles(contract),
     skillsOnly: assets?.skills !== undefined && Object.keys(assets).length === 1,
     mcp: requireRoleAssetRoot(assets, 'mcp', roleManifest),
@@ -207,16 +215,20 @@ function rejectSymbolicLinkPathSegments(checkoutRoot: string, configuredPath: st
   }
 }
 
-function requireManagedTarget(homeDir: string, kind: VendorLink['kind'], configuredTarget: string): string {
+function requireManagedTarget(homeDir: string, kind: PlannedAsset['kind'], configuredTarget: string): string {
   const vendorRoot = path.resolve(homeDir, 'vendor')
   const target = path.resolve(homeDir, portablePath(configuredTarget))
   const skillsRoot = path.join(vendorRoot, 'skills')
+  const commandsRoot = path.join(vendorRoot, 'commands')
   const mcpsRoot = path.join(vendorRoot, 'mcps')
   const validSkillTarget = (kind === 'skill' || kind === 'namespace-dir')
     && isPathInside(skillsRoot, target) && target !== skillsRoot
   const validMcpTarget = kind === 'mcp-file'
     && isPathInside(mcpsRoot, target) && target !== mcpsRoot && path.basename(target) === 'mcp.json'
-  const valid = validSkillTarget || validMcpTarget
+  const validCommandTarget = kind === 'commands-dir'
+    ? target === commandsRoot
+    : kind === 'command' && isPathInside(commandsRoot, target) && target !== commandsRoot
+  const valid = validSkillTarget || validMcpTarget || validCommandTarget
 
   if (!valid) {
     throw new Error(`Vendor target resolves outside its managed staging root: ${configuredTarget}`)
@@ -247,6 +259,23 @@ function compareStable(left: string, right: string): number {
   return left === right ? 0 : left < right ? -1 : 1
 }
 
+function expandCommands(
+  sourceRoot: string,
+  vendorId: string,
+  setup: NonNullable<VendorLink['setup']>,
+  origin: string,
+): PlannedAsset[] {
+  return discoverCommandSources(sourceRoot).map(({ name, source }) => ({
+    vendorId,
+    kind: 'command',
+    commandName: name,
+    source,
+    target: path.join('commands', fs.statSync(source).isFile() ? `${name}.md` : name),
+    setup,
+    origin,
+  }))
+}
+
 function expandOrdinaryLink(
   homeDir: string,
   vendorId: string,
@@ -255,6 +284,12 @@ function expandOrdinaryLink(
   origin: string,
 ): PlannedAsset[] {
   const checkoutRoot = path.resolve(homeDir, 'vendor', 'repos', vendorId)
+
+  if (link.kind === 'commands-dir') {
+    requireManagedTarget(homeDir, link.kind, link.target)
+    const commandsRoot = requireSource(checkoutRoot, link.source, 'directory', vendorId)
+    return expandCommands(commandsRoot, vendorId, setup, origin)
+  }
 
   if (link.kind === 'namespace-dir') {
     const namespaceRoot = requireSource(checkoutRoot, link.source, 'directory', vendorId)
@@ -309,8 +344,13 @@ function conflicts(left: string, right: string): boolean {
 
 function requireNoTargetConflicts(assets: PlannedAsset[], label: string): PlannedAsset[] {
   const accepted: PlannedAsset[] = []
+  const callableName = (asset: PlannedAsset): string | undefined => asset.kind === 'command'
+    ? asset.commandName?.toLowerCase()
+    : asset.kind === 'skill' ? path.basename(asset.target).toLowerCase() : undefined
   for (const asset of assets) {
-    const previous = accepted.find(candidate => conflicts(candidate.target, asset.target))
+    const name = callableName(asset)
+    const previous = accepted.find(candidate => conflicts(candidate.target, asset.target)
+      || (name !== undefined && (asset.kind === 'command' || candidate.kind === 'command') && callableName(candidate) === name))
     if (previous) {
       // A skill selected by a base role can also be included in a child namespace.
       if (previous.vendorId === asset.vendorId && previous.kind === asset.kind
@@ -352,9 +392,9 @@ function resolveRoleSource(
   vendorId: string,
   sourceDir: string,
 ): string {
-  const expectedSource = path.posix.join('roles', role)
-  if (sourceDir !== expectedSource) {
-    throw new Error(`Vendor "${vendorId}" role-assets source must be exactly ${expectedSource}`)
+  const expectedSources = BUNDLE_SOURCE_DIRECTORIES.map(directory => path.posix.join(directory, role))
+  if (!expectedSources.includes(sourceDir)) {
+    throw new Error(`Vendor "${vendorId}" role-assets source must be exactly ${expectedSources.join(' or ')}`)
   }
 
   const checkoutRoot = path.resolve(homeDir, 'vendor', 'repos', vendorId)
@@ -364,7 +404,7 @@ function resolveRoleSource(
   return roleRoot
 }
 
-function expandRoleAssets(roleRoot: string, skillsRoot: string | undefined, vendorId: string, setup: NonNullable<VendorLink['setup']>, origin: string): PlannedAsset[] {
+function expandRoleAssets(roleRoot: string, skillsRoot: string | undefined, commandsRoot: string | undefined, vendorId: string, setup: NonNullable<VendorLink['setup']>, origin: string): PlannedAsset[] {
   const roleAssets: PlannedAsset[] = []
   if (skillsRoot) {
     for (const { name, source } of collectFlattenedSkillSources(skillsRoot)) {
@@ -379,6 +419,8 @@ function expandRoleAssets(roleRoot: string, skillsRoot: string | undefined, vend
       })
     }
   }
+  if (commandsRoot)
+    roleAssets.push(...expandCommands(commandsRoot, vendorId, setup, origin))
 
   return requireNoTargetConflicts(roleAssets, 'Canonical role-assets target conflict')
 }
@@ -418,10 +460,10 @@ export function buildStagingPlan(
   if (roleDeclaration !== undefined) {
     roleSource = resolveRoleSource(homeDir, role, roleDeclaration.vendorId, roleDeclaration.source)
     roleVendorId = roleDeclaration.vendorId
-    const roots = requireCanonicalRoleContract(roleSource, role, roleVendorId)
+    const roots = requireCanonicalRoleContract(roleSource, role, roleVendorId, roleDeclaration.source)
     sourceRequiredFiles = roots.requiredSkillFiles
-    roleAssets = expandRoleAssets(roleSource, roots.skillsRoot, roleVendorId, roleDeclaration.setup, roleDeclaration.origin)
-    if (roots.skillsOnly && roleAssets.length === 0 && !uniqueOrdinary.some(asset => asset.kind === 'skill'))
+    roleAssets = expandRoleAssets(roleSource, roots.skillsRoot, roots.commandsRoot, roleVendorId, roleDeclaration.setup, roleDeclaration.origin)
+    if (roots.skillsOnly && !roleAssets.some(asset => asset.kind === 'skill') && !uniqueOrdinary.some(asset => asset.kind === 'skill'))
       throw new Error(`Role "${role}" declares only skills but its distribution contains no SKILL.md`)
     const mcpRoot = resolveRoleChild(roleSource, roots.mcp, 'directory')
     roleMcpPath = mcpRoot ? path.join(mcpRoot, 'mcp.json') : undefined
@@ -528,10 +570,11 @@ function validateInventory(
       ? {}
       : { roleRoot: path.join(path.dirname(finalVendorRoot), 'roles', role) }),
     skills,
+    commands: discoverCommandSources(path.join(stagingRoot, 'commands')).map(command => command.name),
   }
 }
 
-const managedEntryNames = ['skills', 'mcps'] as const
+const managedEntryNames = ['skills', 'mcps', 'commands'] as const
 
 function requirePlainDirectoryOrMissing(target: string, label: string): void {
   const stats = fs.lstatSync(target, { throwIfNoEntry: false })

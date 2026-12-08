@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(currentDir, '../../..')
-const tsxCli = path.join(repoRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs')
 const airulesCli = path.join(repoRoot, 'scripts', 'cli.ts')
 const temporaryRoots: string[] = []
 
@@ -62,12 +61,12 @@ function write(root: string, name: string, value: unknown): string {
 }
 
 function runCli(args: string[]) {
-  return spawnSync(process.execPath, [tsxCli, airulesCli, ...args], {
+  return spawnSync(process.execPath, ['--import', 'tsx', airulesCli, ...args], {
     cwd: repoRoot,
     encoding: 'utf8',
     env: {
       ...process.env,
-      // Node >= 23 下 tsx 的 module.register() 会触发 DEP0205 警告污染 stderr，需经 NODE_OPTIONS 透传到 tsx 重启的子进程
+      // Keep Node's loader deprecation warning out of the CLI's machine-readable diagnostics.
       NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --disable-warning=DEP0205`.trim(),
     },
   })

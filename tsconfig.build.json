@@ -9,8 +9,8 @@
     "sourceMap": false
   },
   "include": [
-    "roles/*/constants/**/*.ts",
-    "roles/*/runtime/**/*.ts",
+    "bundles/*/constants/**/*.ts",
+    "bundles/*/runtime/**/*.ts",
     "scripts/**/*.ts"
   ],
   "exclude": [
@@ -18,7 +18,7 @@
     "coverage",
     "dist",
     "node_modules",
-    "roles/*/runtime/source/**",
+    "bundles/*/runtime/source/**",
     "**/__test__/**",
     "vendor"
   ]

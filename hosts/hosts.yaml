@@ -6,10 +6,14 @@ global_agent_skills:
   skills_dir_name: skills
 
 # 路径相对于用户 home，统一使用 /；顺序决定 --host all 和帮助输出顺序。
-# 宿主原生 agents、commands、hooks、settings 由角色的项目初始化器安装。
+# 用户级 commands 按声明投影；项目级 agents/hooks/settings 仍由角色初始化器安装。
 hosts:
   - id: claude
     home_rel_path: .claude
+    commands:
+      format: markdown
+      rel_dir: commands
+      invocation_policy: frontmatter
     mcp:
       home_rel_path: .
       rel_dir: .
@@ -26,6 +30,10 @@ hosts:
   - id: codex
     home_rel_path: .codex
     project_skills: false
+    commands:
+      format: skill
+      rel_dir: skills
+      invocation_policy: codex
     mcp:
       rel_dir: .
       file_name: config.toml
@@ -44,6 +52,10 @@ hosts:
     home_rel_path: .cursor
     skills_dir_name: skills-cursor
     project_skills: false
+    commands:
+      format: markdown
+      rel_dir: commands
+      invocation_policy: native
     mcp:
       rel_dir: .
       file_name: mcp.json
@@ -70,6 +82,10 @@ hosts:
   - id: trae-cn
     home_rel_path: .trae-cn
     project_skills: false
+    commands:
+      format: markdown
+      rel_dir: commands
+      invocation_policy: native
     mcp:
       home_rel_path: AppData/Roaming/Trae CN/User
       rel_dir: .
@@ -106,6 +122,10 @@ hosts:
   - id: qoder
     home_rel_path: .qoder
     project_skills: false
+    commands:
+      format: markdown
+      rel_dir: commands
+      invocation_policy: native
     mcp:
       home_rel_path: AppData/Roaming/Qoder/SharedClientCache
       rel_dir: .
@@ -118,6 +138,10 @@ hosts:
   - id: opencode
     home_rel_path: .config/opencode
     project_skills: false
+    commands:
+      format: markdown
+      rel_dir: commands
+      invocation_policy: native
     mcp:
       rel_dir: .
       file_name: opencode.json

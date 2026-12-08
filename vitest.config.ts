@@ -8,9 +8,9 @@ export default defineConfig({
       '**/.qoder/**',
       '**/.airules/**',
       '**/dist/**',
-      'roles/*/packages/**',
+      'bundles/*/packages/**',
       '.skill-references/**',
-      'roles/*/.sync/**',
+      'bundles/*/.sync/**',
       'vendor/**',
       '.cache-git/**',
     ],
@@ -18,7 +18,7 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text', 'lcov'],
       include: [
-        'roles/*/runtime/**/*.ts',
+        'bundles/*/runtime/**/*.ts',
         'scripts/lib/**/*.ts',
       ],
       exclude: [

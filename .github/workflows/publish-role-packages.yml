@@ -4,12 +4,13 @@ on:
   push:
     branches: [main]
     paths:
-      - 'roles/*/constants/skills.js'
-      - 'roles/*/constants/skills.ts'
-      - 'roles/*/package.json'
-      - 'roles/*/packages/**'
-      - 'roles/*/pnpm-lock.yaml'
-      - 'roles/*/pnpm-workspace.yaml'
+      - 'bundles/*/role.yaml'
+      - 'bundles/*/constants/skills.js'
+      - 'bundles/*/constants/skills.ts'
+      - 'bundles/*/package.json'
+      - 'bundles/*/packages/**'
+      - 'bundles/*/pnpm-lock.yaml'
+      - 'bundles/*/pnpm-workspace.yaml'
 
 permissions:
   contents: read
@@ -103,19 +104,19 @@ jobs:
         run: pnpm exec tsx scripts/role-packages.ts prepare-latest --role "${{ matrix.role }}" --github
 
       - name: Install role workspace dependencies
-        working-directory: roles/${{ matrix.role }}
+        working-directory: bundles/${{ matrix.role }}
         run: pnpm install --include-workspace-root --no-frozen-lockfile
 
       - name: Validate role package configuration
         run: pnpm exec tsx scripts/role-packages.ts verify --role "${{ matrix.role }}"
 
       - name: Run role publish gates and tarball verification
-        working-directory: roles/${{ matrix.role }}
+        working-directory: bundles/${{ matrix.role }}
         run: pnpm run verify:publish && pnpm run typecheck
 
       - name: Publish packages in configured order
         run: pnpm exec tsx scripts/role-packages.ts publish --role "${{ matrix.role }}"
 
       - name: Run role post-publish verification
-        working-directory: roles/${{ matrix.role }}
+        working-directory: bundles/${{ matrix.role }}
         run: pnpm run --if-present verify:published
