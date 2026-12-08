@@ -138,5 +138,64 @@ class EvidenceGateTest(unittest.TestCase):
         self.assertTrue(any("passed test count" in problem for problem in problems))
 
 
+class PythonSuiteDeadlineTest(unittest.TestCase):
+    def setUp(self):
+        # Only dispatch is under test; stage is mocked before any suite runs.
+        self.runner = matrix.Run.__new__(matrix.Run)
+        self.runner.python = sys.executable
+        self.runner.args = SimpleNamespace(
+            offline_netns=False, netns_child=False, python_only=True,
+        )
+
+    def test_existing_suite_deadlines_match_each_platform_wrapper(self):
+        for os_name, reader_timeout in (("nt", 90), ("posix", 60)):
+            with self.subTest(platform=os_name), \
+                    mock.patch.object(matrix, "os", SimpleNamespace(name=os_name)), \
+                    mock.patch.object(self.runner, "stage") as stage:
+                self.runner.run_profile()
+                calls = {call.args[0]: call for call in stage.call_args_list}
+                self.assertEqual(len(stage.call_args_list), len(matrix.PYTHON_SUITES) + 3)
+                for name, minimum in matrix.PYTHON_SUITES:
+                    with self.subTest(suite=name):
+                        call = calls[name.removesuffix(".py")]
+                        self.assertEqual(call.args[2], reader_timeout if name == "test_reader.py" else 60)
+                        self.assertEqual(call.kwargs, {
+                            "kind": "unittest", "minimum": minimum,
+                            "platform_skip": name == "test_evidence.py",
+                        })
+                self.assertEqual(calls["test_reader"].args[1], [
+                    self.runner.python, "-B", "-c", matrix.READER_DIAGNOSTIC_RUNNER,
+                    matrix.ORIGINAL, "test_reader.py",
+                ])
+                for name, minimum in (("test_compat_runner", 10),
+                                      ("test_reader_compat", 8), ("test_core_without_node", 9)):
+                    self.assertEqual(calls[name].args[2], 60)
+                    self.assertEqual(calls[name].kwargs, {
+                        "kind": "unittest", "minimum": minimum, "platform_skip": False,
+                    })
+
+    def test_new_suites_and_explicit_deadlines_keep_their_limits(self):
+        for os_name in ("nt", "posix"):
+            with self.subTest(platform=os_name), \
+                    mock.patch.object(matrix, "os", SimpleNamespace(name=os_name)), \
+                    mock.patch.object(self.runner, "stage") as stage:
+                for name in ("test_reader.py", "test_reader_compat.py", "test_new_suite.py"):
+                    with self.subTest(suite=name, existing=False):
+                        stage.reset_mock()
+                        self.runner.python_suite(matrix.HERE, name, 1)
+                        stage.assert_called_once()
+                        self.assertEqual(stage.call_args.args[2], 60)
+                for existing in (False, True):
+                    for name in ("test_reader.py", "test_new_suite.py"):
+                        for timeout in (0, 17, 60):
+                            with self.subTest(suite=name, existing=existing, timeout=timeout):
+                                stage.reset_mock()
+                                self.runner.python_suite(
+                                    matrix.HERE, name, 1, existing=existing, timeout=timeout,
+                                )
+                                stage.assert_called_once()
+                                self.assertEqual(stage.call_args.args[2], timeout)
+
+
 if __name__ == "__main__":
     unittest.main()

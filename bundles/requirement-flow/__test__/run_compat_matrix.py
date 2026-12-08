@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Run the additive requirement-flow compatibility gate and retain evidence.
 
-This runner never installs dependencies, retries tests, edits source files, or
-changes the existing per-test deadlines. Prepare pnpm/Playwright online first.
+This runner never installs dependencies, retries tests, or edits source files.
+Existing suites keep role.test.ts's platform-specific deadlines.
+Prepare pnpm/Playwright online first.
 RF_COMPAT_REPO_ROOT allows a review overlay to test an unchanged source checkout.
 """
 import argparse
@@ -40,8 +41,8 @@ PYTHON_SUITES = [
     ("test_workflow_conflicts.py", 32),
 ]
 
-# Keep the existing 60-second Reader deadline. Emit the same 30-second stack
-# dumps as role.test.ts, plus per-test timings, to diagnose native-runner stalls.
+# Preserve role.test.ts's Reader deadline for each platform. Emit the same
+# 30-second stack dumps, plus per-test timings, to diagnose native-runner stalls.
 READER_DIAGNOSTIC_RUNNER = r'''import os as _rf_os
 import sys as _rf_sys
 import threading as _rf_threading
@@ -511,7 +512,10 @@ class Run:
         print(name + ": " + record["status"], flush=True)
         return record
 
-    def python_suite(self, directory, name, minimum, *, existing=False, timeout=60):
+    def python_suite(self, directory, name, minimum, *, existing=False, timeout=None):
+        if timeout is None:
+            # Match the existing platform-specific deadline in role.test.ts.
+            timeout = 90 if existing and name == "test_reader.py" and os.name == "nt" else 60
         command = [self.python, "-B", "-m", "unittest", "discover", "-s", directory,
                    "-p", name, "-v"]
         if existing and name == "test_reader.py":
@@ -546,10 +550,10 @@ class Run:
             )
         # Successful Vitest wrappers suppress Python stderr. Execute their Python
         # suites directly to retain exact skip identities and enforce the same
-        # strict compatibility gate on every platform. Each stays within 60 s.
+        # strict compatibility gate and platform deadlines from role.test.ts.
         for name, minimum in PYTHON_SUITES:
             self.python_suite(ORIGINAL, name, minimum, existing=True)
-        self.python_suite(HERE, "test_compat_runner.py", 8)
+        self.python_suite(HERE, "test_compat_runner.py", 10)
         self.python_suite(HERE, "test_reader_compat.py", 8)
         self.python_suite(HERE, "test_core_without_node.py", 9)
         if not self.args.python_only:
