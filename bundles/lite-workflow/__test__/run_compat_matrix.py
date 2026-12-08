@@ -29,7 +29,7 @@ import traceback
 HERE = Path(__file__).resolve().parent
 REPO = Path(os.environ.get("RF_COMPAT_REPO_ROOT", Path(__file__).resolve().parents[3])).resolve()
 REVIEWED_BASE = "3ec69092fb4b25b11a9c49db07e74b25d0f22fd6"
-ORIGINAL = REPO / "bundles/requirement-flow/__test__"
+ORIGINAL = REPO / "bundles/lite-workflow/__test__"
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 VITEST_FILES = [
     "role.test.ts", "reader-search.test.ts", "reader-metadata.test.ts",
@@ -169,7 +169,7 @@ def sha256(path):
 def source_inputs():
     """Fingerprint shipped assets, existing tests, harness and dependency inputs."""
     result = {}
-    for directory in (REPO / "bundles/requirement-flow/skills",
+    for directory in (REPO / "bundles/lite-workflow/skills",
                       ORIGINAL, REPO / "scripts/lib"):
         for path in sorted(directory.rglob("*")):
             if path.is_file() and not {"__pycache__", "node_modules", ".git"}.intersection(path.parts):
@@ -177,8 +177,8 @@ def source_inputs():
     for name in ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
                  "vitest.config.ts", ".gitattributes", ".github/workflows/ci.yml",
                  ".github/workflows/requirement-flow-compat.yml",
-                 "bundles/requirement-flow/role.yaml",
-                 "bundles/requirement-flow/.gitattributes"):
+                 "bundles/lite-workflow/role.yaml",
+                 "bundles/lite-workflow/.gitattributes"):
         path = REPO / name
         if path.is_file():
             result[name] = sha256(path)

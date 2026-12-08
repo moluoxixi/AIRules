@@ -1,16 +1,23 @@
-# Requirement Flow
+# Lite Workflow（轻量工作流）
 
-让人理解业务，让下一位能继续，让交付结论有依据。官方 Ponytail 默认 full 提供最小完整实现的工程取向，宿主负责计划、执行与协作，requirement-flow 补充业务规则、上下文接续和证据意义。
+让人理解业务，让下一位能继续，让交付结论有依据。官方 Ponytail 默认 full 提供最小完整实现的工程取向，宿主负责计划、执行与协作，requirement-flow 技能补充业务规则、上下文接续和证据意义。
+
+下一阶段的入口 Skill、独立 Agent 分工、任务归档与经验命令见[下一阶段计划](NEXT.md)。这是待实现方案，当前已提供的能力如下。
 
 ## 安装与使用
 
+首次安装或从原 `requirement-flow` 套装升级，先更新安装器，再使用新的套装 ID：
+
 ```bash
-airules install requirement-flow --host codex
+npm install --global moluoxixi-ai-rules@latest
+airules install lite-workflow --host codex
 python3 ~/.agents/skills/requirement-flow/scripts/ponytail.py setup --default full
-airules verify requirement-flow --host codex
+airules verify lite-workflow --host codex
 ```
 
-`airules verify` 核对 RF 技能分发。`setup` 通过 Codex 原生插件机制安装或复用官方 Ponytail，并设置用户级默认档位。这个设置也影响使用同一份 Ponytail 配置的其他项目和宿主。单次会话的切档或关闭沿用 Ponytail 自身能力。
+原套装 ID `requirement-flow` 已更名为 `lite-workflow`，后续安装、更新和校验都使用新名称。`requirement-flow`、`requirement-task` 两个技能的名称与调用方式保持不变；已有项目中的 `.requirements` 数据也无需搬移或改写。
+
+`airules verify` 核对本套装的技能分发。`setup` 通过 Codex 原生插件机制安装或复用官方 Ponytail，并设置用户级默认档位。这个设置也影响使用同一份 Ponytail 配置的其他项目和宿主。单次会话的切档或关闭沿用 Ponytail 自身能力。
 
 首次安装后，若 `setup` 报告 `review_required`，在目标项目重新启动 Codex，在启动提示中选择 **Review hooks**，核对 Ponytail 的三项命令并信任、启用认可的 hook。已有会话的 `/hooks` 与 `doctor` 不一致时，以启动复审核对当前插件内容。运行 `python3 ~/.agents/skills/requirement-flow/scripts/ponytail.py doctor` 复查，然后开启新会话。日常直接开发；更新后若宿主提示 hook 已改变，再次审阅即可。`doctor` 只读核对配置，`configuration_ready` 表示当前项目的默认档位和 hook 设置已就绪。实际激活可在新会话的首轮 hook 事件中核对。
 
@@ -18,7 +25,7 @@ airules verify requirement-flow --host codex
 
 `--codex-home` 选择 Codex 的插件与配置目录。Ponytail 的共享配置文件位于 `$XDG_CONFIG_HOME/ponytail/config.json`，未设置时使用 `~/.config/ponytail/config.json`（Windows 使用 APPDATA）。需要隔离默认档位时，同时指定独立的 `XDG_CONFIG_HOME`。有效的 `PONYTAIL_DEFAULT_MODE` 优先于文件设置；若 `doctor` 报告它覆盖了目标档位，在启动 Codex 的环境中修改或取消该变量，再按 `next_step` 复查。无效环境值会被上游忽略；`source` 指出实际使用 `environment`、`config_file` 或 `builtin_default`。
 
-`ponytail-review`、`ponytail-audit`、`ponytail-debt` 等专项能力按实际需要使用，不是 RF 的必经阶段。Codex 中可用 `$ponytail:ponytail-review` 检查当前改动；完整调用方式见[官方命令说明](https://github.com/DietrichGebert/ponytail#commands)。`ultra` 是可选档位，默认仍为 full。日常从需求继续自主执行；RF 可自动发现，也可显式调用 `$requirement-flow`：
+`ponytail-review`、`ponytail-audit`、`ponytail-debt` 等专项能力按实际需要使用，不是本套装的必经阶段。Codex 中可用 `$ponytail:ponytail-review` 检查当前改动；完整调用方式见[官方命令说明](https://github.com/DietrichGebert/ponytail#commands)。`ultra` 是可选档位，默认仍为 full。日常从需求继续自主执行；本套装的技能可自动发现，也可显式调用 `$requirement-flow`：
 
 ```text
 让第一次接手的人看懂当前库存业务及这次改动的影响。
@@ -26,13 +33,13 @@ airules verify requirement-flow --host codex
 检查保存后的回读证据能否证明需求已经满足。
 ```
 
-RF 不要求项目初始化。已有且有依据的状态、权限、接口契约和例外属于完整范围；出现新的业务约束或证据缺口时，随之调整调查与验法。缺失的业务决定或授权只阻塞依赖部分。
+轻量工作流不要求项目初始化。已有且有依据的状态、权限、接口契约和例外属于完整范围；出现新的业务约束或证据缺口时，随之调整调查与验法。缺失的业务决定或授权只阻塞依赖部分。
 
-RF 不增加固定阶段、任务卡门禁或审查循环。官方 full 自带的范围检查、复用取向和非平凡改动的测试要求由 Ponytail 原样提供；业务说明、交接和证据工具按需要使用。
+轻量工作流不增加固定阶段、任务卡门禁或审查循环。官方 full 自带的范围检查、复用取向和非平凡改动的测试要求由 Ponytail 原样提供；业务说明、交接和证据工具按需要使用。
 
 ## 迁移注意事项
 
-从 Trellis 等已有工作流切换到 RF + Ponytail 时，安装新工具不会自动停用项目中原有的流程配置。旧入口仍可能要求建任务、计划审批或固定阶段执行。这属于工作流切换时的配置迁移，不能仅据此判断项目业务代码或 RF 存在缺陷。
+从 Trellis 等已有工作流切换到轻量工作流与 Ponytail 时，安装新工具不会自动停用项目中原有的流程配置。旧入口仍可能要求建任务、计划审批或固定阶段执行。这属于工作流切换时的配置迁移，不能仅据此判断项目业务代码或本套装存在缺陷。
 
 - 按实际安装情况检查 `AGENTS.md`、项目 README、`.codex/hooks.json`、`.codex/config.toml`、项目级 skills/agents 和旧 workflow。只停用或调整与目标工作方式冲突的部分，保留业务规范、验证要求、无关 hook 和其他配置。
 - 保留历史任务、日志和项目规范。停用旧流程不等于删除整个 `.trellis/`，也不应自动改写旧任务的状态或批准记录。
@@ -67,8 +74,8 @@ python3 ~/.agents/skills/requirement-flow/scripts/reader.py --project /path/to/p
 在本仓库用保留的合成样例查阅：选择尚不存在的输出目录，准备后启动服务。
 
 ```bash
-python3 bundles/requirement-flow/__test__/prepare_reader_example.py --output /tmp/requirement-flow-reader-example
-python3 bundles/requirement-flow/skills/requirement-flow/scripts/reader.py \
+python3 bundles/lite-workflow/__test__/prepare_reader_example.py --output /tmp/requirement-flow-reader-example
+python3 bundles/lite-workflow/skills/requirement-flow/scripts/reader.py \
   --project /tmp/requirement-flow-reader-example --entry docs/business/index.md \
   --tasks inventory/docs/copy-decision.md --tasks library/docs/changes --port 8765
 ```

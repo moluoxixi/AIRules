@@ -9,7 +9,7 @@ interface Result { id: string, score: number, terms: string[] }
 function loadSearch(wordSegmenter = true) {
   const context = createContext({ Intl: wordSegmenter ? Intl : { Segmenter: undefined } })
   context.window = context
-  const assets = path.resolve('bundles/requirement-flow/skills/requirement-flow/reader/assets')
+  const assets = path.resolve('bundles/lite-workflow/skills/requirement-flow/reader/assets')
   runInContext(fs.readFileSync(path.join(assets, 'vendor/minisearch.umd.js'), 'utf8'), context)
   let builds = 0
   context.MiniSearch = new Proxy(context.MiniSearch, {

@@ -100,7 +100,7 @@ jobs:
       # 90 seconds; other Python regression suites retain their 60-second limit.
       - name: Run compatibility checks with existing quality gates intact
         run: >-
-          python bundles/requirement-flow/__test__/run_compat_matrix.py
+          python bundles/lite-workflow/__test__/run_compat_matrix.py
           --report-dir artifacts/reader-compat
           --expected-node ${{ matrix.node }}
           --expected-python 3.12
@@ -111,7 +111,7 @@ jobs:
       - name: Prove offline runtime behavior with OS network isolation
         if: runner.os == 'Linux' && matrix.node == '20.19.0'
         run: >-
-          python bundles/requirement-flow/__test__/run_compat_matrix.py
+          python bundles/lite-workflow/__test__/run_compat_matrix.py
           --offline-netns
           --report-dir artifacts/reader-compat/netns
           --expected-node ${{ matrix.node }}
@@ -171,7 +171,7 @@ jobs:
       # with the existing 60-second boundary for each existing suite.
       - name: Run all Python regressions and minimum-runtime compatibility
         run: >-
-          python bundles/requirement-flow/__test__/run_compat_matrix.py
+          python bundles/lite-workflow/__test__/run_compat_matrix.py
           --python-only
           --report-dir artifacts/reader-compat
           --expected-node 20.19.0

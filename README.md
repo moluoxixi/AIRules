@@ -6,7 +6,7 @@ AIRules 为 AI 宿主分发带版本的能力套装。一个 bundle 按需组合
 
 源码目录由 `roles/` 更名为 `bundles/`：这里的一项是一套可安装的能力套装，内部 Agent 再按职责分工。为兼容现有清单和工具，`role.yaml`、`role_id`、`extends_roles`、`role-assets` 及 CLI 参数继续使用原名称；已安装缓存仍位于 `~/.moluoxixi/roles/<name>`。
 
-已有安装请先运行 `npm install --global moluoxixi-ai-rules@latest` 更新安装器，再执行原来的安装或同步命令。新版优先读取 `bundles/`，同时兼容固定旧版本中的 `roles/`；旧安装器无法识别新的源码布局。
+已有安装请先运行 `npm install --global moluoxixi-ai-rules@latest` 更新安装器，再按下文对应套装的当前名称执行安装或同步命令。新版优先读取 `bundles/`，同时兼容固定旧版本中的 `roles/`；旧安装器无法识别新的源码布局。
 
 先区分两个安装层级：
 
@@ -15,19 +15,24 @@ AIRules 为 AI 宿主分发带版本的能力套装。一个 bundle 按需组合
 
 AIRules 安装器负责用户级 package setup、资产分发和受管 skills/commands/MCP 校验，但不调度 agents。计划、执行与协作由宿主按所选能力安排，部分套装另提供项目工作流。
 
-## `requirement-flow`
+## `lite-workflow`
 
 面向能够自主判断和执行的新模型，与官方 Ponytail 默认 full 配合，保留业务理解、上下文接续和可复核的交付依据。
+
+入口 Skill 调度独立 Agent、任务归档与经验命令的后续设计见[下一阶段计划](bundles/lite-workflow/NEXT.md)；该计划尚未实现。
 
 ### 安装
 
 ```bash
-airules install requirement-flow --host codex
+npm install --global moluoxixi-ai-rules@latest
+airules install lite-workflow --host codex
 python3 ~/.agents/skills/requirement-flow/scripts/ponytail.py setup --default full
-airules verify requirement-flow --host codex
+airules verify lite-workflow --host codex
 ```
 
-RF 分发 `requirement-task`（开卡与接续）和 `requirement-flow`（维护任务、产品需求、产品功能全景图），Ponytail 通过官方插件机制单独安装、升级和切档。首次按提示完成原生 hooks 审查，再开新会话；专项能力按需调用。无需逐项目初始化，安装与运行验证的边界见套装说明。
+从旧套装升级时，先将安装器升级到支持 `lite-workflow` 的发布版本，再使用新 ID 安装和校验。旧套装 ID `requirement-flow` 已停用，不保留别名。项目中的业务文档、任务与交接数据继续保留；`requirement-task`、`requirement-flow` 的技能名称、`~/.agents/skills/` 下的安装路径和调用方式不变。
+
+本套装分发 `requirement-task`（开卡与接续）和 `requirement-flow`（维护任务、产品需求、产品功能全景图），Ponytail 通过官方插件机制单独安装、升级和切档。首次按提示完成原生 hooks 审查，再开新会话；专项能力按需调用。无需逐项目初始化，安装与运行验证的边界见套装说明。
 
 ### 功能
 
@@ -37,9 +42,9 @@ RF 分发 `requirement-task`（开卡与接续）和 `requirement-flow`（维护
 
 ### 用法
 
-日常直接从 Codex 提出需求，或使用 `$requirement-flow`。更新通过相同的安装命令完成，项目业务文档与交接记录由项目自行保存。详见[套装说明](bundles/requirement-flow/README.md)。
+日常直接从 Codex 提出需求，或使用 `$requirement-flow`。更新时使用上面的 `airules install lite-workflow --host codex` 命令，项目业务文档与交接记录由项目自行保存。详见[套装说明](bundles/lite-workflow/README.md)。
 
-实际演练、证据与未验证范围见[验证记录](bundles/requirement-flow/VERIFICATION.md)，其中保留失败发现及其闭环依据。
+实际演练、证据与未验证范围见[验证记录](bundles/lite-workflow/VERIFICATION.md)，其中保留失败发现及其闭环依据。
 
 ## `general`
 

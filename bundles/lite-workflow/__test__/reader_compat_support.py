@@ -26,7 +26,7 @@ from urllib.request import ProxyHandler, build_opener
 
 TEST_DIR = Path(__file__).resolve().parent
 REPO_ROOT = Path(os.environ.get('RF_COMPAT_REPO_ROOT', str(TEST_DIR.parents[2]))).resolve()
-SKILL_SOURCE = REPO_ROOT / 'bundles/requirement-flow/skills/requirement-flow'
+SKILL_SOURCE = REPO_ROOT / 'bundles/lite-workflow/skills/requirement-flow'
 STARTUP_TIMEOUT = 10
 HTTP_TIMEOUT = 5
 CHILD_TIMEOUT = 5

@@ -1,6 +1,6 @@
 # Requirement Flow 验证记录
 
-目录说明：源码现位于 `bundles/requirement-flow/`。下文保留历史执行时的 `roles/requirement-flow/` 路径；复跑命令时使用当前源码目录，历史回执与归档内容不作改写。
+目录说明：源码现位于 `bundles/lite-workflow/`。下文保留历史执行时的 `roles/requirement-flow/` 和 `bundles/requirement-flow/` 路径；复跑命令时使用当前源码目录，历史回执与归档内容不作改写。
 
 ## 0.17.0 三个维度与两个技能（试用）
 

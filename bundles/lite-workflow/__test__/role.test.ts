@@ -11,11 +11,12 @@ import { rebuildVendorAssets } from '../../../scripts/lib/vendor-staging.js'
 import { loadVendorManifest } from '../../../scripts/lib/vendors.js'
 import { verifyGlobalAgentSkills, verifyHost, verifyInstalledRole } from '../../../scripts/lib/verify.js'
 
-const role = 'requirement-flow'
+const bundle = 'lite-workflow'
+const flowSkill = 'requirement-flow'
 const tests = fileURLToPath(new URL('.', import.meta.url))
-const roleDirectory = path.resolve(tests, '..')
-const repo = path.resolve(roleDirectory, '../..')
-const skill = path.join('.agents', 'skills', role)
+const bundleDirectory = path.resolve(tests, '..')
+const repo = path.resolve(bundleDirectory, '../..')
+const skill = path.join('.agents', 'skills', flowSkill)
 const regressionRunner = String.raw`import os as _rf_os
 import sys as _rf_sys
 import threading as _rf_threading
@@ -169,8 +170,8 @@ it('projects both Codex skills and updates them without changing project documen
       writeFileSync(path.join(project, 'docs', 'changes', 'check.md'), '# Proposed change\nVerification pending.\n')
     }
     const before = projects.map(snapshot)
-    const roles = await resolveRoleInheritance(repo, role)
-    expect(roles.map(item => item.role)).toEqual([role])
+    const roles = await resolveRoleInheritance(repo, bundle)
+    expect(roles.map(item => item.role)).toEqual([bundle])
     const manifestPath = roles[0].manifestPath
     const manifest = await loadVendorManifest(manifestPath)
     expect(manifest.hosts).toEqual(['codex'])
@@ -178,21 +179,21 @@ it('projects both Codex skills and updates them without changing project documen
     expect(Object.keys(manifest.vendors)).toEqual(['requirement-flow-role'])
     expect(Object.values(manifest.vendors).every(vendor => vendor.setup === undefined)).toBe(true)
     const vendor = manifest.vendors['requirement-flow-role']
-    const checkout = path.join(homeDir, vendor.cloneDir, 'bundles', role)
+    const checkout = path.join(homeDir, vendor.cloneDir, 'bundles', bundle)
     mkdirSync(path.dirname(checkout), { recursive: true })
-    cpSync(roleDirectory, checkout, { recursive: true })
+    cpSync(bundleDirectory, checkout, { recursive: true })
     const installPaths = { ...getDefaultInstallPaths(userHome), moluoHome: homeDir }
     async function projectRole() {
-      const inventory = await rebuildVendorAssets({ homeDir, role, manifestPath, manifest })
-      expect(inventory.skills).toEqual([role, 'requirement-task'])
+      const inventory = await rebuildVendorAssets({ homeDir, role: bundle, manifestPath, manifest })
+      expect(inventory.skills).toEqual([flowSkill, 'requirement-task'])
       ensureInstallRoot(installPaths)
       ensureGlobalSkillLink(installPaths)
       expect(await verifyGlobalAgentSkills(homeDir, userHome)).toBe(true)
-      expect(projectHostById('codex', userHome, homeDir, role).success).toBe(true)
-      expect(await verifyHost('codex', homeDir, userHome, role)).toBe(true)
+      expect(projectHostById('codex', userHome, homeDir, bundle).success).toBe(true)
+      expect(await verifyHost('codex', homeDir, userHome, bundle)).toBe(true)
     }
     await projectRole()
-    expect(readdirSync(path.join(userHome, '.agents', 'skills')).sort()).toEqual([role, 'requirement-task'])
+    expect(readdirSync(path.join(userHome, '.agents', 'skills')).sort()).toEqual([flowSkill, 'requirement-task'])
     const taskSkill = path.join('skills', 'requirement-task')
     expect(snapshot(path.join(userHome, '.agents', taskSkill))).toEqual(snapshot(path.join(checkout, taskSkill)))
     const assets = [
@@ -211,10 +212,10 @@ it('projects both Codex skills and updates them without changing project documen
       ...['project', 'business', 'work', 'verification', 'reader', 'workflow-conflicts'].map(name => path.join('references', `${name}.md`)),
     ]
     for (const relative of assets) {
-      expect(readFileSync(path.join(userHome, skill, relative))).toEqual(readFileSync(path.join(checkout, 'skills', role, relative)))
+      expect(readFileSync(path.join(userHome, skill, relative))).toEqual(readFileSync(path.join(checkout, 'skills', flowSkill, relative)))
     }
     const runtimeFiles = assets.filter(name => name !== 'SKILL.md').map(name => name.split(path.sep).join('/'))
-    expect(new Set(manifest.requiredSkillFiles?.[role])).toEqual(new Set(runtimeFiles))
+    expect(new Set(manifest.requiredSkillFiles?.[flowSkill])).toEqual(new Set(runtimeFiles))
 
     const upstreamManifest = path.join(checkout, 'role.yaml')
     const originalManifest = readFileSync(upstreamManifest)
@@ -223,31 +224,31 @@ it('projects both Codex skills and updates them without changing project documen
     delete upstream.installation.distribution.required_skill_files
     writeFileSync(upstreamManifest, stringify(upstream))
     for (const name of ['scripts/project.py', 'scripts/cli_output.py', 'scripts/panorama.html', 'reader/assets/vendor/parse5.cjs']) {
-      const entry = path.join(checkout, 'skills', role, name)
+      const entry = path.join(checkout, 'skills', flowSkill, name)
       const original = readFileSync(entry)
       rmSync(entry)
-      await expect(rebuildVendorAssets({ homeDir, role, manifestPath, manifest })).rejects.toThrow(name)
-      expect(() => verifyInstalledRole(manifest, homeDir, userHome, role)).toThrow(name)
+      await expect(rebuildVendorAssets({ homeDir, role: bundle, manifestPath, manifest })).rejects.toThrow(name)
+      expect(() => verifyInstalledRole(manifest, homeDir, userHome, bundle)).toThrow(name)
       expect(readFileSync(path.join(userHome, skill, name))).toEqual(original)
       writeFileSync(entry, original)
     }
     // A newer source may introduce a required runtime asset before the local bootstrap lists it.
-    upstream.installation.distribution.required_skill_files = { [role]: ['scripts/future.py'] }
+    upstream.installation.distribution.required_skill_files = { [flowSkill]: ['scripts/future.py'] }
     writeFileSync(upstreamManifest, stringify(upstream))
-    await expect(rebuildVendorAssets({ homeDir, role, manifestPath, manifest })).rejects.toThrow('scripts/future.py')
-    expect(() => verifyInstalledRole(manifest, homeDir, userHome, role)).toThrow('scripts/future.py')
+    await expect(rebuildVendorAssets({ homeDir, role: bundle, manifestPath, manifest })).rejects.toThrow('scripts/future.py')
+    expect(() => verifyInstalledRole(manifest, homeDir, userHome, bundle)).toThrow('scripts/future.py')
     writeFileSync(upstreamManifest, originalManifest)
 
-    for (const name of [role, 'requirement-task']) {
+    for (const name of [flowSkill, 'requirement-task']) {
       const entry = path.join(checkout, 'skills', name, 'SKILL.md')
       const original = readFileSync(entry)
       rmSync(entry)
-      await expect(rebuildVendorAssets({ homeDir, role, manifestPath, manifest })).rejects.toThrow(/SKILL.md/u)
-      expect(() => verifyInstalledRole(manifest, homeDir, userHome, role)).toThrow(/SKILL.md/u)
+      await expect(rebuildVendorAssets({ homeDir, role: bundle, manifestPath, manifest })).rejects.toThrow(/SKILL.md/u)
+      expect(() => verifyInstalledRole(manifest, homeDir, userHome, bundle)).toThrow(/SKILL.md/u)
       writeFileSync(entry, original)
     }
 
-    const changed = path.join(checkout, 'skills', role, 'SKILL.md')
+    const changed = path.join(checkout, 'skills', flowSkill, 'SKILL.md')
     appendFileSync(changed, '\nUpdated guidance for the projection test.\n')
     await projectRole()
     await projectRole()
