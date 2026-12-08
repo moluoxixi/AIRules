@@ -2,18 +2,22 @@
 
 [简体中文](README.md) | English
 
-AIRules distributes versioned role capabilities to AI hosts. A role combines the shared skills, MCP servers, role CLI, project workflows, agents, hooks, and runtime assets it needs.
+AIRules distributes versioned capability bundles to AI hosts. A bundle combines the shared skills, commands, MCP servers, bundle CLI, project workflows, agents, hooks, and runtime assets it needs.
+
+The source directory is now `bundles/`, replacing `roles/`. Each entry is an installable capability bundle; the Agents inside it can have separate execution roles. For compatibility, `role.yaml`, `role_id`, `extends_roles`, `role-assets`, and existing CLI arguments keep their names. Installed caches remain at `~/.moluoxixi/roles/<name>`.
+
+Existing users should first update the installer with `npm install --global moluoxixi-ai-rules@latest`, then use their usual install or sync command. The new loader prefers `bundles/` and also reads the `roles/` layout from pinned older versions. Older installers do not understand the new source layout.
 
 There are two installation layers:
 
-- `airules install <role>` installs user-level assets. It checks out pinned vendors, composes capabilities, projects skills through `~/.agents/skills`, merges host MCP configuration, and installs declared role CLI packages.
-- `init-project` installs project-level assets. It invokes the native role CLI to generate `.moluoxixi/` or `.trellis/`, then adds the AIRules knowledge and Simplified Chinese compatibility extensions.
+- `airules install <role>` installs user-level assets. It checks out pinned vendors, composes capabilities, projects skills through `~/.agents/skills`, distributes commands for each host, merges host MCP configuration, and installs declared bundle CLI packages.
+- `init-project` installs project-level assets. It invokes the native bundle CLI to generate `.moluoxixi/` or `.trellis/`, then adds the AIRules knowledge and Simplified Chinese compatibility extensions.
 
-The AIRules installer handles user-level package setup, asset distribution, and managed skill/MCP verification, but it does not dispatch agents. The host arranges planning, execution, and collaboration using the selected capabilities; some roles also provide project workflows.
+The AIRules installer handles user-level package setup, asset distribution, and managed skill/command/MCP verification, but it does not dispatch agents. The host arranges planning, execution, and collaboration using the selected capabilities; some bundles also provide project workflows.
 
 ## `requirement-flow`
 
-For capable models that judge and execute autonomously, this Codex role complements official Ponytail in full mode with business understanding, continuity, and reviewable evidence.
+For capable models that judge and execute autonomously, this Codex bundle complements official Ponytail in full mode with business understanding, continuity, and reviewable evidence.
 
 ### Install
 
@@ -23,7 +27,7 @@ python3 ~/.agents/skills/requirement-flow/scripts/ponytail.py setup --default fu
 airules verify requirement-flow --host codex
 ```
 
-RF provides two skills. `requirement-task` opens and resumes task cards. `requirement-flow` maintains a shared panorama of tasks, product requirements and product features. Ponytail is installed and updated through its official plugin mechanism, with full as the default and specialist capabilities used when needed. Review its native hooks when prompted, then open a fresh session. No project initialization is needed; the role guide distinguishes installation checks from runtime verification.
+RF provides two skills. `requirement-task` opens and resumes task cards. `requirement-flow` maintains a shared panorama of tasks, product requirements and product features. Ponytail is installed and updated through its official plugin mechanism, with full as the default and specialist capabilities used when needed. Review its native hooks when prompted, then open a fresh session. No project initialization is needed; the bundle guide distinguishes installation checks from runtime verification.
 
 ### Features
 
@@ -33,13 +37,13 @@ The optional reader finds requirements and features alongside project Markdown. 
 
 ### Usage
 
-Describe the work in Codex or invoke `$requirement-flow`. Update with the same install command; business documentation and handoff records remain project-owned. See the [role guide](roles/requirement-flow/README.md).
+Describe the work in Codex or invoke `$requirement-flow`. Update with the same install command; business documentation and handoff records remain project-owned. See the [bundle guide](bundles/requirement-flow/README.md).
 
-The [verification record](roles/requirement-flow/VERIFICATION.md) identifies exercised cases, evidence, unresolved limits, and how observed failures were resolved.
+The [verification record](bundles/requirement-flow/VERIFICATION.md) identifies exercised cases, evidence, unresolved limits, and how observed failures were resolved.
 
 ## `general`
 
-For users who need to remember decisions across sessions, write skills, and organize documents. It also provides the shared base for development roles.
+For users who need to remember decisions across sessions, write skills, and organize documents. It also provides the shared base for development bundles.
 
 ### Install
 
@@ -62,7 +66,7 @@ airules verify general --host all
 
 The default MCP endpoint is `http://localhost:8888/mcp/`. The official Hindsight console at `http://localhost:9999` shows facts, source documents, and entity relationships. Connect a standalone console to an existing API, or use the bundled Docker Compose assets for a new deployment. Model settings live in the user configuration directory and data persists in a named volume. See [memory visualization](capabilities/common/skills/hindsight-memory/references/visualization.md).
 
-The `development` template inherits these capabilities with `extends_roles: [general]`. `moluoxixi`, `trellis`, and `matt` all inherit `development`. Installing a development role includes its inherited capabilities. See [General](roles/general/README.md) and [role inheritance](capabilities/README.md#角色继承).
+The `development` template inherits these capabilities with `extends_roles: [general]`. `moluoxixi`, `trellis`, and `matt` all inherit `development`. Installing a development bundle includes its inherited capabilities. See [General](bundles/general/README.md) and [bundle inheritance](capabilities/README.md#套装继承).
 
 ### Usage
 
@@ -99,7 +103,7 @@ general
     └── trellis
 ```
 
-The template can be installed independently without project initialization. Concrete roles retain their own CLI, workflow, and initialization entry. Add shared development capabilities in the template once. See [Development](roles/development/README.md) for capabilities and inheritance rules.
+The template can be installed independently without project initialization. Concrete bundles retain their own CLI, workflow, and initialization entry. Add shared development capabilities in the template once. See [Development](bundles/development/README.md) for capabilities and inheritance rules.
 
 ### Usage
 
@@ -108,7 +112,7 @@ Use grilling to question this development plan and establish validation criteria
 Use frontend-design to design this interface, then inspect it with Playwright.
 ```
 
-For a new development role, use `schema_version: 2` and declare `extends_roles: [development]` with `provides.capabilities: []` in its `role.yaml`. Add shared capabilities to its own declaration. v2 supports multiple parents, deduplicates shared ancestors and capabilities, and rejects conflicting configurations.
+For a new development bundle, use `schema_version: 2` and declare `extends_roles: [development]` with `provides.capabilities: []` in its `role.yaml`. Add shared capabilities to its own declaration. v2 supports multiple parents, deduplicates shared ancestors and capabilities, and rejects conflicting configurations.
 
 ## `moluoxixi`
 
@@ -122,14 +126,14 @@ airules install moluoxixi --host all
 airules verify moluoxixi --host all
 ```
 
-The role install includes Moluoxixi core and its global CLI, exposed as both commands:
+The bundle install includes Moluoxixi core and its global CLI, exposed as both commands:
 
 ```bash
 moluoxixi --version
 ml --version
 ```
 
-Install the CLI package directly only when you do not want the complete role or need to repair the CLI installation:
+Install the CLI package directly only when you do not want the complete bundle or need to repair the CLI installation:
 
 ```bash
 npm install --global @moluoxixi/airules-moluoxixi-cli
@@ -141,7 +145,7 @@ npm install --global @moluoxixi/airules-moluoxixi-cli
 
 | Layer | Assets | Responsibility |
 | --- | --- | --- |
-| User-level role | Moluoxixi core, `moluoxixi`/`ml`, `init-project` | Native initialization, update, task, memory, workflow, and channel commands |
+| User-level bundle | Moluoxixi core, `moluoxixi`/`ml`, `init-project` | Native initialization, update, task, memory, workflow, and channel commands |
 | Shared capabilities | Shared tools inherited from `development` | General skills, productivity skills, frontend skills, and MCP servers |
 | Native project | `.moluoxixi/workflow.md`, `tasks/`, `spec/`, `scripts/`, `agents/`, host configuration | Workflow state, task artifacts, project rules, and agent definitions |
 | AIRules project extension | `.moluoxixi/knowledge/`, knowledge runtime and hook, `moluoxixi-knowledge` | Source change detection and traceable project knowledge |
@@ -154,7 +158,7 @@ Project workflow entries become slash commands or discoverable skills according 
 
 | Source | Skill | Purpose |
 | --- | --- | --- |
-| Role entry | `init-project` | Run the installed Moluoxixi CLI, then install knowledge, host hooks, and Chinese task conventions |
+| Bundle entry | `init-project` | Run the installed Moluoxixi CLI, then install knowledge, host hooks, and Chinese task conventions |
 | Project workflow | `moluoxixi-start` | Load identity, Git state, active task, and specs, then select the task path |
 | Project workflow | `moluoxixi-brainstorm` | Clarify requirements and tradeoffs and produce PRD, design, and implementation plans |
 | Project workflow | `moluoxixi-before-dev` | Load current task artifacts and applicable `.moluoxixi/spec/` rules before editing |
@@ -181,7 +185,7 @@ Project workflow entries become slash commands or discoverable skills according 
 | `productivity` | `wait-what` | Restate misunderstood material in direct technical English |
 | `productivity` | `writing-for-agents` | Write skills, `AGENTS.md`, and `CLAUDE.md` for agent consumption |
 
-Shared tools are maintained in [Development](roles/development/README.md). The Moluoxixi workflow below owns engineering implementation and review.
+Shared tools are maintained in [Development](bundles/development/README.md). The Moluoxixi workflow below owns engineering implementation and review.
 
 The `common` capability configures the Hindsight HTTP memory MCP at `http://localhost:8888/mcp/`. See [Common](capabilities/common/README.md) for service startup and model configuration. The `coding` capability installs CodeGraph, Context7, and Sequential Thinking MCP for code relationships, library documentation, and structured reasoning. The `frontend` capability installs Playwright MCP for browser inspection and automation.
 
@@ -231,7 +235,7 @@ Put reference material in `.moluoxixi/knowledge/sources/`. On each turn the hook
 
 Use `init-project` only for first-time setup, adding or reconfiguring a host, or restoring extensions. It is unnecessary for shared skills or CLI-only use. Running `moluoxixi init` directly installs native project assets without the AIRules knowledge extension.
 
-Role source: [`roles/moluoxixi`](roles/moluoxixi).
+Bundle source: [`bundles/moluoxixi`](bundles/moluoxixi).
 
 ## `matt`
 
@@ -249,7 +253,7 @@ airules verify matt --host all
 
 #### Installed assets
 
-`matt` inherits the base development capabilities from `development` and separately selects `engineering` to organize engineering work with Matt skills, without project initialization. The install includes shared skills and Hindsight, CodeGraph, Context7, Sequential Thinking, and Playwright MCP servers. Engineering and productivity skills use a pinned upstream revision. Hindsight uses the same project bank as other roles; see [memory visualization](capabilities/common/skills/hindsight-memory/references/visualization.md) for console setup.
+`matt` inherits the base development capabilities from `development` and separately selects `engineering` to organize engineering work with Matt skills, without project initialization. The install includes shared skills and Hindsight, CodeGraph, Context7, Sequential Thinking, and Playwright MCP servers. Engineering and productivity skills use a pinned upstream revision. Hindsight uses the same project bank as other bundles; see [memory visualization](capabilities/common/skills/hindsight-memory/references/visualization.md) for console setup.
 
 #### Skills
 
@@ -303,7 +307,7 @@ Implement this behavior with tdd, then run code-review.
 
 A typical extended chain is `setup-matt-pocock-skills -> to-spec -> to-tickets -> implement -> code-review`; isolated problems can invoke one skill directly. The host, repository documents, or issue tracker owns task state. Confirmed reusable decisions can be retained with `hindsight-memory`.
 
-Role source: [`roles/matt`](roles/matt).
+Bundle source: [`bundles/matt`](bundles/matt).
 
 ## `trellis`
 
@@ -318,7 +322,7 @@ airules verify trellis --host all
 trellis --version
 ```
 
-The role install provides the Trellis CLI and user-level capabilities but does not modify a project. `init-project` creates project-local workflow assets.
+The bundle install provides the Trellis CLI and user-level capabilities but does not modify a project. `init-project` creates project-local workflow assets.
 
 ### Local task dashboard
 
@@ -330,7 +334,7 @@ node .trellis/scripts/airules-dashboard.mjs
 
 Use `--no-open` to skip opening a browser or `--port 3780` to choose a starting port. The launcher fetches the pinned community package `@terranc/trellis-dashboard@0.1.5` on demand through npm without lifecycle scripts. It serves the existing tasks, PRDs, specs and workspace logs on loopback and does not replace the native Trellis CLI. Requires Node.js 18+, npm and Python 3. Stop it with Ctrl+C and do not forward its port.
 
-Existing projects need not re-run `trellis init` just to open the dashboard. After syncing the updated role, run its `init-project/assets/project-extension/runtime/airules-dashboard.mjs` by its installed path from the project root, or use the project-local entry point after the next normal project initialization/reconfiguration.
+Existing projects need not re-run `trellis init` just to open the dashboard. After syncing the updated bundle, run its `init-project/assets/project-extension/runtime/airules-dashboard.mjs` by its installed path from the project root, or use the project-local entry point after the next normal project initialization/reconfiguration.
 
 ### Features
 
@@ -338,8 +342,8 @@ Existing projects need not re-run `trellis init` just to open the dashboard. Aft
 
 | Layer | Assets | Responsibility |
 | --- | --- | --- |
-| User-level role | Trellis CLI and `init-project` | Native `init/update/upgrade/uninstall/mem/workflow/platforms/channel` commands |
-| Shared capabilities | Shared tools inherited from `development` | The same base skills and MCP servers as other development roles |
+| User-level bundle | Trellis CLI and `init-project` | Native `init/update/upgrade/uninstall/mem/workflow/platforms/channel` commands |
+| Shared capabilities | Shared tools inherited from `development` | The same base skills and MCP servers as other development bundles |
 | Native project | `.trellis/workflow.md`, `tasks/`, `spec/`, `scripts/`, `agents/`, host configuration | Plan/Execute/Finish state, task artifacts, specs, and agent definitions |
 | AIRules project extension | `.trellis/knowledge/`, knowledge runtime and hook, `trellis-knowledge` | Source change detection and bidirectionally traceable knowledge |
 
@@ -349,7 +353,7 @@ Native Trellis projects workflow entries as commands or skills according to host
 
 | Source | Skill | Purpose |
 | --- | --- | --- |
-| Role entry | `init-project` | Run native `trellis init`, then add knowledge, README usage, and Chinese task conventions |
+| Bundle entry | `init-project` | Run native `trellis init`, then add knowledge, README usage, and Chinese task conventions |
 | Project workflow | `trellis-start` | Initialize a development session and select the task path |
 | Project workflow | `trellis-brainstorm` | Clarify complex requirements and create PRD, design, and implementation plans |
 | Project workflow | `trellis-before-dev` | Load applicable project coding guidelines before implementation |
@@ -376,9 +380,9 @@ Native Trellis projects workflow entries as commands or skills according to host
 | `productivity` | `wait-what` | Restate misunderstood material |
 | `productivity` | `writing-for-agents` | Write agent-facing documents and skills |
 
-Shared tools are maintained in [Development](roles/development/README.md). The Trellis workflow below owns engineering implementation and review.
+Shared tools are maintained in [Development](bundles/development/README.md). The Trellis workflow below owns engineering implementation and review.
 
-Trellis configures Hindsight, CodeGraph, Context7, Sequential Thinking, and Playwright MCP. Its role-owned MCP manifest is empty; these servers come from `common`, `coding`, and `frontend` capabilities. See [Common](capabilities/common/README.md) for Hindsight service requirements.
+Trellis configures Hindsight, CodeGraph, Context7, Sequential Thinking, and Playwright MCP. Its bundle-owned MCP manifest is empty; these servers come from `common`, `coding`, and `frontend` capabilities. See [Common](capabilities/common/README.md) for Hindsight service requirements.
 
 #### Agents, hooks, and dispatch
 
@@ -413,15 +417,15 @@ Use Trellis to finish this work.
 
 The workflow is Plan → Execute → Finish. Put reference material in `.trellis/knowledge/sources/`; when the hook finds changes it routes through `trellis-knowledge` before the main task.
 
-Use `init-project` only for first-time setup, adding a host, or reconfiguration. It is unnecessary when using only the role's shared skills and MCP servers.
+Use `init-project` only for first-time setup, adding a host, or reconfiguration. It is unnecessary when using only the bundle's shared skills and MCP servers.
 
-Role source: [`roles/trellis`](roles/trellis).
+Bundle source: [`bundles/trellis`](bundles/trellis).
 
 ## `memory-superpowers`
 
 ### Install
 
-This experimental role supports Codex, Claude Code, and Cursor. Once the role is available from the remote distribution source, install it with `airules install memory-superpowers --host codex` and check it with `airules verify memory-superpowers --host codex`. It requires uv, Git, Python 3.12, and network access for the initial pinned dependency downloads. See the [role guide](roles/memory-superpowers/README.md) for initialization commands and host options.
+This experimental bundle supports Codex, Claude Code, and Cursor. Once the bundle is available from the remote distribution source, install it with `airules install memory-superpowers --host codex` and check it with `airules verify memory-superpowers --host codex`. It requires uv, Git, Python 3.12, and network access for the initial pinned dependency downloads. See the [bundle guide](bundles/memory-superpowers/README.md) for initialization commands and host options.
 
 ### Features
 
@@ -429,26 +433,65 @@ Provides project-local Basic Memory, official Superpowers skills, and an on-dema
 
 ### Usage
 
-Initialize each target project with `memory-superpowers` after installing the role. The `review-requirements` skill can be used independently. See the [role guide](roles/memory-superpowers/README.md) and [verification record](roles/memory-superpowers/VERIFICATION.md) for configuration, shared source indexes, and validation limits. Host file projection and MCP protocol tests do not establish real host chat behavior.
+Initialize each target project with `memory-superpowers` after installing the bundle. The `review-requirements` skill can be used independently. See the [bundle guide](bundles/memory-superpowers/README.md) and [verification record](bundles/memory-superpowers/VERIFICATION.md) for configuration, shared source indexes, and validation limits. Host file projection and MCP protocol tests do not establish real host chat behavior.
 
 ## Shared distribution
 
-Shared skills, MCP catalogs, and vendor declarations live together in `capabilities/<capability>/`, such as `capabilities/common/skills/`. Each capability is a data-only directory containing `capability.yaml`, skills, MCP catalogs, and documentation. v2 roles select shared capabilities in `provides.capabilities` and keep their own installation settings in `installation`. The runtime loader lives in `scripts/lib/capabilities.ts`, composes vendors in declaration order, merges compatible projections, deduplicates identical projections, and rejects source or target conflicts. See [capabilities/README.md](capabilities/README.md) for the layout and complete mapping.
+Shared skills, commands, MCP catalogs, and vendor declarations live together in `capabilities/<capability>/`, such as `capabilities/common/skills/`. Each capability is a data-only directory containing `capability.yaml`, its assets, and documentation. v2 bundles select shared capabilities in `provides.capabilities` and keep their own installation settings in `installation`. The runtime loader lives in `scripts/lib/capabilities.ts`, composes vendors in declaration order, merges compatible projections, deduplicates identical projections, and rejects source or target conflicts. See [capabilities/README.md](capabilities/README.md) for the layout and complete mapping.
 
-v2 `extends_roles` combines shared capabilities from multiple parents before the child's own choices. Traversal follows declared parent order and visits each ancestor and capability once. Same-name skills and MCP servers deduplicate only when their sources and effective configurations agree; conflicts, missing parents, and cycles fail. Only `provides.capabilities` is inherited. Private assets, the role vendor, hosts, and CLI packages come from the selected role's `installation`. Staging is validated before setup and managed output is committed. External setup effects cannot be rolled back, and semantic overlap between differently named skills still requires human judgment. v1 and legacy modules retain single inheritance. See [role inheritance](capabilities/README.md#角色继承).
+v2 `extends_roles` combines shared capabilities from multiple parents before the child's own choices. Traversal follows declared parent order and visits each ancestor and capability once. Same-name skills and MCP servers deduplicate only when their sources and effective configurations agree; conflicts, missing parents, and cycles fail. Only `provides.capabilities` is inherited. Private assets, the bundle vendor, hosts, and CLI packages come from the selected bundle's `installation`. Staging is validated before setup and managed output is committed. External setup effects cannot be rolled back, and semantic overlap between differently named skills still requires human judgment. v1 and legacy modules retain single inheritance. See [bundle inheritance](capabilities/README.md#套装继承).
 
-Host directories, aliases, skill projection switches, and MCP formats are declared in [hosts/hosts.yaml](hosts/hosts.yaml). `scripts/lib/hosts.ts` loads and validates the declaration and resolves paths; declaration types live in `scripts/lib/types/`. Adding a host only requires a YAML entry. See [hosts/README.md](hosts/README.md) for fields and maintenance guidance.
+Host directories, aliases, skill projection switches, command projection policies, and MCP formats are declared in [hosts/hosts.yaml](hosts/hosts.yaml). `scripts/lib/hosts.ts` loads and validates the declaration and resolves paths; declaration types live in `scripts/lib/types/`. Adding a host only requires a YAML entry. See [hosts/README.md](hosts/README.md) for fields and maintenance guidance.
 
-```text
-role manifest
-  -> role inheritance and capability composition
-  -> pinned vendor checkout
-  -> staging validation / setup / commit
-  -> canonical ~/.agents/skills
-  -> host skill projection and MCP merge
+```mermaid
+flowchart TD
+  A["User runs airules install"] --> B["Compose bundles and capabilities"]
+  B --> C["Check out pinned vendors"]
+  C --> D["Stage, validate, and run setup"]
+  D --> S["Ordinary skills"]
+  D --> Q["vendor/commands"]
+  D --> M["MCP catalogs"]
+  S --> G["Shared ~/.agents/skills"]
+  G --> H["Host skill projection"]
+  Q --> N{"Native commands confirmed?"}
+  N -->|Yes| NC["Host commands"]
+  N -->|No| FS["Private host Skill"]
+  M --> MC["Merge host MCP configuration"]
+  H --> V["Verify managed assets"]
+  NC --> V
+  FS --> V
+  MC --> V
 ```
 
-The managed shared layer reflects the currently installed role, so roles are not fully isolated environments that accumulate forever. Existing user MCP entries win same-name conflicts. `airules verify` checks managed skills, host links, and MCP server names, not project agents and hooks generated by an initializer; the native workflow checks those assets.
+The managed shared layer reflects the currently installed bundle, so bundles are not fully isolated environments that accumulate forever. Existing user MCP entries win same-name conflicts. `airules verify` checks managed skills, commands, host links, and MCP server names, not project agents and hooks generated by an initializer; the native workflow checks those assets.
+
+### Commands
+
+A bundle's command sources default to `bundles/<role>/commands/`. In a v2 `role.yaml`, `installation.assets.commands` can select another path relative to the bundle. Use either a single file or a directory with supporting resources; the filename or directory name determines the command name:
+
+```text
+bundles/example/commands/review.md
+bundles/example/commands/release/COMMAND.md
+bundles/example/commands/release/references/checklist.md
+```
+
+Names must be 1–64 characters long, using lowercase letters and digits with single hyphens as separators; they cannot start or end with a hyphen. If frontmatter includes `name`, it must match the path name. Same-name commands in different subdirectories conflict. `SKILL.md` is reserved for the generated fallback entry and must not be included in a source command package.
+
+A shared capability can declare this projection in `capability.yaml`, with `source_dir` relative to the capability directory:
+
+```yaml
+role_projections:
+  - kind: commands
+    source_dir: commands
+```
+
+Sources stage separately in `vendor/commands`. Claude, Cursor, OpenCode, Qoder, and TRAE CN receive native commands. Codex receives a Skill in `~/.codex/skills/<name>/`; other hosts receive a fallback in their private skills directory. Neither commands nor their fallback Skills enter shared `~/.agents/skills`. See the [host mapping](hosts/README.md#commands-投影) for all paths.
+
+Sources may include YAML frontmatter. AIRules adds a default `description` when it is missing or contains only whitespace and preserves an existing nonblank description. A fallback `SKILL.md` takes its name from the source path and sets `disable-model-invocation: true` and `user-invocable: true`. Its `agents/openai.yaml` also sets `policy.allow_implicit_invocation: false`. That policy belongs to Codex; other hosts may ignore it. Claude native commands also receive `disable-model-invocation: true`. Hosts whose invocation restrictions remain unverified produce a warning: writing these fields does not establish that the host prevents implicit invocation. Ordinary skills retain their existing invocation policy.
+
+In the command body, use `{{COMMAND_DIR}}` for bundled resources, for example `{{COMMAND_DIR}}/references/checklist.md`. Installation replaces it with `<host-home>/.airules-command-assets/<name>` for a native command or the Skill's own directory for a fallback. `$ARGUMENTS` remains unchanged; expansion depends on the host and is not guaranteed for fallback Skills.
+
+Sync only updates or removes command files generated by AIRules that have not been modified. It preserves conflicting unmanaged files and user edits and reports an error. `verify` checks generated files and resources; it does not execute a command or establish successful invocation in a host conversation.
 
 ## Development
 

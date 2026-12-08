@@ -14,7 +14,14 @@ export interface McpProjection {
   serverCommandFormat?: 'command-and-args' | 'command-array'
 }
 
-/** 单个 AI 宿主的 skills 投影配置。 */
+/** Commands stay host-local so native command hosts do not also discover fallback skills. */
+export interface CommandProjection {
+  format: 'markdown' | 'skill'
+  relDir: string
+  invocationPolicy: 'native' | 'codex' | 'frontmatter' | 'unverified'
+}
+
+/** 单个 AI 宿主的资产投影配置。 */
 export interface HostConfig {
   /** 宿主标识符，也是 --host 参数的值。 */
   id: string
@@ -28,6 +35,8 @@ export interface HostConfig {
   excludedSkills?: string[]
   /** 是否向宿主私有目录投影 skills；false 表示宿主直接复用 canonical `.agents/skills`。 */
   projectSkills?: boolean
+  /** 原生命令或显式调用 skill 的宿主投影；未声明时回退到宿主私有 skills。 */
+  commands?: CommandProjection
   /** 角色可选 MCP 中性源到该宿主配置的投影规则。 */
   mcp?: McpProjection
 }
@@ -47,6 +56,7 @@ export interface ResolvedHostPaths {
   skillsDirName: string
   excludedSkills: string[]
   projectSkills: boolean
+  commands?: CommandProjection
   mcpHome: string
   mcp?: McpProjection
 }

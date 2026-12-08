@@ -1,0 +1,58 @@
+schema_version: 2
+role_id: requirement-flow
+role_version: 0.17.0
+status: experimental
+canonical_root: bundles/requirement-flow
+description: Project panoramas for tasks, product requirements and product features, with optional task cards and reviewable evidence.
+extends_roles: []
+provides:
+  capabilities: []
+installation:
+  hosts: [codex]
+  assets:
+    skills: skills
+  role_vendor:
+    name: requirement-flow-role
+    source: https://github.com/moluoxixi/AIRules.git
+    projections:
+      - kind: role-assets
+        source_dir: bundles/requirement-flow
+      - kind: skills
+        source_base_dir: bundles/requirement-flow/skills
+        skills:
+          - requirement-flow
+          - requirement-task
+  distribution:
+    bootstrap_manifest: role.yaml
+    full_role_path_required: true
+    npm_embedded_source: false
+    required_skill_files:
+      requirement-flow:
+        - references/business.md
+        - references/project.md
+        - references/reader.md
+        - references/verification.md
+        - references/work.md
+        - references/workflow-conflicts.md
+        - scripts/cli_output.py
+        - scripts/evidence.py
+        - scripts/feature_scan.py
+        - scripts/panorama.html
+        - scripts/panorama.py
+        - scripts/ponytail.py
+        - scripts/project.py
+        - scripts/project_view.py
+        - scripts/reader.py
+        - scripts/workflow_conflicts.py
+        - reader/index.html
+        - reader/metadata.mjs
+        - reader/assets/reader.css
+        - reader/assets/reader.js
+        - reader/assets/search.js
+        - reader/assets/ink-landscape-light.jpg
+        - reader/assets/ink-landscape-dark.jpg
+        - reader/assets/vendor/marked.umd.js
+        - reader/assets/vendor/mermaid.tiny.js
+        - reader/assets/vendor/minisearch.umd.js
+        - reader/assets/vendor/parse5.cjs
+        - reader/assets/vendor/purify.min.js

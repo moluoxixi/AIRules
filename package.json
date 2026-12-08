@@ -2,7 +2,7 @@
   "name": "moluoxixi-ai-rules",
   "type": "module",
   "version": "0.2.3",
-  "description": "Remote AI role asset distribution for supported hosts.",
+  "description": "Remote AI bundle asset distribution for supported hosts.",
   "license": "MIT",
   "repository": "https://github.com/moluoxixi/AIRules",
   "exports": {
@@ -22,10 +22,10 @@
     "README-en.md",
     "README.md",
     "bin",
+    "bundles/*/role.yaml",
     "capabilities",
     "dist",
-    "hosts",
-    "roles/*/role.yaml"
+    "hosts"
   ],
   "scripts": {
     "airules": "node bin/airules.js",

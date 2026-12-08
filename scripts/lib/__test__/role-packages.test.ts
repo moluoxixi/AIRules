@@ -21,11 +21,11 @@ afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true })
 })
 
-function createRepository(options: { reverseOrder?: boolean, wrongName?: boolean } = {}): string {
+function createRepository(options: { layout?: 'bundles' | 'roles', reverseOrder?: boolean, wrongName?: boolean } = {}): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'airules-role-release-'))
   temporaryRoots.push(root)
   fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}\n')
-  const roleRoot = path.join(root, 'roles', 'demo')
+  const roleRoot = path.join(root, options.layout ?? 'bundles', 'demo')
   const core = { name: '@demo/core', version: '1.2.3', publishConfig: { access: 'public' } }
   const cli = {
     name: options.wrongName ? '@demo/wrong' : '@demo/cli',
@@ -66,6 +66,23 @@ describe('role package publication contract', () => {
     expect((await discoverRolePackageWorkspaces(root)).map(item => item.role)).toEqual(['demo'])
   })
 
+  it('keeps legacy source workspaces readable and prefers a same-name bundle', async () => {
+    const root = createRepository({ layout: 'roles' })
+    expect((await discoverRolePackageWorkspaces(root)).map(item => item.role)).toEqual(['demo'])
+    const bundleRoot = path.join(root, 'bundles', 'demo')
+    fs.mkdirSync(path.dirname(bundleRoot), { recursive: true })
+    fs.cpSync(path.join(root, 'roles', 'demo'), bundleRoot, { recursive: true })
+    const workspaces = await discoverRolePackageWorkspaces(root)
+    expect(workspaces).toHaveLength(1)
+    expect(workspaces[0].roleRoot).toBe(fs.realpathSync(bundleRoot))
+  })
+
+  it('does not publish an old workspace hidden by an empty new bundle directory', async () => {
+    const root = createRepository({ layout: 'roles' })
+    fs.mkdirSync(path.join(root, 'bundles', 'demo'), { recursive: true })
+    expect(await discoverRolePackageWorkspaces(root)).toEqual([])
+  })
+
   it('increments patch versions and selects stable or prerelease npm dist-tags', () => {
     expect(nextPatchVersion('0.6.20')).toBe('0.6.21')
     expect(nextPatchVersion('0.6.20-beta.2')).toBe('0.6.21')
@@ -80,6 +97,12 @@ describe('role package publication contract', () => {
 
   it('selects changed role workspaces from package and publication config paths', async () => {
     const workspaces = await discoverRolePackageWorkspaces(createRepository())
+    expect(affectedRolePackageWorkspaces(workspaces, ['bundles/demo/packages/core/src/index.ts']))
+      .toEqual(workspaces)
+    expect(affectedRolePackageWorkspaces(workspaces, ['.\\bundles\\demo\\constants\\skills.js']))
+      .toEqual(workspaces)
+    expect(affectedRolePackageWorkspaces(workspaces, ['bundles/demo/role.yaml']))
+      .toEqual(workspaces)
     expect(affectedRolePackageWorkspaces(workspaces, ['roles/demo/packages/core/src/index.ts']))
       .toEqual(workspaces)
     expect(affectedRolePackageWorkspaces(workspaces, ['.\\roles\\demo\\constants\\skills.js']))
@@ -87,6 +110,8 @@ describe('role package publication contract', () => {
     expect(affectedRolePackageWorkspaces(workspaces, ['roles/demo/skills/demo/SKILL.md']))
       .toEqual([])
     expect(affectedRolePackageWorkspaces(workspaces, ['roles/other/packages/core/src/index.ts']))
+      .toEqual([])
+    expect(affectedRolePackageWorkspaces(workspaces, ['bundles/other/packages/core/src/index.ts']))
       .toEqual([])
   })
 

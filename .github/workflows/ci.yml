@@ -115,28 +115,28 @@ jobs:
           scripts/lib/__test__/install-cli.test.ts
           scripts/lib/__test__/role-packages.test.ts
           scripts/lib/__test__/vendor-staging.test.ts
-          roles/moluoxixi/__test__/init-project.test.ts
-          roles/moluoxixi/__test__/moluoxixi-source.test.ts
-          roles/trellis/__test__/trellis-mcp-projection.test.ts
-          roles/general/__test__/general-role.test.ts
-          roles/development/__test__/development-role.test.ts
-          roles/matt/__test__/matt-role.test.ts
-          roles/memory-superpowers/__test__/role.test.ts
-          roles/requirement-flow/__test__/role.test.ts
+          bundles/moluoxixi/__test__/init-project.test.ts
+          bundles/moluoxixi/__test__/moluoxixi-source.test.ts
+          bundles/trellis/__test__/trellis-mcp-projection.test.ts
+          bundles/general/__test__/general-role.test.ts
+          bundles/development/__test__/development-role.test.ts
+          bundles/matt/__test__/matt-role.test.ts
+          bundles/memory-superpowers/__test__/role.test.ts
+          bundles/requirement-flow/__test__/role.test.ts
 
       - name: Test Trellis Dashboard and extension regressions
         if: ${{ !cancelled() }}
         run: >-
           pnpm exec vitest run
-          roles/trellis/__test__/trellis-dashboard.test.ts
-          roles/trellis/__test__/trellis-role.test.ts
-          roles/trellis/__test__/trellis-knowledge-extension.test.ts
+          bundles/trellis/__test__/trellis-dashboard.test.ts
+          bundles/trellis/__test__/trellis-role.test.ts
+          bundles/trellis/__test__/trellis-knowledge-extension.test.ts
 
       - name: Test Trellis Dashboard on native Windows
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         shell: pwsh
         timeout-minutes: 6
-        run: ./roles/trellis/__test__/dashboard-windows-smoke.ps1 -RepoRoot $env:GITHUB_WORKSPACE
+        run: ./bundles/trellis/__test__/dashboard-windows-smoke.ps1 -RepoRoot $env:GITHUB_WORKSPACE
 
   trellis-dashboard-acceptance:
     name: Trellis Dashboard browser and Ctrl+C (Windows)
@@ -169,7 +169,7 @@ jobs:
         run: |
           $Tools = "$env:RUNNER_TEMP/trellis-dashboard-tools"
           New-Item -ItemType Directory -Path $Tools -Force | Out-Null
-          Copy-Item roles/trellis/__test__/dashboard-acceptance-tools/package.json,roles/trellis/__test__/dashboard-acceptance-tools/package-lock.json -Destination $Tools
+          Copy-Item bundles/trellis/__test__/dashboard-acceptance-tools/package.json,bundles/trellis/__test__/dashboard-acceptance-tools/package-lock.json -Destination $Tools
           npm ci --prefix $Tools --ignore-scripts --no-audit --no-fund
           exit $LASTEXITCODE
 
@@ -180,21 +180,21 @@ jobs:
       - name: Render and navigate the real Dashboard
         if: ${{ !cancelled() && steps.browser_install.outcome == 'success' }}
         timeout-minutes: 4
-        run: node roles/trellis/__test__/dashboard-browser-acceptance.mjs --tools-directory "$env:RUNNER_TEMP/trellis-dashboard-tools" --output "$env:RUNNER_TEMP/trellis-acceptance/browser"
+        run: node bundles/trellis/__test__/dashboard-browser-acceptance.mjs --tools-directory "$env:RUNNER_TEMP/trellis-dashboard-tools" --output "$env:RUNNER_TEMP/trellis-acceptance/browser"
 
       - name: Assert Ctrl+C process-state safeguards
         if: ${{ !cancelled() }}
-        run: python roles/trellis/__test__/dashboard-console-acceptance.test.py
+        run: python bundles/trellis/__test__/dashboard-console-acceptance.test.py
 
       - name: Check native Ctrl+C, descendants, and port reuse
         if: ${{ !cancelled() }}
         timeout-minutes: 4
         run: |
           $FixtureRoot = "$env:RUNNER_TEMP/trellis-acceptance/console-fixture"
-          node roles/trellis/__test__/dashboard-acceptance-fixture.mjs --output $FixtureRoot
+          node bundles/trellis/__test__/dashboard-acceptance-fixture.mjs --output $FixtureRoot
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $Fixture = Get-Content -LiteralPath "$FixtureRoot/fixture.json" -Raw | ConvertFrom-Json
-          python roles/trellis/__test__/dashboard-console-acceptance.py --project $Fixture.project --launcher $Fixture.launcher --node (Get-Command node.exe).Source --output "$env:RUNNER_TEMP/trellis-acceptance/console/result.json"
+          python bundles/trellis/__test__/dashboard-console-acceptance.py --project $Fixture.project --launcher $Fixture.launcher --node (Get-Command node.exe).Source --output "$env:RUNNER_TEMP/trellis-acceptance/console/result.json"
           exit $LASTEXITCODE
 
       - name: Disable Edge first-run onboarding on disposable Windows CI VM
@@ -217,7 +217,7 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: >-
-          ./roles/trellis/__test__/dashboard-auto-open.ps1
+          ./bundles/trellis/__test__/dashboard-auto-open.ps1
           -RepoRoot $env:GITHUB_WORKSPACE
           -EvidenceParent "$env:RUNNER_TEMP/trellis-acceptance"
           -ObserveSeconds 30
@@ -298,11 +298,11 @@ jobs:
         run: pnpm exec tsx scripts/role-packages.ts verify --role "${{ matrix.role }}"
 
       - name: Install role workspace dependencies
-        working-directory: roles/${{ matrix.role }}
+        working-directory: bundles/${{ matrix.role }}
         run: pnpm install --include-workspace-root --no-frozen-lockfile
 
       - name: Test, typecheck, and verify publish tarballs
-        working-directory: roles/${{ matrix.role }}
+        working-directory: bundles/${{ matrix.role }}
         run: pnpm run verify:publish && pnpm run typecheck
 
   memory-superpowers-integration:
@@ -329,18 +329,18 @@ jobs:
         uses: astral-sh/setup-uv@v6
         with:
           python-version: '3.12'
-          cache-dependency-glob: roles/memory-superpowers/**/*.py
+          cache-dependency-glob: bundles/memory-superpowers/**/*.py
 
       - name: Verify real pinned BMAD installation and input preservation
-        run: uv run roles/memory-superpowers/__test__/bmad_integration.py
+        run: uv run bundles/memory-superpowers/__test__/bmad_integration.py
 
       - name: Initialize an isolated Basic Memory project
         id: memory_init
         if: ${{ !cancelled() }}
         run: |
           mkdir -p "$RUNNER_TEMP/airules-memory-integration"
-          uv run roles/memory-superpowers/skills/memory-superpowers/scripts/project.py init --project "$RUNNER_TEMP/airules-memory-integration" --host codex
+          uv run bundles/memory-superpowers/skills/memory-superpowers/scripts/project.py init --project "$RUNNER_TEMP/airules-memory-integration" --host codex
 
       - name: Verify real MCP handshake and repeat initialization
         if: ${{ !cancelled() && steps.memory_init.outcome == 'success' }}
-        run: uv run --with mcp roles/memory-superpowers/__test__/integration.py "$RUNNER_TEMP/airules-memory-integration"
+        run: uv run --with mcp bundles/memory-superpowers/__test__/integration.py "$RUNNER_TEMP/airules-memory-integration"

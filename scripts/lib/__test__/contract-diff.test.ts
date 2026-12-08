@@ -1789,7 +1789,8 @@ describe('contract diff normalization', () => {
     const output = path.join(root, 'cli-directory-evidence', 'audit.json')
     const repoRoot = path.resolve()
     const result = spawnSync(process.execPath, [
-      path.join(repoRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs'),
+      '--import',
+      'tsx',
       path.join(repoRoot, 'scripts', 'cli.ts'),
       'contract-diff',
       '--expected',
@@ -1803,7 +1804,7 @@ describe('contract diff normalization', () => {
       encoding: 'utf8',
       env: {
         ...process.env,
-        // Node >= 23 下 tsx 的 module.register() 会触发 DEP0205 警告污染 stderr，需经 NODE_OPTIONS 透传到 tsx 重启的子进程
+        // Keep Node's loader deprecation warning out of the CLI's machine-readable diagnostics.
         NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --disable-warning=DEP0205`.trim(),
       },
     })

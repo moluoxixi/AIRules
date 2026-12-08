@@ -4,22 +4,22 @@ on:
   pull_request:
     paths:
       - .github/workflows/historical-evidence.yml
-      - roles/requirement-flow/__test__/verify_historical_attachments.py
-      - roles/requirement-flow/__test__/test_verify_historical_attachments.py
-      - roles/requirement-flow/verification/historical-attachments/**
-      - roles/requirement-flow/verification/historical-attachments-manifest.json
-      - roles/requirement-flow/verification/historical-attachments.md
-      - roles/requirement-flow/verification/peer-review-*.md
+      - bundles/requirement-flow/__test__/verify_historical_attachments.py
+      - bundles/requirement-flow/__test__/test_verify_historical_attachments.py
+      - bundles/requirement-flow/verification/historical-attachments/**
+      - bundles/requirement-flow/verification/historical-attachments-manifest.json
+      - bundles/requirement-flow/verification/historical-attachments.md
+      - bundles/requirement-flow/verification/peer-review-*.md
   push:
     branches: [main]
     paths:
       - .github/workflows/historical-evidence.yml
-      - roles/requirement-flow/__test__/verify_historical_attachments.py
-      - roles/requirement-flow/__test__/test_verify_historical_attachments.py
-      - roles/requirement-flow/verification/historical-attachments/**
-      - roles/requirement-flow/verification/historical-attachments-manifest.json
-      - roles/requirement-flow/verification/historical-attachments.md
-      - roles/requirement-flow/verification/peer-review-*.md
+      - bundles/requirement-flow/__test__/verify_historical_attachments.py
+      - bundles/requirement-flow/__test__/test_verify_historical_attachments.py
+      - bundles/requirement-flow/verification/historical-attachments/**
+      - bundles/requirement-flow/verification/historical-attachments-manifest.json
+      - bundles/requirement-flow/verification/historical-attachments.md
+      - bundles/requirement-flow/verification/peer-review-*.md
 
 permissions:
   contents: read
@@ -39,8 +39,8 @@ jobs:
         with:
           python-version: '3.12'
       - name: Verify unit regression cases (normal mode)
-        run: python -B -m unittest discover -s roles/requirement-flow/__test__ -p test_verify_historical_attachments.py -v
+        run: python -B -m unittest discover -s bundles/requirement-flow/__test__ -p test_verify_historical_attachments.py -v
       - name: Verify guards remain active with python -O
-        run: python -O -B -m unittest discover -s roles/requirement-flow/__test__ -p test_verify_historical_attachments.py -v
+        run: python -O -B -m unittest discover -s bundles/requirement-flow/__test__ -p test_verify_historical_attachments.py -v
       - name: Independently verify and relocate all 41 real archives
-        run: python -B roles/requirement-flow/__test__/verify_historical_attachments.py
+        run: python -B bundles/requirement-flow/__test__/verify_historical_attachments.py

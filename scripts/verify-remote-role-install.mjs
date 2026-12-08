@@ -19,7 +19,7 @@ try {
     ['right', ['base'], ['common', 'frontend']],
     ['diamond', ['left', 'right'], ['common']],
   ]) {
-    writeYaml(path.join(sandbox.runtime, 'roles', role, 'role.yaml'), {
+    writeYaml(path.join(sandbox.runtime, 'bundles', role, 'role.yaml'), {
       schema_version: 2,
       role_id: role,
       extends_roles: parents,
@@ -43,7 +43,7 @@ try {
   assert.equal(installed.status, 0, `${installed.stdout}\n${installed.stderr}`)
   const { loadVendorManifest } = await import(pathToFileURL(path.join(sandbox.runtime, 'dist', 'scripts', 'lib', 'vendors.js')).href)
   const { collectFlattenedSkillSources } = await import(pathToFileURL(path.join(sandbox.runtime, 'dist', 'scripts', 'lib', 'skill-projection.js')).href)
-  const manifest = await loadVendorManifest(path.join(sandbox.runtime, 'roles', 'diamond', 'role.yaml'))
+  const manifest = await loadVendorManifest(path.join(sandbox.runtime, 'bundles', 'diamond', 'role.yaml'))
   assert.deepEqual(Object.keys(manifest.vendors), ['diamond-role', 'hindsight-memory', 'mattpocock', 'anthropic-skills'])
   const expected = new Map()
   for (const [name, vendor] of Object.entries(manifest.vendors)) {

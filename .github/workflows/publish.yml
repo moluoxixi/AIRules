@@ -11,9 +11,9 @@ on:
       - 'capabilities/**'
       - 'hosts/**'
       - 'docs/**'
-      - 'roles/*/constants/**'
-      - 'roles/*/role.yaml'
-      - 'roles/*/runtime/**'
+      - 'bundles/*/constants/**'
+      - 'bundles/*/role.yaml'
+      - 'bundles/*/runtime/**'
       - 'scripts/**'
       - '!scripts/**/__test__/**'
       - tsconfig.json

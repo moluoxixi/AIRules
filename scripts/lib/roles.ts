@@ -2,6 +2,7 @@ import type { RoleInheritanceEntry, RolePaths } from './types/roles.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { selectBundleLayout } from './bundle-layout.js'
 import { isPathInside } from './canonical-path.js'
 import { requireRoleName } from './role-assets.js'
 import { readRoleContract, requireRoleInheritance } from './role-contract.js'
@@ -14,7 +15,8 @@ export const COMMON_ROLE = ''
 
 export function requireRolePaths(repoRoot: string, roleValue: unknown): RolePaths {
   const role = requireRoleName(roleValue)
-  const rolesRoot = path.join(path.resolve(repoRoot), 'roles')
+  const sourceLayout = selectBundleLayout(repoRoot, role)
+  const rolesRoot = path.join(path.resolve(repoRoot), sourceLayout)
   const requestedRoot = path.join(rolesRoot, role)
   if (!fs.statSync(requestedRoot, { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error(`Unknown AIRules role "${role}": ${requestedRoot}`)
@@ -28,7 +30,7 @@ export function requireRolePaths(repoRoot: string, roleValue: unknown): RolePath
   const constantsStats = fs.lstatSync(requestedConstantsDir, { throwIfNoEntry: false })
   if (!hasRoleYaml) {
     if (!constantsStats) {
-      throw new Error(`Missing AIRules role skill manifest: roles/${role}/role.yaml (legacy fallback: constants/skills.ts)`)
+      throw new Error(`Missing AIRules role skill manifest: ${sourceLayout}/${role}/role.yaml (legacy fallback: constants/skills.ts)`)
     }
     if (!constantsStats.isDirectory() && !constantsStats.isSymbolicLink()) {
       throw new Error(`Missing AIRules role constants directory: ${requestedConstantsDir}`)
@@ -92,8 +94,9 @@ export async function resolveRoleInheritance(repoRoot: string, roleValue: unknow
     const contract = path.basename(manifestPath).toLowerCase() === 'role.yaml' ? readRoleContract(manifestPath) : undefined
     if (contract?.roleId !== undefined && contract.roleId !== roleName)
       throw new Error(`Role contract "${manifestPath}" role_id must equal "${roleName}" (${inheritancePath.join(' → ')})`)
-    if (contract?.canonicalRoot !== undefined && contract.canonicalRoot !== `roles/${roleName}`)
-      throw new Error(`Role contract "${manifestPath}" canonical_root must equal roles/${roleName} (${inheritancePath.join(' → ')})`)
+    const expectedRoot = `${selectBundleLayout(repoRoot, roleName)}/${roleName}`
+    if (contract?.canonicalRoot !== undefined && contract.canonicalRoot !== expectedRoot)
+      throw new Error(`Role contract "${manifestPath}" canonical_root must equal ${expectedRoot} (${inheritancePath.join(' → ')})`)
     const parents = contract?.extendsRoles ?? await loadLegacyRoleExtendsRoles(manifestPath)
     for (const parent of parents) {
       try {
@@ -128,8 +131,9 @@ export function resolveRoleManifestPath(
 
   const role = requireRoleName(roleValue)
   const resolvedRepoRoot = fs.realpathSync(path.resolve(repoRoot))
-  const sourceRoleRoot = path.join(resolvedRepoRoot, 'roles', role)
-  const distRoleRoot = path.join(resolvedRepoRoot, 'dist', 'roles', role)
+  const sourceLayout = selectBundleLayout(resolvedRepoRoot, role)
+  const sourceRoleRoot = path.join(resolvedRepoRoot, sourceLayout, role)
+  const distRoleRoot = path.join(resolvedRepoRoot, 'dist', sourceLayout, role)
   const candidates = options.preferDist
     ? [
         [sourceRoleRoot, path.join(sourceRoleRoot, 'role.yaml')],
@@ -147,11 +151,11 @@ export function resolveRoleManifestPath(
       ] as const
 
   for (const [roleRoot, manifestPath] of candidates) {
-    if (fs.existsSync(manifestPath)) {
+    if (fs.lstatSync(manifestPath, { throwIfNoEntry: false }) !== undefined) {
       return resolveManifestCandidate(resolvedRepoRoot, roleRoot, manifestPath)
     }
   }
-  throw new Error(`Missing AIRules role skill manifest: roles/${role}/role.yaml (legacy fallback: constants/skills.ts)`)
+  throw new Error(`Missing AIRules role skill manifest: ${sourceLayout}/${role}/role.yaml (legacy fallback: constants/skills.ts)`)
 }
 
 function resolveManifestCandidate(repoRoot: string, requestedRoleRoot: string, manifestPath: string): string {

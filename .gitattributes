@@ -1,17 +1,17 @@
 # Preserve the selected Moluoxixi role files byte-for-byte on every platform.
-roles/moluoxixi/.agents/** -text whitespace=-trailing-space
-roles/moluoxixi/.claude/** -text whitespace=-trailing-space
-roles/moluoxixi/.codex/** -text whitespace=-trailing-space
-roles/moluoxixi/.cursor/** -text whitespace=-trailing-space
-roles/moluoxixi/.omp/** -text whitespace=-trailing-space
-roles/moluoxixi/.opencode/** -text whitespace=-trailing-space
-roles/moluoxixi/.pi/** -text whitespace=-trailing-space
-roles/moluoxixi/skills/** text eol=lf
-roles/moluoxixi/packages/** text eol=lf
-roles/moluoxixi/.gitignore text eol=lf
-roles/moluoxixi/__test__/** text eol=lf
-roles/moluoxixi/constants/** text eol=lf
-roles/moluoxixi/role.yaml text eol=lf
+bundles/moluoxixi/.agents/** -text whitespace=-trailing-space
+bundles/moluoxixi/.claude/** -text whitespace=-trailing-space
+bundles/moluoxixi/.codex/** -text whitespace=-trailing-space
+bundles/moluoxixi/.cursor/** -text whitespace=-trailing-space
+bundles/moluoxixi/.omp/** -text whitespace=-trailing-space
+bundles/moluoxixi/.opencode/** -text whitespace=-trailing-space
+bundles/moluoxixi/.pi/** -text whitespace=-trailing-space
+bundles/moluoxixi/skills/** text eol=lf
+bundles/moluoxixi/packages/** text eol=lf
+bundles/moluoxixi/.gitignore text eol=lf
+bundles/moluoxixi/__test__/** text eol=lf
+bundles/moluoxixi/constants/** text eol=lf
+bundles/moluoxixi/role.yaml text eol=lf
 
 # Trellis: append-only developer journals should merge cleanly across
 # parallel sessions/worktrees — each session only appends a new block, so

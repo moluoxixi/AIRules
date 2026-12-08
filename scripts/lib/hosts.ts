@@ -1,4 +1,4 @@
-import type { HostConfig, HostDeclaration, McpProjection, ResolvedHostPaths } from './types/hosts.js'
+import type { CommandProjection, HostConfig, HostDeclaration, McpProjection, ResolvedHostPaths } from './types/hosts.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -122,7 +122,7 @@ function optionalRecord(value: unknown, location: string): Record<string, unknow
 }
 
 function readHost(value: unknown, location: string): HostConfig {
-  const record = requireRecord(value, location, ['id', 'aliases', 'home_rel_path', 'skills_dir_name', 'excluded_skills', 'project_skills', 'mcp'])
+  const record = requireRecord(value, location, ['id', 'aliases', 'home_rel_path', 'skills_dir_name', 'excluded_skills', 'project_skills', 'commands', 'mcp'])
   const id = requireString(record.id, `${location}.id`)
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(id))
     throw new Error(`${location}.id must contain lowercase letters, digits, and hyphens`)
@@ -136,7 +136,25 @@ function readHost(value: unknown, location: string): HostConfig {
     skillsDirName: record.skills_dir_name === undefined ? undefined : requirePathSegment(record.skills_dir_name, `${location}.skills_dir_name`),
     excludedSkills,
     projectSkills: optionalBoolean(record.project_skills, `${location}.project_skills`),
+    ...(record.commands === undefined ? {} : { commands: readCommandProjection(record.commands, `${location}.commands`) }),
     mcp: record.mcp === undefined ? undefined : readMcpProjection(record.mcp, `${location}.mcp`),
+  }
+}
+
+function readCommandProjection(value: unknown, location: string): CommandProjection {
+  const record = requireRecord(value, location, ['format', 'rel_dir', 'invocation_policy'])
+  const format = record.format
+  if (format !== 'markdown' && format !== 'skill')
+    throw new Error(`${location}.format must be "markdown" or "skill"`)
+  const invocationPolicy = record.invocation_policy
+  if (typeof invocationPolicy !== 'string' || !['native', 'codex', 'frontmatter', 'unverified'].includes(invocationPolicy))
+    throw new Error(`${location}.invocation_policy must be native, codex, frontmatter, or unverified`)
+  if ((format === 'skill' && invocationPolicy === 'native') || (format === 'markdown' && invocationPolicy === 'codex'))
+    throw new Error(`${location}.invocation_policy is incompatible with its format`)
+  return {
+    format,
+    relDir: requireRelativePath(record.rel_dir, `${location}.rel_dir`),
+    invocationPolicy: invocationPolicy as CommandProjection['invocationPolicy'],
   }
 }
 
@@ -202,6 +220,7 @@ export function resolveHostPaths(config: HostConfig, userHome: string): Resolved
     skillsDirName: config.skillsDirName ?? 'skills',
     excludedSkills: config.excludedSkills ?? [],
     projectSkills: config.projectSkills ?? true,
+    ...(config.commands === undefined ? {} : { commands: config.commands }),
     mcpHome: config.mcp?.homeRelPath ? resolveUserRelativePath(userHome, config.mcp.homeRelPath) : hostHome,
     mcp: config.mcp,
   }

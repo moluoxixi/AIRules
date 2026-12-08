@@ -177,6 +177,13 @@ function readProjections(value: unknown, capabilityName: string, localSource: bo
         output: requireString(record.output, `${location}.output`),
       }
     }
+    if (kind === 'commands') {
+      const source = requireString(readField(record, 'source_dir', 'sourceDir'), `${location}.source_dir`)
+      return {
+        kind,
+        sourceDir: localSource ? capabilitySourcePath(capabilityName, source) : source,
+      }
+    }
     if (kind === 'role-assets') {
       return {
         kind,
@@ -348,6 +355,9 @@ function validateProjectionTargets(vendors: readonly { vendor: VendorRepo, origi
 
 function projectionClaims(projection: VendorProjection): Array<{ target: string, identity: string }> {
   const identity = projectionKey(projection)
+  // Command directories merge by their discovered leaf names during staging.
+  if (projection.kind === 'commands')
+    return []
   if (projection.kind === 'namespace')
     return [{ target: `skill-namespace:${leafName(projection.output)}`, identity }]
   if (projection.kind === 'skills') {
@@ -389,7 +399,7 @@ function projectionKey(projection: VendorProjection): string {
   }
   if (projection.kind === 'mcp')
     return JSON.stringify([projection.kind, projection.sourceFile, projection.output])
-  if (projection.kind === 'role-assets')
+  if (projection.kind === 'role-assets' || projection.kind === 'commands')
     return JSON.stringify([projection.kind, projection.sourceDir])
   return assertNever(projection)
 }
@@ -432,7 +442,7 @@ function cloneProjection(projection: VendorProjection): VendorProjection {
   }
   if (projection.kind === 'mcp')
     return { kind: projection.kind, sourceFile: projection.sourceFile, output: projection.output }
-  if (projection.kind === 'role-assets')
+  if (projection.kind === 'role-assets' || projection.kind === 'commands')
     return { kind: projection.kind, sourceDir: projection.sourceDir }
   return assertNever(projection)
 }

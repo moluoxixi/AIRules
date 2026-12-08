@@ -4,6 +4,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSyn
 import os from 'node:os'
 import path from 'node:path'
 import kleur from 'kleur'
+import { verifyCommandsForHost } from './command-projection.js'
 import { findHostConfig, resolveGlobalAgentSkillsPath, resolveHostPaths } from './hosts.js'
 import { applyMcpServerProjection, readInstalledMcpServers, readTomlMcpServerNames } from './install.js'
 import { DEFAULT_ROLE } from './roles.js'
@@ -21,6 +22,9 @@ export function verifyInstalledRole(manifest: VendorManifest, moluoHome: string,
       const projected = path.join(resolveGlobalAgentSkillsPath(userHome), path.basename(target))
       if (!existsSync(projected) || realpathSync(projected) !== realpathSync(target))
         verifyInstalledTree(asset.source, projected, role)
+    }
+    else if (asset.kind === 'command') {
+      verifyInstalledTree(asset.source, target, role)
     }
     else if (!statSync(target, { throwIfNoEntry: false })?.isFile()) {
       // Shared MCP catalogs are normalized and merged during staging.
@@ -59,7 +63,7 @@ export async function verifyGlobalAgentSkills(
   return verifyProjectedSkills('公共 Agent skills 层', moluoHome, targetSkillsDir, [])
 }
 
-/** Verify only the skills managed by AIRules. Host-native assets belong to project initializers. */
+/** Verify AIRules-managed skills, commands, and MCP; project-native agents remain role-owned. */
 export async function verifyHost(
   host: string,
   moluoHome: string,
@@ -100,7 +104,17 @@ export async function verifyHost(
   }
 
   const mcpValid = hasMcpHome && mcp ? verifyProjectedMcp(host, moluoHome, role, mcpHome, mcp) : true
-  return skillsValid && mcpValid
+  let commandsValid = true
+  if (hasHostHome) {
+    try {
+      verifyCommandsForHost(config, moluoHome, userHome)
+    }
+    catch (error) {
+      console.error(`[FAIL] ${String(error)}`)
+      commandsValid = false
+    }
+  }
+  return skillsValid && mcpValid && commandsValid
 }
 
 function verifyProjectedMcp(

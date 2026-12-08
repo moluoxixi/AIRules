@@ -33,6 +33,7 @@ const sourceOnlyPrefixes = [
   '.claude',
   '.github',
   localEnvironmentFile,
+  'bundles/trellis',
   'roles/trellis',
   scriptRelativePath,
   'scripts/lib/__test__/migrate-project.test.ts',
@@ -626,7 +627,7 @@ The following source content is not copied:
   - node_modules directories at any depth
   - root .github and .claude directories
   - root ${localEnvironmentFile}
-  - roles/trellis
+  - bundles/trellis and legacy roles/trellis
   - this migration script and its test
 
 Everything else is copied, including other ignored content when present. The source directory remains unchanged.

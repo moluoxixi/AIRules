@@ -96,18 +96,18 @@ try {
       throw new Error(`Packed AIRules is missing a capability asset: ${relativePath}`)
   }
 
-  const roles = fs.readdirSync(path.join(repoRoot, 'roles'))
-    .filter(role => fs.existsSync(path.join(repoRoot, 'roles', role, 'role.yaml')))
+  const roles = fs.readdirSync(path.join(repoRoot, 'bundles'))
+    .filter(role => fs.existsSync(path.join(repoRoot, 'bundles', role, 'role.yaml')))
   const { loadVendorManifest } = await import(pathToFileURL(path.join(installedPackageRoot, 'dist', 'scripts', 'lib', 'vendors.js')).href)
   const { roleOverlayOrder } = await import(pathToFileURL(path.join(installedPackageRoot, 'dist', 'scripts', 'lib', 'roles.js')).href)
   const { readRoleContract } = await import(pathToFileURL(path.join(installedPackageRoot, 'dist', 'scripts', 'lib', 'role-contract.js')).href)
   for (const role of roles) {
-    const manifestPath = path.join(installedPackageRoot, 'roles', role, 'role.yaml')
+    const manifestPath = path.join(installedPackageRoot, 'bundles', role, 'role.yaml')
     if (!fs.existsSync(manifestPath))
       throw new Error(`Packed AIRules is missing a role declaration: ${role}`)
     const lineage = await roleOverlayOrder(installedPackageRoot, role)
     const capabilities = new Set(lineage.flatMap((ancestor) => {
-      const contract = readRoleContract(path.join(installedPackageRoot, 'roles', ancestor, 'role.yaml'))
+      const contract = readRoleContract(path.join(installedPackageRoot, 'bundles', ancestor, 'role.yaml'))
       return contract.capabilities ?? []
     }))
     const loaded = await loadVendorManifest(manifestPath)
@@ -141,10 +141,10 @@ try {
   const fixtureRoot = path.join(temporaryRoot, 'fixture')
   const airulesHome = path.join(temporaryRoot, 'airules-home')
   const userHome = path.join(temporaryRoot, 'user')
-  fs.mkdirSync(path.join(fixtureRoot, 'roles', 'smoke'), { recursive: true })
+  fs.mkdirSync(path.join(fixtureRoot, 'bundles', 'smoke'), { recursive: true })
   fs.mkdirSync(path.join(userHome, '.codex'), { recursive: true })
   fs.writeFileSync(path.join(fixtureRoot, 'package.json'), '{"type":"module"}\n')
-  fs.writeFileSync(path.join(fixtureRoot, 'roles', 'smoke', 'role.yaml'), `${[
+  fs.writeFileSync(path.join(fixtureRoot, 'bundles', 'smoke', 'role.yaml'), `${[
     'schema_version: 1',
     'role_id: smoke',
     'hosts: [codex]',
