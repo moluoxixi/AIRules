@@ -1,8 +1,8 @@
 schema_version: 2
-role_id: requirement-flow
+role_id: lite-workflow
 role_version: 0.17.0
 status: experimental
-canonical_root: bundles/requirement-flow
+canonical_root: bundles/lite-workflow
 description: Project panoramas for tasks, product requirements and product features, with optional task cards and reviewable evidence.
 extends_roles: []
 provides:
@@ -16,9 +16,9 @@ installation:
     source: https://github.com/moluoxixi/AIRules.git
     projections:
       - kind: role-assets
-        source_dir: bundles/requirement-flow
+        source_dir: bundles/lite-workflow
       - kind: skills
-        source_base_dir: bundles/requirement-flow/skills
+        source_base_dir: bundles/lite-workflow/skills
         skills:
           - requirement-flow
           - requirement-task

@@ -3,7 +3,7 @@
 Install the test harness during CI preparation, before offline execution:
   python -m pip install playwright==1.62.0
   python -m playwright install chromium
-Then: python -B bundles/requirement-flow/__test__/browser_compat.py -v
+Then: python -B bundles/lite-workflow/__test__/browser_compat.py -v
 
 RF_COMPAT_CHROMIUM may select an already installed Chromium for local review.
 The shipped reader needs neither Playwright nor a project npm installation.

@@ -1,7 +1,7 @@
 # 本项目
 vendor
-!bundles/requirement-flow/skills/requirement-flow/reader/assets/vendor/
-!bundles/requirement-flow/skills/requirement-flow/reader/assets/vendor/**
+!bundles/lite-workflow/skills/requirement-flow/reader/assets/vendor/
+!bundles/lite-workflow/skills/requirement-flow/reader/assets/vendor/**
 .pnpm-store
 # ai相关
 .qoder

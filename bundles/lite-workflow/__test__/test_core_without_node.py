@@ -1,7 +1,7 @@
 """RF's documented Python-only boundary, exercised with no runtime on PATH.
 
 Run from the repository with:
-    python -B -m unittest discover -s bundles/requirement-flow/__test__ \
+    python -B -m unittest discover -s bundles/lite-workflow/__test__ \
         -p test_core_without_node.py -v
 
 For a review-only overlay, set RF_COMPAT_REPO_ROOT to the unchanged checkout.
@@ -26,7 +26,7 @@ from reader_compat_support import audit_process_arguments
 
 
 REPO = Path(os.environ.get("RF_COMPAT_REPO_ROOT", Path(__file__).resolve().parents[3])).resolve()
-SKILL = REPO / "bundles/requirement-flow/skills/requirement-flow"
+SKILL = REPO / "bundles/lite-workflow/skills/requirement-flow"
 EVIDENCE = SKILL / "scripts/evidence.py"
 PYTHON = str(Path(sys.executable).resolve())
 TIMEOUT = 20  # Same per-command bound as the existing test_evidence.py suite.

@@ -6,7 +6,7 @@ AIRules distributes versioned capability bundles to AI hosts. A bundle combines 
 
 The source directory is now `bundles/`, replacing `roles/`. Each entry is an installable capability bundle; the Agents inside it can have separate execution roles. For compatibility, `role.yaml`, `role_id`, `extends_roles`, `role-assets`, and existing CLI arguments keep their names. Installed caches remain at `~/.moluoxixi/roles/<name>`.
 
-Existing users should first update the installer with `npm install --global moluoxixi-ai-rules@latest`, then use their usual install or sync command. The new loader prefers `bundles/` and also reads the `roles/` layout from pinned older versions. Older installers do not understand the new source layout.
+Existing users should first update the installer with `npm install --global moluoxixi-ai-rules@latest`, then install or sync using the current bundle name documented below. The new loader prefers `bundles/` and also reads the `roles/` layout from pinned older versions. Older installers do not understand the new source layout.
 
 There are two installation layers:
 
@@ -15,19 +15,24 @@ There are two installation layers:
 
 The AIRules installer handles user-level package setup, asset distribution, and managed skill/command/MCP verification, but it does not dispatch agents. The host arranges planning, execution, and collaboration using the selected capabilities; some bundles also provide project workflows.
 
-## `requirement-flow`
+## `lite-workflow`
 
 For capable models that judge and execute autonomously, this Codex bundle complements official Ponytail in full mode with business understanding, continuity, and reviewable evidence.
+
+See the [next-stage plan](bundles/lite-workflow/NEXT.md) for entry-Skill dispatch, independent Agents, task archiving, and the explicit experience command. These planned capabilities are not implemented yet.
 
 ### Install
 
 ```bash
-airules install requirement-flow --host codex
+npm install --global moluoxixi-ai-rules@latest
+airules install lite-workflow --host codex
 python3 ~/.agents/skills/requirement-flow/scripts/ponytail.py setup --default full
-airules verify requirement-flow --host codex
+airules verify lite-workflow --host codex
 ```
 
-RF provides two skills. `requirement-task` opens and resumes task cards. `requirement-flow` maintains a shared panorama of tasks, product requirements and product features. Ponytail is installed and updated through its official plugin mechanism, with full as the default and specialist capabilities used when needed. Review its native hooks when prompted, then open a fresh session. No project initialization is needed; the bundle guide distinguishes installation checks from runtime verification.
+To migrate an existing installation, first upgrade the installer to a release that supports `lite-workflow`, then install and verify using the new ID. The old bundle ID `requirement-flow` is retired and has no alias. Existing project documentation, task data, and handoff records remain intact. The `requirement-task` and `requirement-flow` skill names, their paths under `~/.agents/skills/`, and their invocation syntax stay the same.
+
+The bundle provides two skills. `requirement-task` opens and resumes task cards. `requirement-flow` maintains a shared panorama of tasks, product requirements and product features. Ponytail is installed and updated through its official plugin mechanism, with full as the default and specialist capabilities used when needed. Review its native hooks when prompted, then open a fresh session. No project initialization is needed; the bundle guide distinguishes installation checks from runtime verification.
 
 ### Features
 
@@ -37,9 +42,9 @@ The optional reader finds requirements and features alongside project Markdown. 
 
 ### Usage
 
-Describe the work in Codex or invoke `$requirement-flow`. Update with the same install command; business documentation and handoff records remain project-owned. See the [bundle guide](bundles/requirement-flow/README.md).
+Describe the work in Codex or invoke `$requirement-flow`. Update with `airules install lite-workflow --host codex` as shown above; business documentation and handoff records remain project-owned. See the [bundle guide](bundles/lite-workflow/README.md).
 
-The [verification record](bundles/requirement-flow/VERIFICATION.md) identifies exercised cases, evidence, unresolved limits, and how observed failures were resolved.
+The [verification record](bundles/lite-workflow/VERIFICATION.md) identifies exercised cases, evidence, unresolved limits, and how observed failures were resolved.
 
 ## `general`
 

@@ -14,11 +14,11 @@ export default eslintConfig({
     '.codegraph',
     'bundles/**/.sync/**',
     'bundles/**/packages/**',
-    'bundles/requirement-flow/skills/requirement-flow/reader/assets/vendor/**',
+    'bundles/lite-workflow/skills/requirement-flow/reader/assets/vendor/**',
     // Preserve machine-written receipt bytes; evidence.py validates their structure and digests.
-    'bundles/requirement-flow/verification/*-check.json',
-    'bundles/requirement-flow/__test__/scenarios/reservation/project/evidence/local-cancel.json',
-    'bundles/requirement-flow/verification/*-check-*.json',
+    'bundles/lite-workflow/verification/*-check.json',
+    'bundles/lite-workflow/__test__/scenarios/reservation/project/evidence/local-cancel.json',
+    'bundles/lite-workflow/verification/*-check-*.json',
     'vendor',
 
     // other
