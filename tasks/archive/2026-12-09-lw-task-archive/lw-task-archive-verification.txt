@@ -1,0 +1,40 @@
+LW task archive — local regression evidence
+Baseline main: b33cb885435ddbdcc7e93237d7407f558d915b66 (GitHub read-only)
+Environment: Linux, Python 3.13.5
+Scope: exact upstream project.py, project_view.py and cli_output.py reconstructed by Git blob SHA; subset of upstream panorama.py helper functions copied for local execution, not a full repository checkout. No local reader.py/evidence.py; no file-source fingerprint, browser, Windows or full-suite verification.
+Patch: forward and reverse git apply --check passed on reconstructed baseline; Python syntax check passed.
+Run 1: full suite interrupted at 30-second tool timeout; only the first four completed tests count.
+test_authorization_and_gap_are_not_pass (__main__.ArchiveTests.test_authorization_and_gap_are_not_pass) ... ok
+test_batch_conflict_then_explicit_rebase (__main__.ArchiveTests.test_batch_conflict_then_explicit_rebase) ... ok
+test_concurrent_archive_replays_once (__main__.ArchiveTests.test_concurrent_archive_replays_once) ... ok
+test_context_change_invalidates_delivery_and_stale_requests (__main__.ArchiveTests.test_context_change_invalidates_delivery_and_stale_requests) ... ok
+test_existing_legacy_page_and_direct_commands (__main__.ArchiveTests.test_existing_legacy_page_and_direct_commands) ... 
+Run 2: remaining tests (group 1)
+test_existing_legacy_page_and_direct_commands (__main__.ArchiveTests.test_existing_legacy_page_and_direct_commands) ... ok
+test_new_title_collision_and_drop_without_losing_history (__main__.ArchiveTests.test_new_title_collision_and_drop_without_losing_history) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 16.074s
+
+OK
+
+Run 3: remaining tests (group 2)
+test_scoped_features_and_dangling_draft (__main__.ArchiveTests.test_scoped_features_and_dangling_draft) ... ok
+test_write_failure_rolls_back_pair_and_retry_succeeds (__main__.ArchiveTests.test_write_failure_rolls_back_pair_and_retry_succeeds) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 13.766s
+
+OK
+
+Run 4: remaining test (group 3)
+test_two_rounds_resume_and_archive_replay (__main__.ArchiveTests.test_two_rounds_resume_and_archive_replay) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 12.726s
+
+OK
+
+Total: 9 distinct new CLI regression tests returned ok in split runs, not one uninterrupted full-suite run.
+
+No remote changes or CI triggers.
