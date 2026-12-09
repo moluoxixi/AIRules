@@ -718,7 +718,46 @@ it('install - 拒绝共享与角色 MCP 的不一致重名配置', () => withTem
   )
 }))
 
-it('install - runSkillSetupCommands 支持已存在命令时跳过 setup', () => {
+// Keep the real native lookup, but don't scan the runner's unrelated PATH entries.
+function withSetupLookupPath<T>(run: () => T): T {
+  if (process.platform !== 'win32')
+    return run()
+
+  const systemRoot = Object.entries(process.env).find(([key]) => key.toLowerCase() === 'systemroot')?.[1]
+  assert.ok(systemRoot, 'Windows SystemRoot is required for native command lookup')
+  const systemDir = path.join(systemRoot, 'System32')
+  const nodeDir = path.dirname(process.execPath)
+  assert.ok(fs.statSync(path.join(systemDir, 'where.exe')).isFile())
+  assert.ok(fs.statSync(path.join(nodeDir, 'node.exe')).isFile())
+
+  // Windows worker threads can expose case-sensitive env keys. Save every PATH spelling.
+  const previousPath = Object.entries(process.env).filter(([key]) => key.toLowerCase() === 'path')
+  try {
+    for (const [key] of previousPath)
+      delete process.env[key]
+    process.env.PATH = [nodeDir, systemDir].join(path.delimiter)
+    return run()
+  }
+  finally {
+    delete process.env.PATH
+    for (const [key, value] of previousPath) {
+      if (value !== undefined)
+        process.env[key] = value
+    }
+  }
+}
+
+function runTimedSetupLookup(manifest: VendorManifest, label: string) {
+  const started = performance.now()
+  try {
+    runSkillSetupCommands(manifest)
+  }
+  finally {
+    console.info(`[setup-lookup timing] ${label}: ${(performance.now() - started).toFixed(1)}ms`)
+  }
+}
+
+it('install - runSkillSetupCommands 支持已存在命令时跳过 setup', () => withSetupLookupPath(() => {
   const manifest: VendorManifest = {
     version: 1,
     vendors: {
@@ -737,8 +776,32 @@ it('install - runSkillSetupCommands 支持已存在命令时跳过 setup', () =>
     },
   }
 
-  assert.doesNotThrow(() => runSkillSetupCommands(manifest))
-})
+  assert.doesNotThrow(() => runTimedSetupLookup(manifest, 'present'))
+}))
+
+it('install - runSkillSetupCommands 在命令不存在时实际执行 setup', () => withTempDir('airules-setup-lookup-', (tmpDir) => withSetupLookupPath(() => {
+  const marker = path.join(tmpDir, 'setup-ran.txt')
+  const manifest: VendorManifest = {
+    version: 1,
+    vendors: {
+      demo: {
+        repo: 'https://example.test/demo.git',
+        cloneDir: 'vendor/repos/demo',
+        setup: [
+          {
+            command: process.execPath,
+            args: ['-e', 'require("node:fs").writeFileSync(process.argv[1], "ran")', marker],
+            skipIfCommandAvailable: 'airules-test-command-not-installed-7e24509c',
+          },
+        ],
+        links: [],
+      },
+    },
+  }
+
+  runTimedSetupLookup(manifest, 'missing')
+  assert.equal(fs.readFileSync(marker, 'utf8'), 'ran')
+})))
 
 it('install - setup 命令在 Windows 下使用 cmd shim', () => {
   const expectedNpmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm'
