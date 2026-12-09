@@ -1,0 +1,805 @@
+diff --git a/bundles/lite-workflow/__test__/test_project_archive.py b/bundles/lite-workflow/__test__/test_project_archive.py
+new file mode 100644
+index 0000000..2bf9bb0
+--- /dev/null
++++ b/bundles/lite-workflow/__test__/test_project_archive.py
+@@ -0,0 +1,242 @@
++"""Exercise the project CLI and paired JSON/HTML publication, without Node or a host."""
++import concurrent.futures
++import json
++from pathlib import Path
++from runpy import run_path
++import subprocess
++import sys
++import tempfile
++import unittest
++
++SCRIPT = Path(__file__).resolve().parents[1] / "skills/requirement-flow/scripts/project.py"
++
++
++class ArchiveTests(unittest.TestCase):
++    def setUp(self):
++        temp = tempfile.TemporaryDirectory()
++        self.addCleanup(temp.cleanup)
++        self.root = Path(temp.name)
++        self.card = self.root / ".requirements/panorama"
++
++    def run_cli(self, *args):
++        return subprocess.run([sys.executable, "-B", str(SCRIPT), "--project", str(self.root), *map(str, args)],
++                              text=True, encoding="utf-8", capture_output=True)
++
++    def cmd(self, *args, error=None):
++        run = self.run_cli(*args)
++        if error:
++            self.assertNotEqual(run.returncode, 0, run.stdout)
++            self.assertIn(error, run.stderr)
++            return
++        self.assertEqual(run.returncode, 0, run.stderr)
++        return json.loads(run.stdout)
++
++    def pair(self):
++        return tuple((self.card / name).read_bytes() for name in ("model.json", "handbook.html"))
++
++    def model(self):
++        return json.loads(self.pair()[0])
++
++    def task(self, title="task"):
++        return self.cmd("open", "--title", title, "--source", "用户原话", "--baseline", "source baseline")["id"]
++
++    def requirement(self, detail="v1", *extra):
++        return self.cmd("requirement", "--title", "rule", "--detail", detail, "--source", "原始规则", *extra)
++
++    def stage(self, task, draft, detail, *extra, title="rule", error=None):
++        return self.cmd("requirement", "--task", task, "--draft-revision", draft, "--title", title,
++                        "--detail", detail, "--source", "草案讨论", *extra, error=error)
++
++    def feature(self, task, draft, detail, *extra, error=None, environment="source"):
++        return self.cmd("feature", "--task", task, "--draft-revision", draft, "--title", "feature",
++                        "--detail", detail, "--source", "实际观察", "--environment", environment,
++                        "--role", "user", "--baseline", "build one", *extra, error=error)
++
++    def result(self, task, draft, previous, *extra, outcome="passed", error=None):
++        return self.cmd("result", task, "--draft-revision", draft, "--result-revision", previous,
++                        "--outcome", outcome, "--detail", "本轮实际验证", "--source", "实际回执", *extra, error=error)
++
++    def archive(self, task, draft, result, *extra, auth="用户明确同意归档", error=None):
++        return self.cmd("archive", task, "--draft-revision", draft, "--result", result,
++                        "--authorization", auth, *extra, error=error)
++
++    def test_two_rounds_resume_and_archive_replay(self):
++        rid = self.requirement()["id"]
++        task = self.task()
++        first = self.stage(task, 0, "v2", "--id", rid, "--revision", 1)
++        self.assertEqual(self.stage(task, 0, "v2", "--id", rid, "--revision", 1), first)
++        self.assertEqual(self.result(task, 1, 0), self.result(task, 1, 0))
++        self.assertEqual(len(self.model()["requirements"][0]["versions"]), 1)
++        self.stage(task, 1, "v3", "--id", rid, "--revision", 1)
++        before = self.pair()
++        self.archive(task, 2, 1, error="交付结果已过期")
++        self.assertEqual(self.pair(), before)
++        handoff = self.cmd("resume", task)
++        self.assertEqual(handoff["draftRevision"], 2)
++        self.assertEqual(handoff["current"]["requirements"][rid]["detail"], "v1")
++        self.assertEqual(handoff["activeDrafts"][0]["value"]["detail"], "v3")
++        self.assertEqual(len(handoff["task"]["results"]), 1)
++        self.result(task, 2, 1)
++        self.assertEqual(len(self.model()["requirements"][0]["versions"]), 1)
++        archived = self.archive(task, 2, 2)
++        self.assertEqual([v["detail"] for v in self.model()["requirements"][0]["versions"]], ["v1", "v3"])
++        before = self.pair()
++        self.assertEqual(self.archive(task, 2, 2), archived)
++        self.archive(task, 2, 2, auth="不同授权", error="与原回执不同")
++        self.stage(task, 2, "v4", "--id", rid, "--revision", 2, error="任务已归档")
++        self.cmd("link", task, "--baseline", "other", error="任务已归档")
++        self.assertEqual(self.pair(), before)
++        self.assertIn("归档来源", before[1].decode())
++        self.assertIn(f'id="task-{task}@draft-2"', before[1].decode())
++        self.cmd("check")
++
++    def test_batch_conflict_then_explicit_rebase(self):
++        rid = self.requirement()["id"]
++        a, b = self.task("A"), self.task("B")
++        fid = self.feature(a, 0, "new feature")["draft"]["id"]
++        self.stage(a, 1, "A rule", "--id", rid, "--revision", 1, "--feature", fid)
++        self.stage(b, 0, "B rule", "--id", rid, "--revision", 1)
++        self.result(a, 2, 0)
++        self.result(b, 1, 0)
++        self.archive(b, 1, 1)
++        before = self.pair()
++        self.archive(a, 2, 1, error="产品修订冲突")
++        self.assertEqual(self.pair(), before)
++        self.assertEqual(self.model()["features"], [])
++        self.stage(a, 2, "merged A and B", "--id", rid, "--revision", 2, "--feature", fid)
++        self.result(a, 3, 1)
++        receipt = self.archive(a, 3, 2)["archive"]["products"]
++        self.assertEqual([x["kind"] for x in receipt], ["feature", "requirement"])
++        self.assertEqual(self.model()["requirements"][0]["versions"][-1]["features"], [fid])
++        self.assertEqual(len(self.model()["features"]), 1)
++        self.cmd("check")
++
++    def test_new_title_collision_and_drop_without_losing_history(self):
++        a, b = self.task("A"), self.task("B")
++        self.stage(a, 0, "A")
++        self.stage(b, 0, "B")
++        self.result(a, 1, 0)
++        self.result(b, 1, 0)
++        self.archive(a, 1, 1)
++        before = self.pair()
++        self.archive(b, 1, 1, error="同名冲突")
++        self.assertEqual(before, self.pair())
++        receipt = self.cmd("draft-drop", b, "--draft-revision", 1, "--draft", 1)
++        self.assertEqual(self.cmd("draft-drop", b, "--draft-revision", 1, "--draft", 1), receipt)
++        self.assertEqual(self.cmd("resume", b)["activeDrafts"], [])
++        rid = self.model()["requirements"][0]["id"]
++        self.stage(b, 2, "B merged", "--id", rid, "--revision", 1)
++        self.result(b, 3, 1)
++        self.archive(b, 3, 2)
++        self.assertEqual(len(self.cmd("resume", b)["task"]["drafts"]), 3)
++        self.assertEqual(len(self.model()["requirements"]), 1)
++        self.cmd("check")
++
++    def test_scoped_features_and_dangling_draft(self):
++        task = self.task()
++        fid = self.feature(task, 0, "source observation")["draft"]["id"]
++        self.feature(task, 1, "test observation", "--id", fid, "--revision", 0, environment="test")
++        self.stage(task, 2, "new", "--feature", fid)
++        self.cmd("draft-drop", task, "--draft-revision", 3, "--draft", 1)
++        self.cmd("draft-drop", task, "--draft-revision", 4, "--draft", 2)
++        self.result(task, 5, 0)
++        before = self.pair()
++        self.archive(task, 5, 1, error="功能草案已撤销")
++        self.assertEqual(before, self.pair())
++        self.feature(task, 5, "source observation", "--id", fid, "--revision", 0)
++        self.feature(task, 6, "test observation", "--id", fid, "--revision", 0, environment="test")
++        self.result(task, 7, 1)
++        self.archive(task, 7, 2)
++        self.assertEqual([v["environment"] for v in self.model()["features"][0]["versions"]], ["source", "test"])
++        self.cmd("check")
++
++    def test_authorization_and_gap_are_not_pass(self):
++        task = self.task()
++        self.feature(task, 0, "production not verified", environment="production")
++        self.result(task, 1, 0, "--gap", "未部署生产", outcome="failed")
++        before = self.pair()
++        self.archive(task, 1, 1, "--accept-gaps", error="失败不可归档")
++        self.assertEqual(before, self.pair())
++        self.result(task, 1, 1, "--gap", "未部署生产", outcome="unverified")
++        before = self.pair()
++        self.archive(task, 1, 2, error="明确接受缺口")
++        self.archive(task, 1, 2, "--accept-gaps", auth="  ", error="需要非空文字")
++        run = self.run_cli("archive", task, "--draft-revision", 1, "--result", 2)
++        self.assertNotEqual(run.returncode, 0)
++        self.assertEqual(before, self.pair())
++        self.archive(task, 1, 2, "--accept-gaps")
++        handoff = self.cmd("resume", task)
++        self.assertEqual(handoff["task"]["results"][-1]["outcome"], "unverified")
++        self.assertEqual(self.model()["features"][0]["versions"][0]["detail"], "production not verified")
++        self.assertIn("归档 · 未验证", self.pair()[1].decode())
++        self.cmd("check")
++
++    def test_context_change_invalidates_delivery_and_stale_requests(self):
++        task = self.task()
++        self.stage(task, 0, "new")
++        before = self.pair()
++        self.stage(task, 0, "different", error="草案修订冲突")
++        self.assertEqual(before, self.pair())
++        self.result(task, 1, 0)
++        self.cmd("link", task, "--baseline", "different baseline")
++        before = self.pair()
++        self.archive(task, 1, 1, error="交付结果已过期")
++        self.assertEqual(before, self.pair())
++        self.result(task, 1, 1, "--context", 2)
++        self.archive(task, 1, 2)
++        self.cmd("check")
++
++    @unittest.skipIf(sys.platform == "win32", "Windows existing lock fails fast; retry after releasing it")
++    def test_concurrent_archive_replays_once(self):
++        task = self.task()
++        self.stage(task, 0, "new")
++        self.result(task, 1, 0)
++        before = self.model()["revision"]
++        with concurrent.futures.ThreadPoolExecutor(2) as pool:
++            receipts = list(pool.map(lambda _: self.archive(task, 1, 1), range(2)))
++        self.assertEqual(receipts[0], receipts[1])
++        self.assertEqual(self.model()["revision"], before + 1)
++        self.assertEqual(len(self.model()["requirements"][0]["versions"]), 1)
++        self.cmd("check")
++
++    def test_existing_legacy_page_and_direct_commands(self):
++        req = self.requirement()
++        task = self.task()
++        self.cmd("result", task, "--detail", "old result", "--source", "旧记录")
++        model = self.model()
++        self.assertNotIn("drafts", model["tasks"][0])
++        view = run_path(str(SCRIPT.with_name("project_view.py")))
++        page = self.card / "handbook.html"
++        previous = view["render"](model, offline_notice=False).encode()
++        page.write_bytes(previous)
++        self.cmd("resume", task)
++        self.assertEqual(page.read_bytes(), previous)
++        self.requirement("v2", "--id", req["id"], "--revision", 1)
++        self.assertEqual(len(self.model()["requirements"][0]["versions"]), 2)
++        self.cmd("check")
++
++    def test_write_failure_rolls_back_pair_and_retry_succeeds(self):
++        task = self.task()
++        self.stage(task, 0, "new")
++        self.result(task, 1, 0)
++        before = self.pair()
++        project = run_path(str(SCRIPT))
++        execute = project["execute"]
++        common = execute.__globals__["common"]
++        atomic = common["atomic"]
++        def failing(path, content):
++            if path.name == "model.json":
++                raise OSError("simulated model write failure")
++            atomic(path, content)
++        common["atomic"] = failing
++        args = project["cli"]().parse_args(["--project", str(self.root), "archive", task,
++                    "--draft-revision", "1", "--result", "1", "--authorization", "用户同意"])
++        with self.assertRaisesRegex(OSError, "simulated"):
++            execute(args)
++        self.assertEqual(self.pair(), before)
++        self.archive(task, 1, 1)
++        self.cmd("check")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/bundles/lite-workflow/skills/requirement-flow/SKILL.md b/bundles/lite-workflow/skills/requirement-flow/SKILL.md
+index 95dc9b0..3476370 100644
+--- a/bundles/lite-workflow/skills/requirement-flow/SKILL.md
++++ b/bundles/lite-workflow/skills/requirement-flow/SKILL.md
+@@ -7,7 +7,7 @@ description: 按任务、产品需求、产品功能维护同源项目全景图
+ 
+ 按实际问题选入口。**任务**保留一次工作的原始来源、采用的需求版本、相关系统状态和结果。**产品需求**保存业务最新确认的目标、规则和历史口径。**产品功能**描述特定角色在指定版本或环境能完成的业务结果。同一能力可被多次需求迭代修改，存量功能也可直接从系统发现。计划、执行与协作沿用宿主与已启用的 Ponytail。
+ 
+-项目已有 CodeGraph 时，优先在对应子仓用业务入口或符号查询调用方、权限和数据回读，按需核对当前源码。首次盘点从真实入口沿调用追到用户结果，说明各仓、角色、环境和未覆盖范围。需求迭代先读用户原话或文档，找受影响的业务目标和功能；新口径获确认后更新需求。对照源码、权限、异常、写入与回读，实际观察到哪个环境再更新哪个环境。实现、部署和业务验收分别以各自的证据说明。调查中发现共享调用方、矛盾来源或欠缺决定，核对受影响部分，保留未决问题。
++项目已有 CodeGraph 时，优先在对应子仓用业务入口或符号查询调用方、权限和数据回读，按需核对当前源码。首次盘点从真实入口沿调用追到用户结果，说明各仓、角色、环境和未覆盖范围。需求迭代先读用户原话或文档，找受影响的业务目标和功能；新口径获确认后登记；任务产生的需求和功能变化一律先用 `requirement/feature --task` 保存草案，交付一轮不等于归档。只有用户明确授权（或事先授权且本轮通过）才运行 `archive`，不得用不带 `--task` 的直接更新绕过。独立盘点已确认的存量事实仍使用原命令。对照源码、权限、异常、写入与回读，实际观察到哪个环境才登记哪个环境。实现、部署和业务验收分别以各自的证据说明。调查中发现共享调用方、矛盾来源或欠缺决定，核对受影响部分，保留未决问题。
+ 
+ 查看项目 `.requirements/panorama/model.json` 或同源的 `handbook.html`。接手时核对任务所用历史版本与当前检出，新增观察保留实际来源、结果和遗留问题。需要开卡或定位原任务时用 `$requirement-task`；简单修改可直接实现和验证。
+ 
+diff --git a/bundles/lite-workflow/skills/requirement-flow/references/project.md b/bundles/lite-workflow/skills/requirement-flow/references/project.md
+index d30b7aa..0796626 100644
+--- a/bundles/lite-workflow/skills/requirement-flow/references/project.md
++++ b/bundles/lite-workflow/skills/requirement-flow/references/project.md
+@@ -4,6 +4,8 @@
+ 
+ ## 从系统盘点功能
+ 
++以下不带 `--task` 的直接写入仅用于独立盘点已确认事实（兼容旧调用）。正在开发的任务产生的新变化必须使用下文的草案路径。
++
+ ```bash
+ python3 -B scripts/feature_scan.py --project "$project" --scope busyming-merchandising-h5/src --match 撤回
+ ```
+@@ -25,7 +27,7 @@ python3 -B scripts/project.py --project "$project" feature --title "门店撤回
+ 
+ ## 需求迭代与当时的任务
+ 
+-根据原始材料和业务意图归属到已有产品需求。云效等外部来源沿用目标项目的授权读取入口；陈列的项目约定见[原有卡的来源核验](work.md)。只调整措辞或补做测试，可以沿用原需求版本；受影响的业务规则经确认后，登记新口径、原话或条款及可追溯来源。拟议方案或冲突条款先记录到任务。无需云效或第三方需求编号。
++根据原始材料和业务意图归属到已有产品需求。云效等外部来源沿用目标项目的授权读取入口；陈列的项目约定见[原有卡的来源核验](work.md)。只调整措辞或补做测试，可以沿用原需求版本；受影响的业务规则经确认后，登记新口径、原话或条款及可追溯来源。任务产生的拟议和已确认变化均先记录为草案，获授权后归档；以下直接写入示例仅用于独立确认的存量事实或旧调用。无需云效或第三方需求编号。
+ 
+ ```bash
+ python3 -B scripts/project.py --project "$project" requirement \
+@@ -40,3 +42,37 @@ python3 -B scripts/project.py --project "$project" resume "$task"
+ 更新需求时核对其影响的完整功能集合。复查共享状态、调用方、权限和例外，按需要调查新增关系；只在取得实现或环境证据后追加相应功能观察。任务仍沿用当时指定的版本；执行中确实改用新版本时追加一次 `link`，保留前一次上下文。跨仓基线可重复传 `--baseline`。尚无正式需求的排查也可先开卡。重要结果使用 `result TASK --detail … --source …`，任务有多个上下文时用 `--context N` 指定当时的那一版，用 `--gap` 写明尚待核实的部分。
+ 
+ 交付时运行 `project.py --project "$project" check` 核对图页与模型；模型完好且图页需要重新生成时用 `repair --revision N`。附件、部署及业务结论再按[验证与证据](verification.md)分别核对。
++
++
++## 任务草案、交付与授权归档
++
++任务尚未归档时，草案和多轮结果都在原项目模型的任务记录中，不修改稳定的 `requirements` / `features`。历史任务无需迁移。以下示例假设已有产品需求 `$requirement` 的最新修订为 1，刚开卡的 `$task` 已登记实际工作基线。
++
++```bash
++# 第一次草案，回执 draft.id 是产品标识，draftRevision 是任务当前草案版次
++python3 -B scripts/project.py --project "$project" requirement --task "$task" \
++  --draft-revision 0 --id "$requirement" --revision 1 \
++  --title "$title" --detail "$proposed_change" --source "$source"
++# 第一轮交付（只有实际通过才填 passed）；此时稳定版本仍为 1
++python3 -B scripts/project.py --project "$project" result "$task" \
++  --draft-revision 1 --result-revision 0 --outcome passed \
++  --detail "$actual_result" --source "$evidence"
++# 继续第二轮；稳定版本没变，仍基于修订 1
++python3 -B scripts/project.py --project "$project" requirement --task "$task" \
++  --draft-revision 1 --id "$requirement" --revision 1 \
++  --title "$title" --detail "$revised_change" --source "$source"
++python3 -B scripts/project.py --project "$project" result "$task" \
++  --draft-revision 2 --result-revision 1 --outcome passed \
++  --detail "$second_result" --source "$second_evidence"
++# 仅当确有用户明确授权（或已授权本轮通过后归档）才执行
++python3 -B scripts/project.py --project "$project" archive "$task" \
++  --draft-revision 2 --result 2 --authorization "$user_authorization"
++python3 -B scripts/project.py --project "$project" check
++```
++
++- `resume` 返回当前草案修订、交付结果数和有效草案，以及原有历史上下文、固定产品版本和当前稳定版本；旧任务首次使用时修订取 0，结果数取原 `results` 长度。多个工作依据仍用 `--context N`，归档采用当前最新依据。
++- 草案修订在任务内连续增长。已有产品使用其当前 `--id` / `--revision`，新产品省略二者（同名独立业务使用 `--new`）。新草案回执中的 `draft.id` 可供需求 `--feature` 引用；继续修改尚未归档的新产品时使用该 ID 和 `--revision 0`。功能按同一产品 ID、环境、角色区分，需求按 ID 区分；归档先写功能再写需求。
++- `--result-revision` 是已有结果数量，不是产品修订。`--outcome` 取 `passed`、`partial`、`failed`、`unverified`；后三者必须写 `--gap`。记录结果不触发归档。归档必须选择最近结果且草案/上下文均未过期；未验证或部分验证仅在用户明确接受缺口时加 `--accept-gaps`，失败不能归档。授权字符串记录用户原话或出处，CLI 不负责认证调用者身份，不得自行生成授权。
++- 草案、结果和归档的相同请求可重试，不重复追加。同一草案版次的不同请求被拒绝；相同归档请求返回原归档记录（项目总修订可能因其他任务变化）。归档后任务只读，新变化另开任务。
++- 产品修订变更、同名新建冲突时拒绝整批归档，重新 `resume`、核对稳定版本、用新基础修订重提受影响草案并复验。不要自动提高 `--revision` 假装合并。需要放弃当前草案时，`draft-drop TASK --draft-revision N --draft M` 追加撤销记录（M 是有效草案编号），而不是删除历史。撤销被需求引用的新功能后要同步修订需求。归档失败不改写原 JSON 或 HTML；若进程中断导致配对不一致仍使用原 `repair` 恢复。
++- 产品功能的环境、角色、基线和实际观察保持原样；归档结果不是部署或其他环境通过的证明。人读图页显示草案、结果、缺口、授权和归档来源，AI 读取同一 JSON。来源绑定沿用原机制，保留草案记录时的摘要，不以归档时间重新伪造证据。
+diff --git a/bundles/lite-workflow/skills/requirement-flow/scripts/project.py b/bundles/lite-workflow/skills/requirement-flow/scripts/project.py
+index 0b1272e..448d5ab 100644
+--- a/bundles/lite-workflow/skills/requirement-flow/scripts/project.py
++++ b/bundles/lite-workflow/skills/requirement-flow/scripts/project.py
+@@ -2,6 +2,7 @@
+ """维护任务、产品需求与产品功能的同源全景图。"""
+ from datetime import datetime, timezone
+ from functools import lru_cache
++from hashlib import sha256
+ import json
+ from pathlib import Path
+ import re
+@@ -97,7 +98,7 @@ def validate(model):
+                     for key in v["features"]:
+                         by_id(model["features"], key)
+     for task in model["tasks"]:
+-        fields(task, ["id", "title", "detail", "source", "sourceBinding", "recordedAt", "contexts", "results"], [])
++        fields(task, ["id", "title", "detail", "source", "sourceBinding", "recordedAt", "contexts", "results"], ["drafts", "archive"])
+         sourced(task)
+         for n, ctx in enumerate(objects(task["contexts"]), 1):
+             fields(ctx, ["revision", "recordedAt", "requirements", "features", "baseline"], [])
+@@ -113,12 +114,13 @@ def validate(model):
+                     require(pair not in seen, "固定版本关联重复")
+                     seen.add(pair)
+         for result in objects(task["results"]):
+-            fields(result, ["context", "detail", "source", "sourceBinding", "recordedAt"], ["gap"])
++            fields(result, ["context", "detail", "source", "sourceBinding", "recordedAt"], ["gap", "draftRevision", "outcome"])
+             sourced(result)
+             if result["context"] is not None:
+                 position(result["context"], len(task["contexts"]))
+             if "gap" in result:
+                 string(result["gap"])
++        validate_drafts(model, task)
+ 
+ 
+ def parse_ref(value):
+@@ -170,21 +172,211 @@ def product_edit(model, args, project):
+     previous = item["versions"][-1] if item["versions"] else {}
+     if kind == "requirement":
+         v["features"] = args.feature if args.feature is not None else previous.get("features", [])
+-    else:
++    return append_product(item, kind, v, explicit=bool(args.id))
++
++
++def append_product(item, kind, v, *, explicit):
++    previous = item["versions"][-1] if item["versions"] else {}
++    if kind == "feature":
+         previous = next((x for x in reversed(item["versions"])
+                          if (x["environment"], x["role"]) == (v["environment"], v["role"])), {})
+     if all(previous.get(k) == val for k, val in v.items()) and item["title"] == v["title"]:
+         return item, previous["revision"]
+-    require(args.id or not item["versions"],
++    require(explicit or not item["versions"],
+             "已有同名条目：" + item["id"] + "；用 --id 和 --revision 更新，确实独立的业务条目可用 --new")
+     v.update(revision=len(item["versions"]) + 1, recordedAt=now())
+     item["versions"].append(v)
+-    item["title"] = args.title
++    item["title"] = v["title"]
+     return item, v["revision"]
+ 
+ 
++OUTCOMES = ("passed", "partial", "failed", "unverified")
++
++
++def draft_key(draft):
++    v = draft["value"]
++    return (draft["kind"], draft["id"], v["environment"], v["role"]) if draft["kind"] == "feature" else (draft["kind"], draft["id"])
++
++
++def latest_drafts(task):
++    latest = {draft_key(d): d for d in task.get("drafts", [])}
++    return sorted((d for d in latest.values() if not d.get("discarded")),
++                  key=lambda d: (d["kind"] != "feature", d["revision"]))
++
++
++def find_item(model, kind, key):
++    return next((item for item in model[GROUP[kind]] if item["id"] == key), None)
++
++
++def validate_drafts(model, task):
++    drafts = objects(task.get("drafts", []))
++    known_features = {x["id"] for x in model["features"]}
++    seen = {}
++    for n, d in enumerate(drafts, 1):
++        fields(d, ["revision", "kind", "id", "baseRevision", "independent", "requestDigest", "value"], ["discarded", "discardedAt"])
++        require(type(d["revision"]) is int and d["revision"] == n, "草案修订必须连续")
++        kind = d["kind"]
++        require(kind in ("feature", "requirement"), "草案类型无效")
++        item_id(d["id"])
++        require(type(d["independent"]) is bool, "草案新建标记无效")
++        require(isinstance(d["requestDigest"], str) and re.fullmatch(r"[a-f0-9]{64}", d["requestDigest"]), "草案请求摘要无效")
++        base = d["baseRevision"]
++        require(type(base) is int and base >= 0, "草案基础版本无效")
++        if base:
++            at_version(model[GROUP[kind]], {"id": d["id"], "revision": base})
++            require(not d["independent"], "已有产品不能标记独立新建")
++        v = d["value"]
++        extra = ["features"] if kind == "requirement" else ["environment", "role", "baseline"]
++        fields(v, ["title", "detail", "source", "sourceBinding", "recordedAt", *extra], [])
++        string(v["title"])
++        sourced(v)
++        if kind == "feature":
++            for k in extra:
++                string(v[k])
++            known_features.add(d["id"])
++        else:
++            string_list(v["features"])
++            require(len(set(v["features"])) == len(v["features"]), "功能关联重复")
++            require(all(fid in known_features for fid in v["features"]), "草案关联了不存在的功能")
++        key = draft_key(d)
++        if "discarded" in d:
++            string(d.get("discardedAt"))
++            previous = seen.get(key)
++            require(d["discarded"] is True and previous and not previous.get("discarded"), "只能撤销当前有效草案")
++            require(all(d[k] == previous[k] for k in ("kind", "id", "baseRevision", "independent", "value")), "撤销记录与原草案不符")
++        else:
++            require("discardedAt" not in d, "未撤销草案不能有撤销时间")
++        seen[key] = d
++    for result in task["results"]:
++        if "draftRevision" in result or "outcome" in result:
++            require("draftRevision" in result and "outcome" in result, "交付结果缺少草案版次或结论")
++            require(type(result["draftRevision"]) is int and 0 <= result["draftRevision"] <= len(drafts), "结果草案修订无效")
++            require(result["outcome"] in OUTCOMES, "交付结论无效")
++            require((result["outcome"] == "passed") == ("gap" not in result), "通过不得有缺口，其他结论必须说明缺口")
++    if "archive" not in task:
++        return
++    a = task["archive"]
++    fields(a, ["draftRevision", "result", "authorization", "recordedAt", "acceptGaps", "products"], [])
++    string(a["authorization"])
++    string(a["recordedAt"])
++    require(type(a["acceptGaps"]) is bool, "归档缺口授权无效")
++    require(type(a["draftRevision"]) is int and a["draftRevision"] == len(drafts), "归档草案修订无效")
++    require(type(a["result"]) is int and a["result"] == len(task["results"]) > 0, "归档结果无效")
++    result = task["results"][-1]
++    require(result.get("draftRevision") == len(drafts) and result["context"] == (len(task["contexts"]) or None), "归档结果与草案或上下文不一致")
++    require(result.get("outcome") == "passed" or (a["acceptGaps"] and result.get("outcome") in ("partial", "unverified")), "归档结果不符合授权条件")
++    proposed = latest_drafts(task)
++    receipts = objects(a["products"])
++    require(len(receipts) == len(proposed), "归档产品回执不完整")
++    for receipt, draft in zip(receipts, proposed):
++        fields(receipt, ["kind", "id", "revision", "draft"], [])
++        require((receipt["kind"], receipt["id"], receipt["draft"]) == (draft["kind"], draft["id"], draft["revision"]), "归档产品回执与草案不符")
++        version = at_version(model[GROUP[draft["kind"]]], {"id": receipt["id"], "revision": receipt["revision"]})
++        require(all(version.get(k) == v for k, v in draft["value"].items() if k != "recordedAt"), "归档产品内容与草案不符")
++
++
++def stage_product(model, args, project):
++    task = by_id(model["tasks"], args.task)
++    drafts = task.get("drafts", [])
++    kind = args.command
++    expected = args.draft_revision
++    require(type(expected) is int and 0 <= expected <= len(drafts), "草案修订冲突；请 resume 后重试")
++    v = {"title": args.title, **observation(args, project)}
++    if kind == "feature":
++        v.update(environment=args.environment, role=args.role, baseline=args.baseline)
++    # Bind retries to the original request, not merely to a title or latest version.
++    request = {"kind": kind, "id": args.id, "base": args.revision, "new": args.new, "value": v}
++    if kind == "requirement":
++        request["features"] = args.feature
++    digest = sha256(common["canonical"](request).encode()).hexdigest()
++    if expected < len(drafts):
++        require(not drafts[expected].get("discarded") and drafts[expected]["requestDigest"] == digest, "草案修订冲突；请 resume 后重试")
++        return task, None
++    require("archive" not in task, "任务已归档；请新开任务")
++    if args.id:
++        item = find_item(model, kind, args.id)
++        related = [d for d in drafts if (d["kind"], d["id"]) == (kind, args.id)]
++        require(item is not None or related, "没有找到产品或本任务的新建草案")
++        base = len(item["versions"]) if item else 0
++        require(args.revision == base, "产品修订冲突；请重读现有修订再合并")
++        key = args.id
++        independent = not base and related[0]["independent"]
++    else:
++        require(args.revision is None, "创建新草案无需指定产品修订")
++        matches = [x for x in model[GROUP[kind]] if x["title"] == args.title]
++        matches += [d for d in latest_drafts(task) if d["kind"] == kind and d["value"]["title"] == args.title]
++        require(args.new or not matches, "已有同名产品或草案，请用 --id 与 --revision；独立条目用 --new")
++        key, base, independent, item, related = new_id(kind), 0, args.new, None, []
++    if kind == "requirement":
++        # Rebase against the new stable version rather than silently inheriting old links.
++        prior = next((d["value"] for d in reversed(related) if d["baseRevision"] == base), None)
++        previous = prior if prior is not None else (item["versions"][-1] if item else {})
++        v["features"] = args.feature if args.feature is not None else previous.get("features", [])
++    draft = {"revision": expected + 1, "kind": kind, "id": key, "baseRevision": base,
++             "independent": independent, "requestDigest": digest, "value": {**v, "recordedAt": now()}}
++    task.setdefault("drafts", []).append(draft)
++    return task, None
++
++
++def discard_draft(task, args):
++    drafts = task.get("drafts", [])
++    expected = args.draft_revision
++    require(type(expected) is int and 0 <= expected <= len(drafts), "草案修订冲突；请 resume 后重试")
++    digest = sha256(common["canonical"]({"discard": args.draft}).encode()).hexdigest()
++    if expected < len(drafts):
++        require(drafts[expected].get("discarded") and drafts[expected]["requestDigest"] == digest, "草案修订冲突；请 resume 后重试")
++        return
++    require("archive" not in task, "任务已归档；请新开任务")
++    target = next((d for d in latest_drafts(task) if d["revision"] == args.draft), None)
++    require(target is not None, "只能撤销当前有效草案；请 resume 后重试")
++    drafts.append({**target, "revision": expected + 1, "discarded": True, "discardedAt": now(), "requestDigest": digest})
++
++
++def archive_task(model, task, args):
++    string(args.authorization)
++    drafts = task.get("drafts", [])
++    signature = {"draftRevision": args.draft_revision, "result": args.result,
++                 "authorization": args.authorization, "acceptGaps": args.accept_gaps}
++    if "archive" in task:
++        require(all(task["archive"][k] == v for k, v in signature.items()), "任务已归档；授权或版本与原回执不同")
++        return
++    require(args.draft_revision == len(drafts), "草案修订冲突；请 resume 后重试")
++    require(args.result == len(task["results"]) > 0, "归档必须采用最近的交付结果")
++    result = task["results"][-1]
++    require(result.get("draftRevision") == len(drafts) and result["context"] == (len(task["contexts"]) or None), "交付结果已过期；请验证当前草案和上下文")
++    require(result.get("outcome") == "passed" or (args.accept_gaps and result.get("outcome") in ("partial", "unverified")), "归档要求通过；部分或未验证须明确接受缺口，失败不可归档")
++    proposed = latest_drafts(task)
++    # Check the entire batch against the pre-archive model, under the existing writer lock.
++    for d in proposed:
++        item = find_item(model, d["kind"], d["id"])
++        actual = len(item["versions"]) if item else 0
++        require(actual == d["baseRevision"], "产品修订冲突：" + d["id"] + "；请重读、重提草案并复验")
++        if not actual and not d["independent"]:
++            require(not any(x["title"] == d["value"]["title"] for x in model[GROUP[d["kind"]]]), "新建产品同名冲突：" + d["id"])
++            require(not any(other["kind"] == d["kind"] and other["id"] != d["id"] and not other["baseRevision"]
++                            and not other["independent"] and other["value"]["title"] == d["value"]["title"] for other in proposed),
++                    "同一任务中新建产品同名冲突：" + d["id"])
++    available_features = {x["id"] for x in model["features"]} | {d["id"] for d in proposed if d["kind"] == "feature"}
++    for d in proposed:
++        if d["kind"] == "requirement":
++            require(all(fid in available_features for fid in d["value"]["features"]), "需求关联的功能草案已撤销；请修订需求")
++    receipts = []
++    for d in proposed:
++        item = find_item(model, d["kind"], d["id"])
++        v = {k: val for k, val in d["value"].items() if k != "recordedAt"}
++        if item is None:
++            item = {"id": d["id"], "title": v["title"], "versions": []}
++            model[GROUP[d["kind"]]].append(item)
++        _, revision = append_product(item, d["kind"], v, explicit=True)
++        receipts.append({"kind": d["kind"], "id": d["id"], "revision": revision, "draft": d["revision"]})
++    task["archive"] = {**signature, "recordedAt": now(), "products": receipts}
++
++
+ def mutate(model, args, project):
+     if args.command in ("requirement", "feature"):
++        if args.task is not None:
++            return stage_product(model, args, project)
++        require(args.draft_revision is None, "--draft-revision 需要 --task")
+         return product_edit(model, args, project)
+     if args.command == "open":
+         task = {"id": new_id("task"), "title": args.title, **observation(args, project),
+@@ -193,6 +385,13 @@ def mutate(model, args, project):
+         add_context(task, args)
+         return task, None
+     task = by_id(model["tasks"], args.task)
++    if args.command == "archive":
++        archive_task(model, task, args)
++        return task, None
++    if args.command == "draft-drop":
++        discard_draft(task, args)
++        return task, None
++    require("archive" not in task, "任务已归档；请新开任务")
+     if args.command == "link":
+         require(args.baseline or args.requirement or args.feature, "请指定新关联的固定版本或当时的系统基线")
+         add_context(task, args)
+@@ -203,7 +402,18 @@ def mutate(model, args, project):
+         result = {"context": number, **observation(args, project)}
+         if args.gap is not None:
+             result["gap"] = args.gap
+-        if not task["results"] or any(task["results"][-1].get(k) != v for k, v in result.items()):
++        if task.get("drafts") or args.draft_revision is not None or args.outcome is not None or args.result_revision is not None:
++            require(args.draft_revision == len(task.get("drafts", [])), "草案修订冲突；请验证当前草案")
++            require(args.outcome in OUTCOMES, "请指定 --outcome")
++            require((args.outcome == "passed") == (args.gap is None), "通过不得有缺口，其他结论必须说明 --gap")
++            require(type(args.result_revision) is int and 0 <= args.result_revision <= len(task["results"]), "结果修订冲突；请 resume 后重试")
++            result.update(draftRevision=args.draft_revision, outcome=args.outcome)
++            if args.result_revision < len(task["results"]):
++                prior = task["results"][args.result_revision]
++                require({k: v for k, v in prior.items() if k != "recordedAt"} == result, "结果修订冲突；请 resume 后重试")
++            else:
++                task["results"].append({**result, "recordedAt": now()})
++        elif not task["results"] or {k: v for k, v in task["results"][-1].items() if k != "recordedAt"} != result:
+             task["results"].append({**result, "recordedAt": now()})
+     return task, None
+ 
+@@ -230,6 +440,12 @@ def task_resume(model, query):
+             for ref in ctx[group]:
+                 linked[group].add(ref["id"])
+                 versions[f'{ref["id"]}@{ref["revision"]}'] = at_version(model[group], ref)
++    for draft in latest_drafts(task):
++        group = GROUP[draft["kind"]]
++        linked[group].add(draft["id"])
++        if draft["baseRevision"]:
++            ref = {"id": draft["id"], "revision": draft["baseRevision"]}
++            pinned[group][f'{ref["id"]}@{ref["revision"]}'] = at_version(model[group], ref)
+     current = {"requirements": {}, "features": {}}
+     for item in model["requirements"]:
+         if item["id"] in linked["requirements"]:
+@@ -240,7 +456,11 @@ def task_resume(model, query):
+         if item["id"] in linked["features"]:
+             scopes = {(v["environment"], v["role"]): v for v in item["versions"]}
+             current["features"][item["id"]] = list(scopes.values())
+-    return {"id": task["id"], "task": task, "pinned": pinned, "current": current}
++    info = {"id": task["id"], "task": task, "pinned": pinned, "current": current}
++    if "drafts" in task or "archive" in task or any("outcome" in r for r in task["results"]):
++        info.update(draftRevision=len(task.get("drafts", [])), resultRevision=len(task["results"]),
++                    activeDrafts=latest_drafts(task) if "archive" not in task else [])
++    return info
+ 
+ 
+ def check_projection(page, model):
+@@ -309,14 +529,24 @@ def execute(args):
+             else:
+                 common["atomic"](model_path, data)
+                 common["atomic"](page_path, page)
+-        kind = args.command if args.command in ("requirement", "feature") else "task"
++        staged = args.command in ("requirement", "feature") and args.task is not None
++        kind = args.command if args.command in ("requirement", "feature") and not staged else "task"
+         paths["handbook"] += "#" + kind + "-" + item["id"]
+         info = {"id": item["id"], "projectRevision": model["revision"]}
+         if observed is not None:
+             paths["handbook"] += "@v" + str(observed)
+             info.update(revision=observed, latestRevision=len(item["versions"]))
++        elif staged or args.command == "draft-drop":
++            draft = item["drafts"][args.draft_revision]
++            info.update(draftRevision=len(item["drafts"]), draft=draft)
++            paths["handbook"] += "@draft-" + str(draft["revision"])
++        elif args.command == "archive":
++            info["archive"] = item["archive"]
+         elif args.command == "result":
+-            info["context"] = item["results"][-1]["context"]
++            number = args.result_revision + 1 if args.result_revision is not None else len(item["results"])
++            info["context"] = item["results"][number - 1]["context"]
++            if args.result_revision is not None:
++                info.update(result=number, draftRevision=item["results"][number - 1]["draftRevision"])
+         else:
+             info["context"] = len(item["contexts"]) or None
+         return {**info, **paths}
+@@ -329,9 +559,11 @@ def cli():
+     for name, usage in (("open", "新开任务卡"), ("resume", "按标识/标题接手；省略条件则列出候选"),
+                         ("requirement", "记录已确认的产品需求修订"), ("feature", "记录指定范围内的功能观察"),
+                         ("link", "为任务固定当时使用的版本和基线"), ("result", "把结果、证据和遗留关联到当时的上下文"),
++                        ("archive", "按授权和交付结果汇入稳定版本"),
++                        ("draft-drop", "撤销当前草案，保留历史"),
+                         ("check", "核对 JSON、引用和人读图页"), ("repair", "用指定版次的 JSON 重新生成图页")):
+         p = cmds.add_parser(name, help=usage, description=usage)
+-        if name in ("resume", "link", "result"):
++        if name in ("resume", "link", "result", "archive", "draft-drop"):
+             p.add_argument("task", nargs="?" if name == "resume" else None)
+         if name in ("open", "requirement", "feature"):
+             p.add_argument("--title", required=True)
+@@ -339,6 +571,8 @@ def cli():
+             p.add_argument("--source", required=True, help="原话、外部地址或项目根相对文件")
+             p.add_argument("--detail", required=name != "open", help="任务原话、采用的需求条款、实测观察或结果")
+         if name in ("requirement", "feature"):
++            p.add_argument("--task", help="任务产生的修改先登记为草案")
++            p.add_argument("--draft-revision", type=int, help="resume 中已有草案数量；首次为 0")
+             identity = p.add_mutually_exclusive_group()
+             identity.add_argument("--id", help="已有产品条目标识；新建时由工具生成")
+             identity.add_argument("--new", action="store_true", help="明确创建一个独立的同名产品条目")
+@@ -354,7 +588,18 @@ def cli():
+             for flag in ("requirement", "feature"):
+                 p.add_argument("--" + flag, action="append", help="可重复：固定的标识@修订；省略沿用上一上下文")
+             p.add_argument("--baseline", action="append", help="当时的仓库/提交、部署/环境或未知范围，可重复")
++        if name == "draft-drop":
++            p.add_argument("--draft-revision", type=int, required=True)
++            p.add_argument("--draft", type=int, required=True, help="要撤销的当前有效草案编号")
++        if name == "archive":
++            p.add_argument("--draft-revision", type=int, required=True)
++            p.add_argument("--result", type=int, required=True, help="最近的交付结果编号")
++            p.add_argument("--authorization", required=True, help="用户明确授权原话或出处；不得自行编造")
++            p.add_argument("--accept-gaps", action="store_true", help="用户明确接受未验证或部分验证的缺口")
+         if name == "result":
++            p.add_argument("--draft-revision", type=int)
++            p.add_argument("--result-revision", type=int, help="已有交付结果数量；首次为 0")
++            p.add_argument("--outcome", choices=OUTCOMES)
+             p.add_argument("--context", type=int, help="结果所依据的任务上下文编号；有多个时须指定")
+             p.add_argument("--gap", help="待验证的范围、未决的问题或下一步")
+         if name == "repair":
+diff --git a/bundles/lite-workflow/skills/requirement-flow/scripts/project_view.py b/bundles/lite-workflow/skills/requirement-flow/scripts/project_view.py
+index 531aaa7..3166cc4 100644
+--- a/bundles/lite-workflow/skills/requirement-flow/scripts/project_view.py
++++ b/bundles/lite-workflow/skills/requirement-flow/scripts/project_view.py
+@@ -44,6 +44,8 @@ def citations(model):
+         yield citation(task, key)
+         for number, result in enumerate(task["results"], 1):
+             yield citation(result, f"{key}@result-{number}")
++        for draft in task.get("drafts", []):
++            yield citation(draft["value"], f'{key}@draft-{draft["revision"]}')
+     for group, kind in (("requirements", "requirement"), ("features", "feature")):
+         for item in model[group]:
+             for version in item["versions"]:
+@@ -82,6 +84,8 @@ def render(model, *, offline_notice=True):
+     names = {kind: {item["id"]: item for item in model[group]}
+              for group, kind in (("requirements", "requirement"), ("features", "feature"))}
+     task_refs = defaultdict(list)
++    archived_refs = defaultdict(list)
++    outcomes = {"passed": "通过", "partial": "部分验证", "failed": "失败", "unverified": "未验证"}
+     feature_reqs = defaultdict(list)
+     for req in model["requirements"]:
+         for version in req["versions"]:
+@@ -99,6 +103,8 @@ def render(model, *, offline_notice=True):
+         key = "task-" + task["id"]
+         parts = [f'<article id="{escape(key)}"><h3>{escape(task["title"])}</h3>',
+                  f'<p>{escape(task["detail"])}</p>{origin(task, key, offline_notice)}']
++        if "drafts" in task or "archive" in task or any("outcome" in r for r in task["results"]):
++            parts.append('<p><strong>任务状态</strong> · ' + ('已授权归档' if "archive" in task else '未归档；拟议变化不代表稳定版本') + '</p>')
+         for context in task["contexts"]:
+             number = context["revision"]
+             anchor = f"{key}@context-{number}"
+@@ -116,10 +122,32 @@ def render(model, *, offline_notice=True):
+             parts.append(f'<small>{escape(context["recordedAt"])}</small></section>')
+         if not task["contexts"]:
+             parts.append('<p class="muted">尚未登记当时的需求、功能或系统基线。</p>')
++        for draft in task.get("drafts", []):
++            v = draft["value"]
++            n = draft["revision"]
++            anchor = f"{key}@draft-{n}"
++            kind = draft["kind"]
++            label = "需求" if kind == "requirement" else "功能"
++            if draft.get("discarded"):
++                label += " · 撤销记录"
++            parts.append(f'<section class="entry" id="{escape(anchor)}"><h4>任务草案 {n} · {label} · {escape(v["title"])}</h4>'
++                         f'<p>目标 {escape(draft["id"])} · 基础修订 {draft["baseRevision"]}（0 表示新建）</p>'
++                         f'<p>{escape(v["detail"])}</p>')
++            if draft["baseRevision"]:
++                parts.append(related("当时的产品版本", [version_ref(kind, {"id": draft["id"], "revision": draft["baseRevision"]})]))
++            if kind == "feature":
++                parts.append(f'<p>环境 · {escape(v["environment"])}<br>角色 · {escape(v["role"])}<br>基线 · {escape(v["baseline"])}</p>')
++            else:
++                parts.append(f'<p>关联功能 · {escape(", ".join(v["features"]) or "无")}</p>')
++            if draft.get("discarded"):
++                parts.append(f'<p>撤销时间 · {escape(draft["discardedAt"])}</p>')
++            parts.append(origin(v, anchor, offline_notice) + f'<small>{escape(v["recordedAt"])}</small></section>')
+         for number, result in enumerate(task["results"], 1):
+             result_key = f"{key}@result-{number}"
+             parts.append(f'<section class="entry" id="{escape(result_key)}"><h4>工作结果 {number}</h4>'
+                          f'<p>{escape(result["detail"])}</p>')
++            if "outcome" in result:
++                parts.append(f'<p>草案修订 {result["draftRevision"]} · 本轮结论：{outcomes[result["outcome"]]}</p>')
+             if result.get("gap"):
+                 parts.append(f'<p><strong>遗留问题</strong> · {escape(result["gap"])}</p>')
+             if result["context"] is not None:
+@@ -128,6 +156,22 @@ def render(model, *, offline_notice=True):
+             else:
+                 parts.append('<p class="muted">此结果未关联当时的工作依据。</p>')
+             parts.append(origin(result, result_key, offline_notice) + f'<small>{escape(result["recordedAt"])}</small></section>')
++        if "archive" in task:
++            archive = task["archive"]
++            result = task["results"][archive["result"] - 1]
++            archive_key = f"{key}@archive"
++            label = outcomes[result["outcome"]]
++            parts.append(f'<section class="entry" id="{escape(archive_key)}"><h4>授权归档</h4>'
++                         f'<p>授权 · {escape(archive["authorization"])}</p>'
++                         f'<p>归档草案 {archive["draftRevision"]} · 本轮结论 {label}；不代表其他环境已验证或部署。</p>')
++            parts.append(related("采用结果", [jump(f'{key}@result-{archive["result"]}', f'工作结果 {archive["result"]}')]))
++            if result.get("gap"):
++                parts.append(f'<p>已接受的缺口 · {escape(result["gap"])}</p>')
++            for receipt in archive["products"]:
++                parts.append(related("汇入产品版本", [version_ref(receipt["kind"], receipt)]))
++                archived_refs[receipt["kind"], receipt["id"], receipt["revision"]].append(
++                    jump(archive_key, f'{task["title"]} · 归档 · {label}'))
++            parts.append(f'<small>{escape(archive["recordedAt"])}</small></section>')
+         parts.append(f'<footer>开卡于 {escape(task["recordedAt"])}</footer></article>')
+         return ''.join(parts)
+ 
+@@ -154,6 +198,7 @@ def render(model, *, offline_notice=True):
+             if not feature:
+                 parts.append(related("涉及功能", [jump("feature-" + fid, names["feature"][fid]["title"])
+                                                    for fid in ver["features"]]))
++            parts.append(related("归档来源（本轮结论，不代表环境已部署）", archived_refs[kind, item["id"], rev]))
+             parts.append(related("使用此版本的任务", task_refs[kind, item["id"], rev]) + '</section>')
+         if feature:
+             parts.append(related("涉及此功能的需求版本", feature_reqs[item["id"]]))
+diff --git a/bundles/lite-workflow/skills/requirement-task/SKILL.md b/bundles/lite-workflow/skills/requirement-task/SKILL.md
+index 1b67584..0b4237a 100644
+--- a/bundles/lite-workflow/skills/requirement-task/SKILL.md
++++ b/bundles/lite-workflow/skills/requirement-task/SKILL.md
+@@ -17,3 +17,5 @@ python3 -B ../requirement-flow/scripts/project.py --project "$project" resume "
+ 新开时保留原话或材料中的目标，用项目内路径、云效链接或对话描述标明来源。材料可来自多个地方，外部编号可选。成功后交付命令返回的任务图页及 AI 记录；已有证据再关联产品需求版本和系统状态。开卡本身只产生任务。
+ 
+ 接续时可用任务标题或图页里的内部标识，重名时用来源与范围辨认。读取当时需求、功能、基线、结果和缺口，再核对当前检出。早于项目全景图的卡，仍从 `.requirements/active/` 或 `.requirements/archive/` 打开原有 `model.json` 和 `handbook.html`，保留其身份与附件。涉及产品规则变更或功能盘点时按 [项目全景图](../requirement-flow/references/project.md)维护。
++
++继续同一任务时，先 `resume`，读取 `draftRevision`、`resultRevision` 和 `activeDrafts`（旧卡首次草案修订为 0）。任务草案用 `requirement/feature --task`，本轮结果用 `result`，获得明确授权后才用 `archive`；部分验证或未验证的缺口不得写成通过。具体参数及冲突处理见[任务草案、交付与授权归档](../requirement-flow/references/project.md#任务草案交付与授权归档)。归档后新开任务，不改写已归档记录。
