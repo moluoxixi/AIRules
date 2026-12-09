@@ -779,7 +779,7 @@ it('install - runSkillSetupCommands 支持已存在命令时跳过 setup', () =>
   assert.doesNotThrow(() => runTimedSetupLookup(manifest, 'present'))
 }))
 
-it('install - runSkillSetupCommands 在命令不存在时实际执行 setup', () => withTempDir('airules-setup-lookup-', (tmpDir) => withSetupLookupPath(() => {
+it('install - runSkillSetupCommands 在命令不存在时实际执行 setup', () => withTempDir('airules-setup-lookup-', tmpDir => withSetupLookupPath(() => {
   const marker = path.join(tmpDir, 'setup-ran.txt')
   const manifest: VendorManifest = {
     version: 1,
