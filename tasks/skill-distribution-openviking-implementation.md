@@ -13,6 +13,30 @@ AIRules 是面向个人用户的本地 AI 能力套装分发工具，不是多�
 - Hindsight 暂保留，不默认双写或迁移用户记忆。Lite Workflow 的需求、任务、项目模型、原始证据、状态、阅读器及 Ponytail 原生集成保持权威和本地可用；不得把业务状态替换成生成的摘要。
 - 不修改远端、真实用户级配置或上传私人项目资料；所有实施和验证使用隔离工作树、临时 HOME/USERPROFILE、npm prefix、Git 配置、项目、服务数据目录及合成测试资料。需要外部模型/embedding 时单独明确范围、凭据和数据外发授权。默认不启动会自动捕获真实会话的插件。
 
+### 已确认的目标架构（2026-12-10）
+
+![AIRules 目标架构](skill-distribution-openviking-architecture.svg)
+
+[查看独立 SVG](skill-distribution-openviking-architecture.svg)。本图为用户确认的目标架构与验证边界，不是已实现状态；图中套装、宿主是当前示意，实际范围以动态声明和真实支持矩阵为准。保持五层职责，不把示意图误解为必须新增五层代码或通用适配框架。
+
+| 层级 | 职责与边界 |
+| --- | --- |
+| 用户入口层 | AIRules CLI 统一选择套装、安装/升级、校验与卸载，不要求用户另学一套管理流程。 |
+| 能力声明层 | Bundles 组合 Capabilities；保持现有声明、继承与来源机制，不硬编码套装与能力。 |
+| 核心管理层 | AIRules 掌控能力解析、版本约束、安装投影与 setup、安全校验及回退。 |
+| 组件适配层 | Vercel Skills 是分发候选，现有安装器为默认实现和回退保障；MCP/CLI、Agents、Commands、Hooks 保持必要的原生资产适配；OpenViking 按需接入知识、技能辅助检索及上下文，Hindsight 暂保留。 |
+| 本地宿主层 | Codex、Claude Code、OpenCode 等按各自支持范围原生发现和执行能力；本地项目、工作流、需求、任务、证据及用户数据保持本地可用。 |
+
+设计原则（实施和审核的共同约束）：
+
+- **可插拔**：仅当 Vercel Skills 等价性、维护收益与回退实测均成立，才建议替换相应分发实现；验证失败继续使用现有实现。不要求为了可插拔新建万能适配层。
+- **可选接入**：不安装或不启动 OpenViking，也能完整使用 AIRules 的既有能力；A/B 两项独立决策，按需启用，不能让知识服务成为普通安装或本地技能执行的必要依赖。
+- **不重复建设**：复用成熟组件及官方公开接口，不自建知识库、向量检索、Agent 执行引擎或重复的安装/权限系统。
+- **本地优先**：本地执行型 Skills、项目文件及业务数据保持完整；尊重宿主原生发现、工具执行和授权边界。
+- **单一事实来源**：既有版本声明、技能源资产、项目业务状态及原始证据各自保持权威；检索副本可重建且可追溯，不自动双写记忆，不允许知识索引覆盖源数据。
+
+图中实线为保留机制，紫色虚线为候选复用组件，灰色虚线为按需模块；知识/记忆连线表示可选的运行时访问关系，而非安装或执行依赖。任何超出已确认架构的实质变更、默认启用、记忆迁移或发布，均需单独说明并取得授权。
+
 ## 二、固定真实基线并盘点全部资产
 
 先读 AGENTS.md、README.md、[能力声明](../capabilities/README.md)、hosts/README.md、安装/验证源码及测试，记录执行时 origin/main 完整 SHA、时间、环境和依赖版本。初始研究基线为 [214e30c](https://github.com/moluoxixi/AIRules/commit/214e30ccab7d6fc67a4a7fb717fcf254d009b12d)，OpenViking 初始参考 [a5ccb22](https://github.com/volcengine/OpenViking/tree/a5ccb222cdc2920901909f2f9a81138a2139654e) 的 [官方迁移说明](https://github.com/volcengine/OpenViking/blob/a5ccb222cdc2920901909f2f9a81138a2139654e/examples/skills/openviking-skills/SKILL.md) 与 [解析器](https://github.com/volcengine/OpenViking/blob/a5ccb222cdc2920901909f2f9a81138a2139654e/openviking/core/skill_loader.py)。复核最新官方源码并固定实际测试 commit；[Vercel Skills](https://github.com/vercel-labs/skills) 同样固定实际版本，不能把 README 功能列表当成兼容证据。
