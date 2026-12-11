@@ -1,0 +1,377 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1440" height="2450" viewBox="0 0 1440 2450" lang="zh-CN"
+     role="img" aria-labelledby="title description">
+  <title id="title">Lite Workflow 设计全景图</title>
+  <desc id="description">开发前方案。以门店撤回申请为例，从业务地图追溯到代码和验证证据。用户决定需求归属、开工和归档，开工前审核用例并确认方案。主会话管理阶段和授权，八个专业角色按需共享技能。首次正式接入时只为选定的受信任项目自动补齐两层委派设置。专业角色可直接请审或请求修复，受限时主会话代派。官方 Ponytail 提供工程实践增强。</desc>
+  <defs>
+    <style>
+      text { font-family: Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Hiragino Sans GB", sans-serif; fill: #142e40; }
+      .headline { font-size: 50px; font-weight: 750; letter-spacing: -1px; }
+      .section { font-size: 34px; font-weight: 700; }
+      .label { font-size: 25px; font-weight: 650; }
+      .body { font-size: 23px; font-weight: 500; }
+      .note { font-size: 21px; fill: #465e70; }
+      .small { font-size: 20px; font-weight: 550; }
+      .middle { text-anchor: middle; }
+      .right { text-anchor: end; }
+      .sea { fill: #007769; }
+      .warm { fill: #a9460a; }
+      .violet { fill: #5845ae; }
+      .white { fill: #fff; }
+      .line { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 3; }
+      .icon { fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+      .rule { stroke: #dce6ea; stroke-width: 2; }
+      .data { stroke: #159984; marker-end: url(#data-tip); }
+      .decision { stroke: #dc7931; marker-end: url(#decision-tip); }
+      .flow { stroke: #7868c8; marker-end: url(#flow-tip); }
+      .node { fill: #f5f4fe; stroke: #d9d3f5; stroke-width: 2; }
+    </style>
+    <marker id="data-tip" markerWidth="11" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 11 6 0 12Z" fill="#159984"/>
+    </marker>
+    <marker id="decision-tip" markerWidth="11" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 11 6 0 12Z" fill="#dc7931"/>
+    </marker>
+    <marker id="flow-tip" markerWidth="11" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 11 6 0 12Z" fill="#7868c8"/>
+    </marker>
+    <g id="both" class="line" stroke="#319482">
+      <path d="M0 0h46M8 -7 0 0 8 7M38 -7 46 0 38 7"/>
+    </g>
+    <g id="document" class="icon">
+      <path d="M5 3h15l8 8v20H5Z M19 3v9h9 M11 18h11 M11 24h8"/>
+    </g>
+    <g id="screens" class="icon">
+      <path d="M15 23H3V5h25v6M12 23v6m-5 0h8"/>
+      <rect x="20" y="15" width="11" height="16" rx="2"/>
+    </g>
+    <g id="server" class="icon">
+      <rect x="3" y="4" width="28" height="10" rx="3"/>
+      <rect x="3" y="20" width="28" height="10" rx="3"/>
+      <path d="M9 9h2m-2 16h2m6-11v6"/>
+    </g>
+    <g id="message" class="icon">
+      <path d="M9 5h16q6 0 6 6v10q0 5-6 5H14L5 32v-8q-2-1-2-5v-8q0-6 6-6Z M10 13h14m-14 6h9"/>
+    </g>
+    <g id="browser" class="icon">
+      <rect x="2" y="4" width="30" height="26" rx="4"/>
+      <path d="M2 12h30m-24-4h1m4 0h1m-3 4v18"/>
+    </g>
+    <g id="tick" class="icon">
+      <path d="m-6 0 4 4 8-9"/>
+    </g>
+  </defs>
+
+  <rect width="1440" height="2450" fill="#fff"/>
+  <g id="heading">
+    <rect x="64" y="44" width="74" height="74" rx="21" fill="#103549"/>
+    <g class="line" stroke-width="5">
+      <path d="M84 64v23q0 11 11 11h21" stroke="#fff" style="stroke-width:5"/>
+      <path d="m84 87 12-12q4-4 8 0l5 5 12-13" stroke="#61e5c3" style="stroke-width:5"/>
+      <circle cx="120" cy="67" r="4.5" fill="#61e5c3"/>
+    </g>
+    <text x="161" y="99" class="headline">Lite Workflow 设计全景图</text>
+    <g class="right">
+      <text x="1376" y="72" class="body" font-weight="600">开发前方案</text>
+      <text x="1376" y="108" class="note">业务示例 · 门店撤回申请</text>
+    </g>
+    <path class="rule" d="M64 149H1376"/>
+  </g>
+
+  <g id="project">
+    <rect x="64" y="186" width="8" height="33" rx="4" fill="#009780"/>
+    <text x="90" y="214" class="section">接手项目，先看全貌</text>
+    <text x="1376" y="212" class="note right">查阅和接手只读，正式接入时由你选定工作目录</text>
+
+    <!-- Sources converge on a shared map. The two reading views use the same evidence. -->
+    <g class="line" stroke="#159984">
+      <path d="M390 276h25q19 0 19 19v102q0 19-19 19h-25"/>
+      <path d="M390 346h101" class="data"/>
+      <circle cx="434" cy="346" r="5" fill="#159984"/>
+      <path d="M901 346h34q15 0 15-15v-22q0-15 15-15h28" class="data"/>
+      <path d="M935 346q15 0 15 15v22q0 15 15 15h28" class="data"/>
+    </g>
+    <g color="#007769">
+      <g fill="#f6f9fa" stroke="#dce6ea" stroke-width="1.5">
+        <rect x="64" y="246" width="326" height="60" rx="13"/>
+        <rect x="64" y="316" width="326" height="60" rx="13"/>
+        <rect x="64" y="386" width="326" height="60" rx="13"/>
+      </g>
+      <use xlink:href="#document" x="87" y="259"/>
+      <use xlink:href="#screens" x="87" y="329"/>
+      <use xlink:href="#server" x="87" y="399"/>
+      <g class="body">
+        <text x="139" y="284">产品文档与原型</text>
+        <text x="139" y="354">PC 与移动端代码</text>
+        <text x="139" y="424">后端代码与接口</text>
+      </g>
+    </g>
+    <g class="middle">
+      <rect x="500" y="246" width="402" height="200" rx="24" fill="#0c484c"/>
+      <g transform="translate(701 299)" class="line" stroke="#7ce7c5">
+        <path d="m-37-9 37-20 37 20-37 20Z" fill="#136661"/>
+        <path d="M-37 3 0 23 37 3" opacity=".8"/>
+        <path d="M-37 15 0 35 37 15" opacity=".55"/>
+        <circle cx="0" cy="-9" r="5" fill="#fff" stroke="none"/>
+      </g>
+      <text x="701" y="379" class="section white">LW 业务地图</text>
+      <text x="701" y="417" class="body" style="fill:#c5f1e5">把多个来源关联成一个业务项目</text>
+    </g>
+    <g color="#007769">
+      <rect x="1002" y="246" width="374" height="96" rx="16" fill="#e8f7f2"/>
+      <rect x="1002" y="350" width="374" height="96" rx="16" fill="#e8f7f2"/>
+      <use xlink:href="#message" x="1024" y="276"/>
+      <use xlink:href="#browser" x="1024" y="380"/>
+      <text x="1078" y="286" class="label sea">聊天概览</text>
+      <text x="1078" y="319" class="note">看关键流程和待办，随时追问</text>
+      <text x="1078" y="390" class="label sea">交互网页</text>
+      <text x="1078" y="423" class="note">按功能查实现，从代码找需求</text>
+    </g>
+  </g>
+
+  <g id="trace">
+    <rect x="64" y="474" width="1312" height="202" rx="21" fill="#f4f9f8" stroke="#d4e8e2" stroke-width="2"/>
+    <g class="middle">
+      <g class="label">
+        <text x="228" y="526">需求原文</text>
+        <text x="556" y="526">页面操作</text>
+        <text x="884" y="526">接口与代码</text>
+        <text x="1212" y="526">测试证据</text>
+      </g>
+      <g class="note">
+        <text x="228" y="564">仅待审核的申请可撤回</text>
+        <text x="556" y="564">在申请列表点击「撤回」</text>
+        <text x="884" y="564">校验状态，写入后重新查询</text>
+        <text x="1212" y="564">待审核能撤回，已审核被拦截</text>
+      </g>
+    </g>
+    <use xlink:href="#both" x="369" y="524"/>
+    <use xlink:href="#both" x="697" y="524"/>
+    <use xlink:href="#both" x="1025" y="524"/>
+    <path d="M96 594H1344" stroke="#d4e8e2" stroke-width="2"/>
+    <text x="100" y="644" class="body sea">逐条核对需求与实现</text>
+    <g transform="translate(406 636)">
+      <circle r="13" fill="#04816c"/>
+      <use xlink:href="#tick" color="#fff"/>
+    </g>
+    <circle cx="592" cy="636" r="12" stroke="#3271ae" stroke-width="2.5" fill="none"/>
+    <path d="M592 624a12 12 0 0 0 0 24Z" fill="#3271ae"/>
+    <g transform="translate(802 636)">
+      <circle r="13" fill="#c1513d"/>
+      <path class="line" stroke="#fff" d="M0-6V1 M0 6v.1"/>
+    </g>
+    <g transform="translate(1012 636)">
+      <circle r="13" fill="#af5c0b"/>
+      <path class="icon" stroke="#fff" color="#fff" d="M-4-4c0-6 10-5 8 0-1 3-4 2-4 6M0 7v.1"/>
+    </g>
+    <g transform="translate(1198 636)">
+      <circle r="12" fill="none" stroke="#5a7080" stroke-width="2.6"/>
+      <path d="M-5 0H5" stroke="#5a7080" class="line"/>
+    </g>
+    <g class="body">
+      <text x="430" y="644">已满足</text>
+      <text x="616" y="644">部分完成</text>
+      <text x="826" y="644">存在缺口</text>
+      <text x="1036" y="644">待确认</text>
+      <text x="1222" y="644">未验证</text>
+    </g>
+  </g>
+
+  <g id="decisions">
+    <rect x="64" y="726" width="8" height="33" rx="4" fill="#e48533"/>
+    <text x="90" y="754" class="section">推进需求，三个决定由你做</text>
+    <text x="1376" y="752" class="note right">改错字等简单任务，你明确交代后，AI 可直接修改并自检</text>
+
+    <path class="line decision" d="M334 817H502"/>
+    <path class="line decision" d="M785 817H947"/>
+    <g fill="#fff0d9">
+      <circle cx="90" cy="817" r="26"/>
+      <circle cx="542" cy="817" r="26"/>
+      <circle cx="987" cy="817" r="26"/>
+    </g>
+    <g class="label warm middle">
+      <text x="90" y="826">1</text>
+      <text x="542" y="826">2</text>
+      <text x="987" y="826">3</text>
+    </g>
+    <g class="warm" font-weight="650" font-size="28">
+      <text x="132" y="827" class="warm">需求归属</text>
+      <text x="584" y="827" class="warm">是否开工</text>
+      <text x="1029" y="827" class="warm">归档范围</text>
+    </g>
+    <g class="body">
+      <text x="64" y="880">先查重，再决定新开需求卡、</text>
+      <text x="64" y="915">补充已有需求，或只做独立任务。</text>
+      <text x="516" y="880">审核测试用例，确认开发方案。</text>
+      <text x="516" y="915">两项都同意后，LW 安排开发。</text>
+      <text x="961" y="880">PRD、UI 和任务可分别授权归档。</text>
+      <text x="961" y="915">整项验收后，经你授权更新正式说明。</text>
+    </g>
+
+    <!-- A single requirement remains in progress while one task is already archived. -->
+    <rect x="64" y="955" width="1312" height="221" rx="21" fill="#fff8ed" stroke="#f2e0c6" stroke-width="2"/>
+    <text x="97" y="1012" class="label">门店撤回申请</text>
+    <circle cx="105" cy="1055" r="7" fill="#db731d"/>
+    <text x="125" y="1063" class="body warm">需求进行中</text>
+    <g class="line" stroke="#d28648" style="stroke-width:2.5">
+      <path d="M275 1034H308Q325 1034 325 1017V997Q325 981 341 981H1230"/>
+      <path d="M447 981v22 M708 981v22 M969 981v22 M1230 981v22"/>
+      <circle cx="447" cy="981" r="4" fill="#fff8ed"/>
+      <circle cx="708" cy="981" r="4" fill="#fff8ed"/>
+      <circle cx="969" cy="981" r="4" fill="#fff8ed"/>
+      <circle cx="1230" cy="981" r="4" fill="#fff8ed"/>
+    </g>
+    <g class="middle">
+      <g fill="#fff" stroke="#ead9be" stroke-width="1.6">
+        <rect x="337" y="1003" width="220" height="91" rx="13"/>
+        <rect x="598" y="1003" width="220" height="91" rx="13"/>
+        <rect x="859" y="1003" width="220" height="91" rx="13"/>
+        <rect x="1120" y="1003" width="220" height="91" rx="13"/>
+      </g>
+      <g class="body">
+        <text x="447" y="1040">后端接口</text>
+        <text x="708" y="1040">PC 按钮</text>
+        <text x="969" y="1040">移动端按钮</text>
+        <text x="1230" y="1040">前后端联调</text>
+      </g>
+      <g class="small">
+        <text x="447" y="1075" class="sea">已归档</text>
+        <text x="708" y="1075" class="note">待联调</text>
+        <text x="969" y="1075" class="warm">开发中</text>
+        <text x="1230" y="1075" class="note">等待前置任务</text>
+      </g>
+    </g>
+    <path d="M96 1113H1344" stroke="#efdec5" stroke-width="2"/>
+    <g transform="translate(111 1144)" class="icon" color="#a9460a">
+      <path d="M-13-9v7h7M-12-2a12 12 0 1 1 2 9M0-6v7l5 3"/>
+    </g>
+    <text x="141" y="1152" class="body warm">换会话接手</text>
+    <text x="337" y="1152" class="note">每轮任务都保留采用的需求版本、改动和测试证据。接手时可回看历史，沿着未完成的任务继续。</text>
+  </g>
+
+  <g id="collaboration">
+    <rect x="64" y="1227" width="8" height="33" rx="4" fill="#7967cb"/>
+    <text x="90" y="1255" class="section">一套研发流程，八个专业角色</text>
+    <text x="1376" y="1253" class="note right">混合调度 · 主会话安排阶段，角色按需直派，独立会话交回证据</text>
+
+    <rect x="64" y="1291" width="1312" height="86" rx="17" fill="#514396"/>
+    <text x="98" y="1345" font-size="30" font-weight="700" class="white">主 Agent</text>
+    <path d="M271 1311v46" stroke="#a89bdd" stroke-width="2"/>
+    <text x="311" y="1342" class="body white">当前对话负责确认授权、安排阶段、跟踪进度和修复轮次，核对每次交回的成果与证据</text>
+    <g class="line" stroke="#9486d6">
+      <path d="M720 1377v23M186 1422v-9q0-13 13-13h1042q13 0 13 13v9M453 1400v22M720 1400v22M987 1400v22"/>
+    </g>
+    <circle cx="720" cy="1400" r="5" fill="#9486d6"/>
+    <g class="node">
+      <rect x="64" y="1422" width="244" height="124" rx="15"/>
+      <rect x="331" y="1422" width="244" height="124" rx="15"/>
+      <rect x="598" y="1422" width="244" height="124" rx="15"/>
+      <rect x="865" y="1422" width="244" height="124" rx="15"/>
+      <rect x="1132" y="1422" width="244" height="124" rx="15"/>
+    </g>
+    <g class="middle">
+      <text x="186" y="1460" class="label violet">产品经理</text>
+      <text x="186" y="1491" class="small violet">pm</text>
+      <text x="186" y="1525" class="note">调研并编写 PRD</text>
+      <text x="453" y="1460" class="label violet">UI 设计师</text>
+      <text x="453" y="1491" class="small violet">ui</text>
+      <text x="453" y="1525" class="note">制作原型或前端页面</text>
+      <text x="720" y="1460" class="label violet">测试用例设计师</text>
+      <text x="720" y="1491" class="small violet">test-designer</text>
+      <text x="720" y="1525" class="note">独立设计测试场景</text>
+      <text x="987" y="1460" class="label violet">开发工程师</text>
+      <text x="987" y="1491" class="small violet">developer</text>
+      <text x="987" y="1525" class="note">提方案，开发前后端</text>
+      <text x="1254" y="1460" class="label violet">测试工程师</text>
+      <text x="1254" y="1491" class="small violet">tester</text>
+      <text x="1254" y="1525" class="note">执行已审用例并复验</text>
+    </g>
+
+    <!-- Downward arrows request independent work. Upward arrows return the evidence. -->
+    <g class="line flow">
+      <path d="M115 1549v65"/>
+      <path d="M257 1616v-60"/>
+      <path d="M382 1549v65"/>
+      <path d="M524 1616v-60"/>
+      <path d="M916 1549v65"/>
+      <path d="M1058 1616v-60"/>
+      <path d="M1183 1549v65"/>
+      <path d="M1325 1616v-60"/>
+    </g>
+    <path d="M649 1549v65" class="line decision"/>
+    <path d="M791 1616v-60" class="line decision"/>
+    <g class="middle small" transform="translate(0 28)">
+      <text x="186" y="1562" class="violet">审 PRD</text>
+      <text x="453" y="1562" class="violet">开发前</text>
+      <text x="720" y="1562" class="warm">主会话呈交</text>
+      <text x="987" y="1562" class="violet">联调前后</text>
+      <text x="1254" y="1562" class="violet">授权内修复</text>
+    </g>
+    <g fill="#fff" stroke="#cdc5ef" stroke-width="2" transform="translate(0 28)">
+      <rect x="64" y="1594" width="244" height="124" rx="15"/>
+      <rect x="331" y="1594" width="244" height="124" rx="15"/>
+      <rect x="598" y="1594" width="244" height="124" rx="15" fill="#fff3e2" stroke="#edc597"/>
+      <rect x="865" y="1594" width="244" height="124" rx="15"/>
+      <rect x="1132" y="1594" width="244" height="124" rx="15"/>
+    </g>
+    <g class="middle" transform="translate(0 28)">
+      <text x="186" y="1632" class="label violet">需求审核员</text>
+      <text x="186" y="1663" class="small violet">pm-review</text>
+      <text x="186" y="1697" class="note">查规则、权限和遗漏</text>
+      <text x="453" y="1632" class="label violet">需求审核员</text>
+      <text x="453" y="1663" class="small violet">pm-review</text>
+      <text x="453" y="1697" class="note">对照需求审核原型</text>
+      <text x="720" y="1632" class="label warm">你决定是否开工</text>
+      <text x="720" y="1663" class="small warm">人工审核测试用例</text>
+      <text x="720" y="1697" class="note">确认开发方案</text>
+      <text x="987" y="1632" class="label violet">代码审核员</text>
+      <text x="987" y="1663" class="small violet">code-reviewer</text>
+      <text x="987" y="1697" class="note">核查两端代码与接口</text>
+      <text x="1254" y="1632" class="label violet">缺陷修复工程师</text>
+      <text x="1254" y="1663" class="small violet">bugfix</text>
+      <text x="1254" y="1697" class="note">定位修复，交回复验</text>
+    </g>
+    <path class="rule" d="M64 1776H1376"/>
+    <text x="64" y="1818" class="body violet">主会话代派</text>
+    <text x="224" y="1818" class="note">角色无法直派时，主会话另开独立会话并把结果交回发起人。无法独立审核时，标为待审并暂停相关步骤。</text>
+    <text x="64" y="1860" class="body violet">共享技能</text>
+    <text x="224" y="1860" class="note">需求审核员与测试工程师用 ui-review 分别核对原型和实测页面。代码审核员按需调用前端、后端检查技能。</text>
+    <text x="64" y="1902" class="body violet">修复和归档</text>
+    <text x="224" y="1902" class="note">所有角色默认共用两轮自动修复预算。归档 PRD、UI 或整项需求前，主会话另请需求审核员核对相应版本。</text>
+  </g>
+
+  <g id="project-config">
+    <rect x="64" y="1964" width="8" height="33" rx="4" fill="#009780"/>
+    <text x="90" y="1992" class="section">首次接入，只配置选定项目</text>
+    <text x="1376" y="1990" class="note right">安装和只读查阅时跳过设置 · 多仓按目录确认 · 重复接入复用</text>
+    <rect x="64" y="2026" width="772" height="194" rx="20" fill="#edf8f5" stroke="#c3e5dd" stroke-width="2"/>
+    <text x="96" y="2071" class="label sea">选定且已信任的项目 A</text>
+    <text x="802" y="2071" class="note right">.codex/config.toml</text>
+    <text x="96" y="2113" class="body">你确认接入后，LW 自动补上缺少的 agents.max_depth = 2</text>
+    <g class="middle">
+      <rect x="96" y="2141" width="174" height="52" rx="12" fill="#0c6459"/>
+      <rect x="355" y="2141" width="176" height="52" rx="12" fill="#0c6459"/>
+      <rect x="616" y="2141" width="188" height="52" rx="12" fill="#0c6459"/>
+      <path class="line data" d="M282 2167h60"/>
+      <path class="line data" d="M543 2167h60"/>
+      <text x="183" y="2175" class="small white">0 · 主会话</text>
+      <text x="443" y="2175" class="small white">1 · 产品经理</text>
+      <text x="710" y="2175" class="small white">2 · 需求审核员</text>
+    </g>
+    <rect x="858" y="2026" width="518" height="194" rx="20" fill="#f5f8fa" stroke="#dce6ea" stroke-width="2"/>
+    <text x="890" y="2071" class="label">其他项目 B 与全局配置</text>
+    <text x="890" y="2113" class="body">保留原设置，避开多仓共用的上级目录。</text>
+    <text x="890" y="2153" class="note">若 A 已限制深度、未受信任或无法隔离，</text>
+    <text x="890" y="2187" class="note">保留 A 的设置，按能力代派或标记待审。</text>
+    <text x="64" y="2272" class="note">A 及其子目录中的普通会话也可能继承深度。用新会话实测两层委派并收回独立回执，再核对 B 的行为与接入前一致。</text>
+  </g>
+
+  <g id="engineering" transform="translate(0 810)">
+    <rect x="0" y="1500" width="1440" height="140" fill="#113448"/>
+    <text x="64" y="1558" font-size="33" font-weight="700" class="white">官方 Ponytail</text>
+    <text x="64" y="1600" class="note" style="fill:#b4e7dc">自动安装或复用 · 默认 Full · 可关闭</text>
+    <path d="M510 1534v72" stroke="#446375" stroke-width="2"/>
+    <text x="554" y="1557" class="body white">LW 先查现有工具和成熟方案，说明为什么复用或自研。</text>
+    <text x="554" y="1600" class="note" style="fill:#d8ebf3">仅在 LW 研发任务中，为主会话和子 Agent 提供代码精简、评审与技术债分析。</text>
+  </g>
+</svg>
