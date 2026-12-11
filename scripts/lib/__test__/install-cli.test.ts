@@ -18,8 +18,18 @@ function runCli(args: string[]) {
   })
 }
 
+function timed<T>(stage: string, action: () => T): T {
+  const started = performance.now()
+  try {
+    return action()
+  }
+  finally {
+    console.info(`[install-cli timing] ${stage}: ${(performance.now() - started).toFixed(1)}ms`)
+  }
+}
+
 function runGit(cwd: string, args: string[]): string {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
+  const result = timed(`git ${args[0] === '-c' ? 'commit' : args[0]}`, () => spawnSync('git', args, { cwd, encoding: 'utf8' }))
   if (result.status !== 0)
     throw new Error(`git ${args.join(' ')} failed: ${result.stderr}`)
   return result.stdout.trim()
@@ -127,7 +137,8 @@ it('accepts help without a role', () => {
 })
 
 it('installs and verifies a pinned local role, using the built CLI wrapper when present', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'airules-cli-install-'))
+  const started = performance.now()
+  const root = timed('fixture:temp-directory', () => fs.mkdtempSync(path.join(os.tmpdir(), 'airules-cli-install-')))
   try {
     const fixtureRoot = path.join(root, 'fixture')
     const homeDir = path.join(root, 'airules-home')
@@ -135,21 +146,21 @@ it('installs and verifies a pinned local role, using the built CLI wrapper when 
     const vendorRoot = path.join(homeDir, 'vendor', 'repos', 'fixture')
     const vendorSource = 'https://fixture.invalid/vendor.git'
 
-    writeFile(path.join(fixtureRoot, 'package.json'), '{"type":"module"}\n')
-    writeFile(path.join(userHome, '.codex', '.keep'), '')
-    writeFile(path.join(vendorRoot, 'roles', 'smoke', 'role.yaml'), 'role_id: smoke\ncanonical_root: roles/smoke\n')
-    writeFile(path.join(vendorRoot, 'roles', 'smoke', 'constants', 'skills.ts'), 'export const vendors = []\n')
-    writeFile(path.join(vendorRoot, 'roles', 'smoke', 'skills', 'smoke-skill', 'SKILL.md'), '---\nname: smoke-skill\ndescription: smoke\n---\n')
-    writeFile(path.join(vendorRoot, 'roles', 'smoke', 'skills', 'smoke-skill', 'scripts', 'check.py'), 'print("ok")\n')
+    timed('fixture:files', () => {
+      writeFile(path.join(fixtureRoot, 'package.json'), '{"type":"module"}\n')
+      writeFile(path.join(userHome, '.codex', '.keep'), '')
+      writeFile(path.join(vendorRoot, 'roles', 'smoke', 'role.yaml'), 'role_id: smoke\ncanonical_root: roles/smoke\n')
+      writeFile(path.join(vendorRoot, 'roles', 'smoke', 'constants', 'skills.ts'), 'export const vendors = []\n')
+      writeFile(path.join(vendorRoot, 'roles', 'smoke', 'skills', 'smoke-skill', 'SKILL.md'), '---\nname: smoke-skill\ndescription: smoke\n---\n')
+      writeFile(path.join(vendorRoot, 'roles', 'smoke', 'skills', 'smoke-skill', 'scripts', 'check.py'), 'print("ok")\n')
+    })
     runGit(vendorRoot, ['init'])
-    runGit(vendorRoot, ['config', 'user.email', 'ci@example.test'])
-    runGit(vendorRoot, ['config', 'user.name', 'AIRules CI'])
     runGit(vendorRoot, ['remote', 'add', 'origin', vendorSource])
     runGit(vendorRoot, ['add', '.'])
-    runGit(vendorRoot, ['commit', '-m', 'fixture'])
+    runGit(vendorRoot, ['-c', 'user.email=ci@example.test', '-c', 'user.name=AIRules CI', 'commit', '-m', 'fixture'])
     const revision = runGit(vendorRoot, ['rev-parse', 'HEAD'])
 
-    writeFile(path.join(fixtureRoot, 'roles', 'smoke', 'constants', 'skills.js'), `
+    timed('fixture:manifest', () => writeFile(path.join(fixtureRoot, 'roles', 'smoke', 'constants', 'skills.js'), `
 export const hosts = ['codex']
 export const vendors = [{
   name: 'fixture',
@@ -157,12 +168,19 @@ export const vendors = [{
   revision: '${revision}',
   projections: [{ kind: 'role-assets', sourceDir: 'roles/smoke' }],
 }]
-`)
+`))
 
     const verifyArgs = ['verify', 'smoke', '--repo-root', fixtureRoot, '--home', homeDir, '--user-home', userHome, '--host', 'codex']
-    for (const skillsRoot of [path.join(homeDir, 'vendor', 'skills'), path.join(userHome, '.agents', 'skills')])
-      writeFile(path.join(skillsRoot, 'other-skill', 'SKILL.md'), 'Other role\n')
-    const missing = runCli(verifyArgs)
+    const built = fs.existsSync(builtCli)
+    // Use the same compiled CLI as the wrapper, without another wrapper or tsx startup.
+    const verifyCli = (stage: string) => timed(`verify:${stage}:${built ? 'built' : 'source'}`, () => built
+      ? spawnSync(process.execPath, [builtCli, ...verifyArgs], { cwd: repoRoot, encoding: 'utf8' })
+      : runCli(verifyArgs))
+    timed('fixture:other-role', () => {
+      for (const skillsRoot of [path.join(homeDir, 'vendor', 'skills'), path.join(userHome, '.agents', 'skills')])
+        writeFile(path.join(skillsRoot, 'other-skill', 'SKILL.md'), 'Other role\n')
+    })
+    const missing = verifyCli('missing-install')
     expect(missing.status).toBe(1)
     expect(missing.stderr).toContain('Missing installed asset for AIRules role "smoke"')
 
@@ -179,10 +197,9 @@ export const vendors = [{
       'codex',
       '--skip-vendors',
     ]
-    const built = fs.existsSync(builtCli)
-    const result = built
+    const result = timed(`install:${built ? 'wrapper' : 'source'}`, () => built
       ? spawnSync(process.execPath, [airulesWrapper, ...installArgs], { cwd: repoRoot, encoding: 'utf8' })
-      : runCli(installArgs)
+      : runCli(installArgs))
 
     expect(result.status, result.stderr).toBe(0)
     if (built)
@@ -191,22 +208,29 @@ export const vendors = [{
     expect(fs.existsSync(path.join(homeDir, 'roles', 'smoke', 'skills', 'smoke-skill', 'SKILL.md'))).toBe(true)
     expect(fs.existsSync(path.join(userHome, '.agents', 'skills', 'smoke-skill', 'SKILL.md'))).toBe(true)
     expect(fs.existsSync(path.join(userHome, '.codex', 'skills', 'smoke-skill', 'SKILL.md'))).toBe(false)
-    expect(runCli(verifyArgs).status).toBe(0)
+    expect(verifyCli('intact').status).toBe(0)
 
     const stagedSkill = path.join(homeDir, 'vendor', 'skills', 'smoke-skill')
     const installedScript = path.join(stagedSkill, 'scripts', 'check.py')
-    fs.writeFileSync(installedScript, 'print("no")\n')
-    const modified = runCli(verifyArgs)
+    timed('fixture:modify-file', () => fs.writeFileSync(installedScript, 'print("no")\n'))
+    const modified = verifyCli('modified-file')
     expect(modified.status).toBe(1)
     expect(modified.stderr).toContain('Installed asset differs from AIRules role "smoke"')
-    fs.unlinkSync(installedScript)
-    expect(runCli(verifyArgs).stderr).toContain(installedScript)
-    fs.rmSync(stagedSkill, { recursive: true })
-    const lostProjection = runCli(verifyArgs)
+    timed('fixture:delete-file', () => fs.unlinkSync(installedScript))
+    const deleted = verifyCli('deleted-file')
+    expect(deleted.status).toBe(1)
+    expect(deleted.stderr).toContain(installedScript)
+    timed('fixture:delete-projection', () => fs.rmSync(stagedSkill, { recursive: true }))
+    const lostProjection = verifyCli('deleted-projection')
     expect(lostProjection.status).toBe(1)
     expect(lostProjection.stderr).toContain(stagedSkill)
   }
   finally {
-    fs.rmSync(root, { recursive: true, force: true })
+    try {
+      timed('fixture:cleanup', () => fs.rmSync(root, { recursive: true, force: true }))
+    }
+    finally {
+      console.info(`[install-cli timing] total: ${(performance.now() - started).toFixed(1)}ms`)
+    }
   }
 })
