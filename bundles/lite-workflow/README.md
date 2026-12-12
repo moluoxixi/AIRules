@@ -1,41 +1,51 @@
 # Lite Workflow（轻量工作流）
 
-让人理解业务，让下一位能继续，让交付结论有依据。官方 Ponytail 默认 full 提供最小完整实现的工程取向，宿主负责计划、执行与协作，requirement-flow 技能补充业务规则、上下文接续和证据意义。
+**第一次打开，先看业务地图。** 在 Codex 里说明你想了解的项目、允许查的资料和最关心的动作。只读查阅不会开任务或改项目配置。
 
-下一阶段的入口 Skill、独立 Agent 分工、任务归档与经验命令见[下一阶段计划](NEXT.md)。这是待实现方案，当前已提供的能力如下。
+| 现在想做什么 | 可以直接这样说 |
+| --- | --- |
+| 看懂项目 | 「用 `$requirement-flow` 帮我看懂这几个目录。给我一张能点的地图，先看店长撤回。」 |
+| 判断做到哪了 | 「查这条需求的电脑和手机端。哪些实际测过，失败在哪，带我看原文。」 |
+| 接着做 | 「用 `$requirement-task` 找到上次撤回的任务，告诉我卡在哪、还剩几轮修复。」 |
+| 开始开发 | 「用 `$lite-workflow` 做撤回功能，先查相似需求，到需要我决定时停下。」 |
+| 只总结经验 | 明确调用 `lw-experience` 并指定任务或问题。默认在对话里交付，保存另选范围。 |
+
+## 读懂页面
+
+在**业务地图**选择流程、状态、系统或角色，点击节点看条件、处理方法与异常。**项目进展**显示已交付任务、待核对项和最近变化。**需求中心**分别显示状态机与前后端逻辑闭环审核，一项未过就暂停执行。**任务中心**按需求、功能或阶段筛选，打开详情能查采用版本、依赖、轮次和实测原件。用 `⌘ K` 或 `Ctrl K` 搜索。
+
+| 显示 | 含义 |
+| --- | --- |
+| 存在缺口 | 明确要求中的任一端有有效实测失败 |
+| 部分完成 | 有端实测通过，其他范围仍缺证据 |
+| 未验证 | 暂无适用实证，或只有代码、模拟结果及旧图 |
+| 已满足 | 全部要求范围均有对应的有效通过记录 |
+| 待确认 | 业务要求本身有冲突，保留已知偏差并请有权者判断 |
+
+只读地图的命令、来源选择和分享方式见[业务地图](skills/requirement-flow/references/atlas.md)。原本的项目全景图和单卡阅读方式见下文。
+
+## 谁在什么时候决定
+
+当前会话协调[八个角色](agents/)。产品经理先查归属，需求审核员独立核对规则，涉及界面时由设计师制作并再次审核。测试设计师准备验收用例，全新测试工程师只读审用例。开发工程师负责方案、实现与联调，代码审核员分别检查联调前后的版本，另请测试工程师执行。发现代码缺陷交修复工程师，修改后独立复审和复测，同一任务默认共享两轮。详见[协作入口](skills/lite-workflow/SKILL.md)。
+
+本人决定归属、验收用例、方案与开工范围、归档对象。用例与方案可一起确认，需逐项明确。只交调研或设计时停在相应成果。任务、设计和整项需求各有归档范围。正式写入前核对当前项目、版本和原始回复。宿主缺少可信记录时保留待核对状态。
 
 ## 安装与使用
 
-首次安装或从原 `requirement-flow` 套装升级，先更新安装器，再使用新的套装 ID：
+本地 0.18.0 为试用候选，发布情况见[验证记录](VERIFICATION.md)。下列命令安装已发布的工具并读取分发源，取得的版本以实际回读为准。本地未发布的文件不会随命令自动进入项目。
 
 ```bash
 npm install --global moluoxixi-ai-rules@latest
 airules install lite-workflow --host codex
-python3 ~/.agents/skills/requirement-flow/scripts/ponytail.py setup --default full
 airules verify lite-workflow --host codex
+python3 -B ~/.agents/skills/requirement-flow/scripts/ponytail.py doctor --lw
 ```
 
-原套装 ID `requirement-flow` 已更名为 `lite-workflow`，后续安装、更新和校验都使用新名称。`requirement-flow`、`requirement-task` 两个技能的名称与调用方式保持不变；已有项目中的 `.requirements` 数据也无需搬移或改写。
-
-`airules verify` 核对本套装的技能分发。`setup` 通过 Codex 原生插件机制安装或复用官方 Ponytail，并设置用户级默认档位。这个设置也影响使用同一份 Ponytail 配置的其他项目和宿主。单次会话的切档或关闭沿用 Ponytail 自身能力。
-
-首次安装后，若 `setup` 报告 `review_required`，在目标项目重新启动 Codex，在启动提示中选择 **Review hooks**，核对 Ponytail 的三项命令并信任、启用认可的 hook。已有会话的 `/hooks` 与 `doctor` 不一致时，以启动复审核对当前插件内容。运行 `python3 ~/.agents/skills/requirement-flow/scripts/ponytail.py doctor` 复查，然后开启新会话。日常直接开发；更新后若宿主提示 hook 已改变，再次审阅即可。`doctor` 只读核对配置，`configuration_ready` 表示当前项目的默认档位和 hook 设置已就绪。实际激活可在新会话的首轮 hook 事件中核对。
-
-若报告 `disabled`，表示 hook 已获信任但被禁用；按诊断列出的事件在原生 `/hooks` 控件中启用。未信任与禁用并存时，分别按启动审阅和启用提示处理。
-
-`--codex-home` 选择 Codex 的插件与配置目录。Ponytail 的共享配置文件位于 `$XDG_CONFIG_HOME/ponytail/config.json`，未设置时使用 `~/.config/ponytail/config.json`（Windows 使用 APPDATA）。需要隔离默认档位时，同时指定独立的 `XDG_CONFIG_HOME`。有效的 `PONYTAIL_DEFAULT_MODE` 优先于文件设置；若 `doctor` 报告它覆盖了目标档位，在启动 Codex 的环境中修改或取消该变量，再按 `next_step` 复查。无效环境值会被上游忽略；`source` 指出实际使用 `environment`、`config_file` 或 `builtin_default`。
-
-`ponytail-review`、`ponytail-audit`、`ponytail-debt` 等专项能力按实际需要使用，不是本套装的必经阶段。Codex 中可用 `$ponytail:ponytail-review` 检查当前改动；完整调用方式见[官方命令说明](https://github.com/DietrichGebert/ponytail#commands)。`ultra` 是可选档位，默认仍为 full。日常从需求继续自主执行；本套装的技能可自动发现，也可显式调用 `$requirement-flow`：
-
-```text
-让第一次接手的人看懂当前库存业务及这次改动的影响。
-继续这个分支，核对已有结论仍适用，补足剩余工作。
-检查保存后的回读证据能否证明需求已经满足。
-```
-
-轻量工作流不要求项目初始化。已有且有依据的状态、权限、接口契约和例外属于完整范围；出现新的业务约束或证据缺口时，随之调整调查与验法。缺失的业务决定或授权只阻塞依赖部分。
-
-轻量工作流不增加固定阶段、任务卡门禁或审查循环。官方 full 自带的范围检查、复用取向和非平凡改动的测试要求由 Ponytail 原样提供；业务说明、交接和证据工具按需要使用。
+- 套装 ID 使用 `lite-workflow`。原 `requirement-flow`、`requirement-task` 技能的名称、路径和用法保留。项目资料按原路径读取。首次获准保存新版项目结构前请核对[升级、任务与归档](skills/requirement-flow/references/project.md)。
+- 本版安装器随 LW 核对官方 Ponytail。未装原生插件时按需取用核验过的官方文本。已有插件时尊重原配置、关闭和审阅状态。增强失败可先用核心能力，检查警告后重试。`verify` 检查分发，`doctor --lw` 检查资源，真实生效另查对应会话。见[取用与诊断](skills/requirement-flow/references/ponytail.md)。
+- 仅限本人另行要求原生插件时才用旧手动入口 `python3 -B ~/.agents/skills/requirement-flow/scripts/ponytail.py setup --default full`。它会改用户共享设置。启动提示若要求审核钩子，请由本人核对命令决定是否信任。原生插件的启用范围由宿主控制。
+- 仅在明确要求“接入 LW”后，才按[工作根接入说明](skills/lite-workflow/references/connection.md)列出实际目录、拟改配置和影响范围。只读资料仓可以独立选择。已有角色核对来源后调用，未注册时使用套装指令创建全新的独立会话。无法独立委派时保留待审。
+- 前端、后端和界面检查技能由对应角色按需使用。局部、结果唯一且不改规则的小修可直接处理和自检。常规讨论、只读接手或退出 LW 后不再额外取用研发增强。
 
 ## 迁移注意事项
 

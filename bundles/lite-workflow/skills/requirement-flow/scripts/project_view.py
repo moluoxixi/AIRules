@@ -38,16 +38,165 @@ def citation(item, key):
     return value, href, key, binding
 
 
+@lru_cache(maxsize=1)
+def workflow():
+    return run_path(str(Path(__file__).with_name("lifecycle.py")))
+
+
+STAGES = {"requirements": "独立需求审核", "archive-prd": "需求说明归档复核", "archive-ui": "原型归档复核",
+          "archive-requirement": "整项需求归档复核", "plan": "方案", "design": "用例设计", "cases": "用例审核",
+          "develop": "开发", "pre": "代码审核", "integration": "联调", "post": "联调后审核", "test": "测试",
+          "fix": "缺陷修复", "pm": "需求整理", "ui": "设计"}
+STATUS = {"pending": "待准备", "active": "进行中", "blocked": "暂停执行", "delivered": "已交付",
+          "archived": "本轮已归档", "deferred": "已延期"}
+
+
+def materials(item, key):
+    if item.get("origin"):
+        yield item["origin"], key + "@origin"
+    for draft in item.get("drafts", []):
+        ref = key + "@draft-" + str(draft["revision"])
+        yield draft, ref
+        for name in ("prd", "ui"):
+            if name in draft:
+                yield draft[name], ref + "-" + name
+        for change in draft["changes"]:
+            yield change, ref + "-" + change["id"]
+    for rd in item.get("rounds", []):
+        for review in rd["reviews"]:
+            report = review["report"]
+            sources = [report] if "source" in report else []
+            for group in ("files", "observations", "bugs", "milestones"):
+                sources += report.get(group, [])
+            for i, src in enumerate(sources):
+                if isinstance(src, dict) and src.get("source") and src.get("sha256"):
+                    yield ({"source": src["source"], "sourceBinding": {"status": "bound", "sha256": src["sha256"]}},
+                           key + "@proof-" + review["request"] + "-" + str(i))
+
+
+def details(title, lines):
+    return "<details><summary>" + escape(title) + "</summary>" + "".join(lines) + "</details>"
+
+
+def reviews(rows):
+    parts = []
+    for row in rows:
+        report = row["report"]
+        body = [f'<p>{escape(row["role"])} · {escape(row["receipt"]["thread"])} · {escape(row["recordedAt"])}</p>',
+                f'<p>请求 {escape(row["request"])} · 版本 <code>{escape(row["version"])}</code></p>']
+        if row["stage"] in workflow()["PRODUCT"]:
+            for key, name in (("state", "状态机"), ("logic", "前后端逻辑闭环")):
+                verdict = report[key]
+                label = "通过" if workflow()["assessment"](verdict, key) else "未通过"
+                body.append(f'<p><strong>{name} · {label}</strong> {escape(verdict["basis"])}</p>')
+                body.extend('<p>待解决 · ' + escape(issue) + '</p>' for issue in verdict["issues"])
+                body.append(details("逐项依据", ["<p>" + escape(k + " · " + v) + "</p>"
+                                                 for k, v in verdict["coverage"].items()]))
+        if "verdict" in report:
+            body.append("<p>" + ("通过" if workflow()["assessment"](report) else "未通过") + " · "
+                        + escape(report["basis"]) + "</p>")
+            body.extend("<p>待解决 · " + escape(issue) + "</p>" for issue in report["issues"])
+        for key, label in (("detail", "内容"), ("before", "改动前"), ("after", "改动后"), ("choices", "取舍"),
+                           ("methods", "关键方法"), ("interface", "接口"), ("data", "数据"), ("rootCause", "根因")):
+            if isinstance(report.get(key), str):
+                body.append("<p>" + label + " · " + escape(report[key]) + "</p>")
+        for milestone in report.get("milestones", []):
+            label = "部署" if milestone["kind"] == "deployment" else "业务验收"
+            body.append("<p>" + label + " · " + escape(milestone["environment"]) + " · "
+                        + escape(milestone["actual"]) + " · " + escape(milestone["at"]) + "</p>")
+        for o in report.get("observations", []):
+            body.append("<p>" + " · ".join(escape(str(o.get(k, ""))) for k in
+                        ("case", "scope", "environment", "input", "expected", "actual", "verdict", "mode")) + "</p>")
+        parts.append(details(STAGES[row["stage"]] + " · " + row["request"], body))
+    return "".join(parts)
+
+
+def lifecycle(item, key, model, offline_notice, legacy, task_summary):
+    parts = []
+    if "contexts" in item:
+        status = task_summary(item)
+        parts.append(f'<p><strong>{STATUS[status["status"]]}</strong> · {escape(status["next"])}</p>')
+        parts.append('<p>' + " · ".join(label + " " + escape(status[k]) for k, label in
+                     (("development", "开发"), ("testing", "测试"), ("deployment", "部署"),
+                      ("acceptance", "业务验收"))) + '</p>')
+        parts.append(f'<p>任务修复已用 {status["used"]} 轮，剩余 {status["remaining"]} 轮</p>')
+        if status["requirement"]:
+            parts.append(related("当前归属", [jump("requirement-" + status["requirement"], status["requirement"])]))
+        if item.get("deferred"):
+            value = item["deferred"]
+            parts.append('<p>延期依据 · ' + escape(value["reason"]) + '。接续 · ' + escape(value["next"]) + '</p>')
+    else:
+        linked = workflow()["requirements"](model, item)
+        if (not legacy or legacy == "lw05") and workflow()["rule_conflict"](model, item, legacy=legacy):
+            parts.append("<p>暂停执行 · 请核收原件，补正业务规则并独立复审状态机和前后端逻辑闭环。</p>")
+        parts.append(related("关联任务", [jump("task-" + t["id"], t["title"] + " · "
+                             + STATUS[task_summary(t)["status"]]) for t in linked]))
+        if not linked:
+            parts.append('<p class="muted">尚未拆分任务。</p>')
+        for ref in item.get("references", []):
+            parts.append(related("沿用原任务", [jump("task-" + ref["task"], ref["task"])]))
+        if not item["versions"]:
+            parts.append('<p class="muted">尚无正式版本。</p>')
+    for draft in reversed(item.get("drafts", [])):
+        number = draft["revision"]
+        entry = key + "@draft-" + str(number)
+        parts.append(f'<section class="entry" id="{escape(entry)}"><h4>目标草案 {number} · {escape(draft["title"])}</h4>')
+        parts.append('<p>' + escape(draft["detail"]) + '</p><p>范围 · ' + escape("、".join(draft["scope"])) +
+                     '</p><p>验收条件 · ' + escape("、".join(draft["acceptance"])) + '</p>')
+        for criterion, scopes in draft.get("acceptanceScope", {}).items():
+            parts.append("<p>适用端 · " + escape(criterion + " · " + "、".join(scopes)) + "</p>")
+        for k, label in (("prd", "需求说明"), ("ui", "原型")):
+            if k in draft:
+                parts.append("<p>" + label + " · " + escape(draft[k]["version"]) + "</p>")
+        if not draft["reviews"]:
+            parts.append('<p>暂停执行 · 需分别核对状态机和前后端逻辑闭环。</p>')
+        parts.append(reviews(draft["reviews"]) + '</section>')
+    for rd in reversed(item.get("rounds", [])):
+        title = f'第 {rd["round"]} 轮 · 目标修订 {rd["revision"]} · ' + "、".join(rd["scope"])
+        lines = ['<p>' + escape(rd["reason"]) + " · " + escape(rd["environment"]) + '</p>',
+                 '<p>基线 · ' + escape("、".join(rd["baseline"])) + '</p>',
+                 related("依赖", [jump("task-" + dep, dep) for dep in rd["dependencies"]]),
+                 reviews(rd["reviews"])]
+        if rd.get("delivery"):
+            lines.append('<p>交付版本 · ' + escape(rd["delivery"]["candidate"]) + '</p>')
+        parts.append(details(title, lines))
+    if item.get("dispatches"):
+        parts.append(details("委派和收讫", ["<p>" + escape(req["id"] + " · " + STAGES[req["stage"]]
+                     + " · 发起 " + req["owner"] + " · 派发 " + req["dispatcher"] + " · 执行 "
+                     + req.get("executor", "待核实") + " · " + req["state"]
+                     + (" · 原件已收，规则冲突期间不放行" if req.get("held") else "")
+                     + (" · 已核对中断时的写入范围" if req.get("written") else "")
+                     + (" · 接手收讫 " + req["receivedBy"] if "receivedBy" in req else "")) + "</p>"
+                     for req in item["dispatches"].values()]))
+    for bug in item.get("bugs", []):
+        parts.append('<p>缺陷 · ' + escape(bug["title"] + " · " + bug["status"] + " · 负责人 " + bug["owner"]) + '</p>')
+    links = [origin(m, ref, offline_notice) for m, ref in materials(item, key)]
+    if links:
+        parts.append(details("采用原件和逐次核验材料", links))
+    receipts = [r for r in model["receipts"] if r["object"] == item["id"]]
+    if receipts:
+        parts.append(details("本人决定与归档回执", ["<p>" + escape(workflow()["LABELS"][r["action"]] +
+                     " · " + r["id"] + " · " + r["recordedAt"]) + "</p>" for r in receipts]))
+    return "".join(parts)
+
+
 def citations(model):
     for task in model["tasks"]:
         key = "task-" + task["id"]
         yield citation(task, key)
+        for record, anchor in materials(task, key):
+            yield citation(record, anchor)
         for number, result in enumerate(task["results"], 1):
             yield citation(result, f"{key}@result-{number}")
     for group, kind in (("requirements", "requirement"), ("features", "feature")):
         for item in model[group]:
+            for record, anchor in materials(item, kind + "-" + item["id"]):
+                yield citation(record, anchor)
             for version in item["versions"]:
-                yield citation(version, f'{kind}-{item["id"]}@v{version["revision"]}')
+                key = f'{kind}-{item["id"]}@v{version["revision"]}'
+                yield citation(version, key)
+                if version.get("proof"):
+                    yield citation(version["proof"], key + "-proof")
 
 
 def origin(item, key, offline_notice):
@@ -74,10 +223,19 @@ def related(title, links):
 def published_pages(model):
     yield render(model)
     # Early project-panorama/1 pages printed the digest without an offline instruction.
-    yield render(model, offline_notice=False)
+    if model["schema"] == "project-panorama/1":
+        yield render(model, offline_notice=False)
+    else:
+        # Accept the prior projection without treating its historical hints as current.
+        yield render(model, legacy="lw05")
+        yield render(model, legacy="lw03")
+        yield render(model, legacy="lw02")
+        yield render(model, legacy="lw01")
+        # Older handbooks projected the next stage even after a failed check.
+        yield render(model, legacy=True)
 
 
-def render(model, *, offline_notice=True):
+def render(model, *, offline_notice=True, legacy=False):
     """Call after model validation. Return deterministic HTML without third-party assets."""
     names = {kind: {item["id"]: item for item in model[group]}
              for group, kind in (("requirements", "requirement"), ("features", "feature"))}
@@ -89,6 +247,14 @@ def render(model, *, offline_notice=True):
                 feature_reqs[feature].append(jump(f'requirement-{req["id"]}@v{version["revision"]}',
                                                   f'{version["title"]} · v{version["revision"]}'))
 
+    # A linked requirement repeats the task card's status for this projection only.
+    summaries = {}
+
+    def task_summary(task):
+        if task["id"] not in summaries:
+            summaries[task["id"]] = workflow()["summary"](model, task, legacy=legacy)
+        return summaries[task["id"]]
+
     def version_ref(kind, ref):
         rev = ref["revision"]
         item = names[kind][ref["id"]]
@@ -99,6 +265,8 @@ def render(model, *, offline_notice=True):
         key = "task-" + task["id"]
         parts = [f'<article id="{escape(key)}"><h3>{escape(task["title"])}</h3>',
                  f'<p>{escape(task["detail"])}</p>{origin(task, key, offline_notice)}']
+        if model["schema"] == "project-panorama/2":
+            parts.append(lifecycle(task, key, model, offline_notice, legacy, task_summary))
         for context in task["contexts"]:
             number = context["revision"]
             anchor = f"{key}@context-{number}"
@@ -135,6 +303,8 @@ def render(model, *, offline_notice=True):
         feature = kind == "feature"
         key = f'{kind}-{item["id"]}'
         parts = [f'<article id="{escape(key)}"><h3>{escape(item["title"])}</h3>']
+        if not feature and model["schema"] == "project-panorama/2":
+            parts.append(lifecycle(item, key, model, offline_notice, legacy, task_summary))
         versions = item["versions"]
         latest = {(v["environment"], v["role"]): v["revision"] for v in versions} if feature else {}
         for ver in reversed(versions):
@@ -151,6 +321,10 @@ def render(model, *, offline_notice=True):
                              f'<strong>角色</strong> · {escape(ver["role"])}<br>'
                              f'<strong>基线</strong> · {escape(ver["baseline"])}</p>')
             parts.append(f'<p>{escape(ver["detail"])}</p>{origin(ver, anchor, offline_notice)}')
+            if ver.get("proof"):
+                proof = ver["proof"]
+                parts.append(f'<p>补录依据 · 第 {proof["line"]} 行 <code>{escape(proof["quote"])}</code></p>')
+                parts.append(origin(proof, anchor + "-proof", offline_notice))
             if not feature:
                 parts.append(related("涉及功能", [jump("feature-" + fid, names["feature"][fid]["title"])
                                                    for fid in ver["features"]]))

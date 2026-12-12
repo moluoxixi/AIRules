@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Read project business guides and paired requirement panoramas without changing them."""
-import argparse
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import ExitStack
@@ -31,6 +30,7 @@ MARKDOWN = {'.md', '.markdown'}
 TASK_FILES = {'handbook.html', 'model.json'}
 PROJECT_PAGE = '.requirements/panorama/handbook.html'
 PROJECT_FILES = {PROJECT_PAGE, '.requirements/panorama/model.json'}
+PROJECT_FORMATS = ('project-panorama/1', 'project-panorama/2')
 PROJECT_FILE_LIMIT = 16 * 1024 * 1024
 SYNC_NOTES = {
     'rendered': '已确认完整页面与当前 AI 记录重新生成的页面一致。',
@@ -527,7 +527,7 @@ def handbook_probe(root, name, handbooks, known_tasks):
             except (ValueError, RecursionError) as error:
                 probe['model_error'] = ('任务 AI 记录不是有效 JSON：' + model_path + ' · ' + str(error), 422)
                 return probe
-            if isinstance(model, dict) and model.get('schema') == 'project-panorama/1':
+            if isinstance(model, dict) and model.get('schema') in PROJECT_FORMATS:
                 probe['kind'] = 'task-page'
                 try:
                     project_tools('project.py')['validate'](model)
@@ -733,7 +733,7 @@ class ReaderProject:
                 task_pages[page_path] = page
                 model = handbooks[page_path].get('model')
                 if model and page.get('synchronized'):
-                    citations = (project_tools('project_view.py')['citations'](model) if page['format'] == 'project-panorama/1'
+                    citations = (project_tools('project_view.py')['citations'](model) if page['format'] in PROJECT_FORMATS
                                  else card_citations(model['work']))
                     pending_references.append((page, citations))
                 with self.metadata_lock:
@@ -1195,6 +1195,7 @@ def create_server(reader, port=0):
             if isinstance(body, bytes):
                 self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')
+            self.send_header('Referrer-Policy', 'no-referrer')
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('X-Frame-Options', 'SAMEORIGIN')
             self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
@@ -1216,6 +1217,10 @@ def create_server(reader, port=0):
                     raise ReaderError('阅读器仅接受本机访问')
                 parsed = urlsplit(self.path)
                 route = unquote(parsed.path)
+                if getattr(reader, 'index_page', None) and route not in ('/', '/index.html', '/favicon.ico') and not route.startswith('/assets/'):
+                    if self.headers.get('Sec-Fetch-Site', 'same-origin') not in ('none', 'same-origin'):
+                        raise ReaderError('请从本机地图打开资料。')
+                    return reader.answer(self, route, parsed.query)
                 if route == '/api/catalog':
                     self.answer(200, json.dumps(reader.catalog(), ensure_ascii=False).encode())
                 elif route == '/api/document-texts':
@@ -1254,7 +1259,7 @@ def create_server(reader, port=0):
                         raise ReaderError('下载 PDF 需要已登记版本的摘要，请从来源链接打开。', 400)
                     self.answer(200, reader.content(name, expected), mime, "sandbox; default-src 'none'", download)
                 elif route in {'/', '/index.html'} or route.startswith('/assets/'):
-                    name = 'index.html' if route in {'/', '/index.html'} else route.lstrip('/')
+                    name = getattr(reader, 'index_page', 'index.html') if route in {'/', '/index.html'} else route.lstrip('/')
                     path = local_path(assets, name)
                     if not path.is_file():
                         raise ReaderError('阅读器资源不存在', 404)
@@ -1320,16 +1325,24 @@ def create_server(reader, port=0):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    console = run_path(str(Path(__file__).with_name('cli_output.py')))
+    parser = console['ConsoleParser'](description=__doc__)
     parser.add_argument('--project', required=True)
     parser.add_argument('--entry', help='Business Markdown or a requirement model.json / handbook.html')
     parser.add_argument('--tasks', action='append', help='Task directory, Markdown, handbook.html or model.json; repeatable')
     parser.add_argument('--port', type=int, default=8765)
+    use_map = any(arg.split('=', 1)[0] in {'--map', '--source', '--bindings', '--brief', '--json',
+                                         '--preview-save', '--save-map'} for arg in sys.argv[1:])
+    if use_map or ('--help' in sys.argv and Path(__file__).with_name('atlas.py').is_file()):
+        import atlas
+        atlas.arguments(parser)
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error('--port 必须介于 0 与 65535')
     try:
-        reader = ReaderProject(args.project, args.entry, args.tasks)
+        reader = atlas.start(args) if use_map else ReaderProject(args.project, args.entry, args.tasks)
+        if reader is None:
+            return
         server = create_server(reader, args.port)
     except (OSError, ValueError) as error:
         parser.exit(2, str(error) + '\n')

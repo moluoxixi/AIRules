@@ -5,6 +5,8 @@ This runner never installs dependencies, retries tests, or edits source files.
 Existing suites keep role.test.ts's platform-specific deadlines.
 Prepare pnpm/Playwright online first.
 RF_COMPAT_REPO_ROOT allows a review overlay to test an unchanged source checkout.
+Exit zero covers applicable checks only. A missing or off-baseline Codex CLI
+leaves the native connection check pending_verification in summary.json.
 """
 import argparse
 import ast
@@ -37,9 +39,22 @@ VITEST_FILES = [
 ]
 PYTHON_SUITES = [
     ("test_evidence.py", 29), ("test_panorama.py", 17), ("test_second_projects.py", 6),
-    ("test_project.py", 9), ("test_feature_scan.py", 8), ("test_reader.py", 101), ("test_ponytail.py", 23),
+    ("test_project.py", 26), ("test_feature_scan.py", 21), ("test_reader.py", 101), ("test_ponytail.py", 33),
     ("test_workflow_conflicts.py", 32),
+    ("test_atlas.py", 111), ("test_codex_host.py", 71), ("test_lifecycle.py", 110),
+    ("test_lw_connect.py", 36), ("test_lw_dispatch.py", 13), ("test_recovery.py", 37),
 ]
+BROWSER_ATLAS_MINIMUM = 32
+CODEX_BASELINE = "0.177.3"
+WINDOWS_PATHS = "test_evidence.EvidenceTest.test_partly_anchored_windows_paths_are_rejected_before_execution"
+POSIX_DIRECTORY = "test_lw_connect.ConnectTests.test_directory_swap_cannot_redirect_writes_or_cleanup_into_another_root"
+POSIX_RENAME = "test_lw_connect.ConnectTests.test_first_write_stops_if_exclusive_rename_is_unavailable"
+MACOS_BUSY = (
+    "test_lw_connect.ConnectTests.test_open_editor_can_save_after_displaced_read_or_after_blocked_return",
+    "test_lw_connect.ConnectTests.test_busy_check_requires_kernel_support_and_never_adopts_an_existing_probe",
+    "test_lw_connect.ConnectTests.test_interrupt_during_either_private_probe_keeps_official_name_single_linked",
+)
+NATIVE_CONNECT = "test_lw_connect.ConnectTests.test_native_project_layer_in_isolated_home_only_decision_and_thread_are_simulated"
 
 # Preserve role.test.ts's Reader deadline for each platform. Emit the same
 # 30-second stack dumps, plus per-test timings, to diagnose native-runner stalls.
@@ -170,12 +185,15 @@ def source_inputs():
     """Fingerprint shipped assets, existing tests, harness and dependency inputs."""
     result = {}
     for directory in (REPO / "bundles/lite-workflow/skills",
+                      REPO / "bundles/lite-workflow/agents",
+                      REPO / "bundles/lite-workflow/commands",
                       ORIGINAL, REPO / "scripts/lib"):
         for path in sorted(directory.rglob("*")):
             if path.is_file() and not {"__pycache__", "node_modules", ".git"}.intersection(path.parts):
                 result[path.relative_to(REPO).as_posix()] = sha256(path)
     for name in ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
-                 "vitest.config.ts", ".gitattributes", ".github/workflows/ci.yml",
+                 "vitest.config.ts", "tsconfig.json", "hosts/hosts.yaml",
+                 ".gitattributes", ".github/workflows/ci.yml",
                  ".github/workflows/requirement-flow-compat.yml",
                  "bundles/lite-workflow/role.yaml",
                  "bundles/lite-workflow/.gitattributes"):
@@ -280,29 +298,38 @@ def counts_from_log(text, kind):
             match = re.search(r"(?:^|[(,])\s*" + re.escape(label) + r"=(\d+)", tail)
             return int(match.group(1)) if match else 0
 
-        skipped_details = []
+        skipped_details, passed_ids = [], []
         for match in re.finditer(
-                r"^\s*(test\S+) \(([^()\r\n]+)\)[^\r\n]*? \.\.\. skipped ([^\r\n]+)$",
+                r"^(test\w+) \(([\w.]+)\) \.\.\. (?:ok|skipped ([^\r\n]+))\r?$",
                 clean[:matches[-1].start()], re.MULTILINE):
-            method, identity, reason = match.groups()
+            method, identity, raw_reason = match.groups()
             if not identity.endswith("." + method):
                 identity += "." + method  # Python 3.9 prints only module.class here.
-            reason = ast.literal_eval(reason)
-            if not isinstance(reason, str):
-                raise ValueError("Unittest skip reason is not a string")
+            if raw_reason is None:
+                passed_ids.append(identity)
+                continue
+            reason = ast.literal_eval(raw_reason)
+            if not isinstance(reason, str) or repr(reason) != raw_reason:
+                raise ValueError("Malformed unittest skip reason")
             skipped_details.append({"id": identity, "reason": reason})
         total = int(matches[-1].group(1))
         skipped = amount("skipped")
         expected_failures = amount("expected failures")
         unexpected_successes = amount("unexpected successes")
         failures, errors = amount("failures"), amount("errors")
+        # Ran counts methods, whereas failures/errors count individual subtests.
+        # On failure only report methods with an explicit verbose success.
+        passed = max(0, total - skipped - expected_failures - unexpected_successes)
+        if failures or errors:
+            passed = min(passed, len(set(passed_ids)))
         return {
             "total": total, "skipped": skipped, "skip_details": skipped_details,
+            "passed_ids": passed_ids,
             "expected_failures": expected_failures,
             "unexpected_successes": unexpected_successes,
             "failures": failures, "errors": errors,
-            "passed": max(0, total - skipped - expected_failures - unexpected_successes - failures - errors),
-            "successful_summary": bool(re.search(r"^OK(?:\s|$)", tail, re.MULTILINE)),
+            "passed": passed,
+            "successful_summary": not (failures or errors) and bool(re.search(r"^OK(?:\s|$)", tail, re.MULTILINE)),
         }
     if kind == "vitest":
         tests = re.search(r"^\s*Tests\s+([^\r\n]+)\((\d+)\)\s*$", clean, re.MULTILINE)
@@ -323,7 +350,44 @@ def counts_from_log(text, kind):
     return None
 
 
-def quality_problems(counts, kind, minimum, minimum_files=0, platform_skip=False):
+def expected_skips(suite, counts, environment):
+    """Require independent evidence for each exception to the no-skip rule."""
+    expected = {}
+    host = (os.name, sys.platform)
+    if host not in (("posix", "darwin"), ("posix", "linux"), ("nt", "win32")):
+        return expected
+    if suite == "test_evidence" and os.name == "posix":
+        expected[WINDOWS_PATHS] = ("Windows path syntax", "not_applicable")
+    if suite == "test_lw_connect":
+        if sys.platform != "darwin":
+            for name in MACOS_BUSY:
+                expected[name] = ("macOS AT_NODELETEBUSY", "not_applicable")
+        if os.name == "nt":
+            expected[POSIX_DIRECTORY] = ("目录句柄为 POSIX 专有", "not_applicable")
+            expected[POSIX_RENAME] = ("POSIX 独占重命名接口", "not_applicable")
+        executable = shutil.which("codex", path=environment["PATH"])
+        probe = counts["codex_probe"] = {"executable": executable, "required_version": CODEX_BASELINE}
+        if executable is None:
+            expected[NATIVE_CONNECT] = ("Codex CLI 未安装，保留原生层待核验", "pending_verification")
+        else:
+            # Resolve using the stage PATH. A failed or ambiguous probe is a
+            # gate failure, never evidence of a different version.
+            result = subprocess.run(
+                [executable, "--version"], cwd=REPO, env=environment, capture_output=True,
+                text=True, encoding="utf-8", timeout=5,
+            )
+            probe["exit_code"] = result.returncode
+            result.check_returncode()
+            version = result.stdout.strip().removeprefix("codex-cli ")
+            if not re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][\w.-]+)?", version):
+                raise ValueError("Cannot verify Codex CLI version")
+            probe["observed_version"] = version
+            if version != CODEX_BASELINE:
+                expected[NATIVE_CONNECT] = (f"此实测以 Codex CLI {CODEX_BASELINE} 为基线", "pending_verification")
+    return expected
+
+
+def quality_problems(counts, kind, minimum, minimum_files=0, *, suite=None, environment=None):
     """A framework's zero exit status is insufficient evidence of real passes."""
     problems = []
     allowed = 0
@@ -331,14 +395,31 @@ def quality_problems(counts, kind, minimum, minimum_files=0, platform_skip=False
         details = counts["skip_details"]
         if counts["skipped"] != len(details):
             problems.append("Unittest skipped summary does not match verbose skip identities/reasons")
-        expected = {
-            "id": "test_evidence.EvidenceTest.test_partly_anchored_windows_paths_are_rejected_before_execution",
-            "reason": "Windows path syntax",
-        }
-        if platform_skip and sys.platform != "win32" and details == [expected]:
-            allowed = 1
-        if counts["skipped"] > allowed:
-            problems.append("Unverified skips are forbidden; only the exact non-Windows syntax case is exempt")
+        expected = expected_skips(suite, counts, environment)
+        if suite in ("test_evidence", "test_lw_connect"):
+            # The two suites with exceptions must account for every declared
+            # method exactly once, including the applicable native test.
+            source = ast.parse((ORIGINAL / (suite + ".py")).read_bytes())
+            declared = {f"{suite}.{cls.name}.{method.name}" for cls in source.body
+                        if isinstance(cls, ast.ClassDef) for method in cls.body
+                        if isinstance(method, ast.FunctionDef) and method.name.startswith("test_")}
+            required = {WINDOWS_PATHS} if suite == "test_evidence" else {
+                POSIX_DIRECTORY, POSIX_RENAME, *MACOS_BUSY, NATIVE_CONNECT,
+            }
+            seen = counts["passed_ids"] + [detail["id"] for detail in details]
+            if (not required <= declared or set(seen) != declared
+                    or len(seen) != len(declared) or len(seen) != counts["total"]):
+                problems.append("Unittest identities do not match the complete suite")
+        if (counts["skipped"] != len(expected) or len(details) != len(expected)
+                or {item["id"]: item["reason"] for item in details}
+                != {key: value[0] for key, value in expected.items()}):
+            problems.append("Unverified skips are forbidden; check the suite, platform, CLI and reason")
+        else:
+            allowed = len(expected)
+            for item in details:
+                status = expected[item["id"]][1]
+                counts.setdefault(status, []).append(dict(item, platform=sys.platform, os_name=os.name))
+        counts["minimum_passed"] = minimum - allowed
         if counts["expected_failures"] or counts["unexpected_successes"]:
             problems.append("Expected failures and unexpected successes do not count as compatibility passes")
     if counts["total"] < minimum or counts["passed"] < minimum - allowed:
@@ -370,11 +451,14 @@ class Run:
             "stages": [], "errors": [],
         }
         self.save()
+        # Use the same absolute path for direct and Vitest runs. Resolving
+        # symlinks here could silently move a virtualenv to its base Python.
+        self.python = os.path.abspath(sys.executable)
         self.environment = dict(os.environ, RF_COMPAT_REPO_ROOT=str(REPO),
+                                RF_COMPAT_PYTHON=self.python, RF_COMPAT_PYTHON_VERSION=args.expected_python,
                                 PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1",
                                 PYTHONIOENCODING="utf-8", NO_COLOR="1")
         self.environment.pop("FORCE_COLOR", None)
-        self.python = os.path.abspath(sys.executable)
         self.node = None
 
     def save(self):
@@ -409,10 +493,8 @@ class Run:
         self.save()
         probe.check_returncode()
         if os.name == "nt" and shutil.which("py"):
-            # The unchanged role.test.ts tries `py -3` before `python` on
-            # Windows. Pin the selector before the first launcher process:
-            # setup-python and PATH alone do not constrain the Windows launcher.
-            # Probe once, with the same environment as the wrapper descendants.
+            # Retain the Windows launcher compatibility check for standalone
+            # role.test.ts. Matrix wrappers always use RF_COMPAT_PYTHON.
             selector = ".".join(map(str, sys.version_info[:2]))
             self.environment["PY_PYTHON3"] = selector
             command = [shutil.which("py"), "-3", "-c",
@@ -444,7 +526,7 @@ class Run:
             raise AssertionError("Wrong Python version: " + platform.python_version())
 
     def stage(self, name, command, timeout, *, kind=None, minimum=0,
-              platform_skip=False, minimum_files=0, privileged=False):
+              minimum_files=0, privileged=False):
         command = list(map(str, command))
         record = {
             "name": name, "command": command, "cwd": str(REPO), "started_at": now(),
@@ -499,7 +581,7 @@ class Run:
                 counts = counts_from_log(path.read_text(encoding="utf-8", errors="replace"), kind)
                 record["tests"] = counts
                 record["problems"].extend(quality_problems(
-                    counts, kind, minimum, minimum_files, platform_skip,
+                    counts, kind, minimum, minimum_files, suite=name, environment=self.environment,
                 ))
             except Exception as error:
                 record["problems"].append(str(error))
@@ -508,6 +590,8 @@ class Run:
         record["log_sha256"] = sha256(path)
         if record["status"] != "timed_out":
             record["status"] = "failed" if record["problems"] else "passed"
+            if not record["problems"] and record.get("tests", {}).get("pending_verification"):
+                record["status"] = "pending_verification"
         self.save()
         print(name + ": " + record["status"], flush=True)
         return record
@@ -524,7 +608,6 @@ class Run:
             name.removesuffix(".py"),  # Python 3.9 is the declared lower bound.
             command,
             timeout, kind="unittest", minimum=minimum,
-            platform_skip=existing and name == "test_evidence.py",
         )
 
     def runtime_additions(self, browser=True):
@@ -532,6 +615,8 @@ class Run:
         if browser:
             self.stage("browser_compat", [self.python, "-B", HERE / "browser_compat.py", "-v"],
                        90, kind="unittest", minimum=7)
+            self.stage("browser_atlas", [self.python, "-B", HERE / "browser_atlas.py", "-v"],
+                       90, kind="unittest", minimum=BROWSER_ATLAS_MINIMUM)
 
     def run_profile(self):
         if self.args.offline_netns:
@@ -546,19 +631,21 @@ class Run:
                 [self.node, REPO / "node_modules/vitest/vitest.mjs", "run",
                  "--configLoader", "runner",
                  *[str(ORIGINAL / name) for name in VITEST_FILES]],
-                180, kind="vitest", minimum=309, minimum_files=6,
+                180, kind="vitest", minimum=321, minimum_files=6,
             )
         # Successful Vitest wrappers suppress Python stderr. Execute their Python
         # suites directly to retain exact skip identities and enforce the same
         # strict compatibility gate and platform deadlines from role.test.ts.
         for name, minimum in PYTHON_SUITES:
             self.python_suite(ORIGINAL, name, minimum, existing=True)
-        self.python_suite(HERE, "test_compat_runner.py", 10)
+        self.python_suite(HERE, "test_compat_runner.py", 21)
         self.python_suite(HERE, "test_reader_compat.py", 8)
         self.python_suite(HERE, "test_core_without_node.py", 9)
         if not self.args.python_only:
             self.stage("browser_compat", [self.python, "-B", HERE / "browser_compat.py", "-v"],
                        90, kind="unittest", minimum=7)
+            self.stage("browser_atlas", [self.python, "-B", HERE / "browser_atlas.py", "-v"],
+                       90, kind="unittest", minimum=BROWSER_ATLAS_MINIMUM)
 
     def run_namespace(self):
         if sys.platform != "linux":
@@ -661,13 +748,23 @@ class Run:
             self.summary["inputs_changed"] = changed
             if changed:
                 self.summary["errors"].append("Source/harness inputs changed during verification")
-        failed = self.summary["errors"] or any(
-            stage["status"] != "passed" for stage in self.summary["stages"]
-        )
+        pending = []
+        failed = bool(self.summary["errors"])
+        for stage in self.summary["stages"]:
+            gaps = stage.get("tests", {}).get("pending_verification", [])
+            pending.extend(gaps)
+            if stage["status"] == "passed" and not gaps:
+                continue
+            if (stage["status"] == "pending_verification" and stage.get("name") == "test_lw_connect"
+                    and len(gaps) == 1 and gaps[0]["id"] == NATIVE_CONNECT
+                    and stage["exit_code"] == 0 and not stage["problems"]):
+                continue
+            failed = True
+        self.summary["pending_verification"] = pending
         if not self.summary["stages"]:
             failed = True
             self.summary["errors"].append("No verification stage completed")
-        self.summary["status"] = "failed" if failed else "passed"
+        self.summary["status"] = "failed" if failed else "pending_verification" if pending else "passed"
         self.summary["finished_at"] = now()
         self.save()
         return 1 if failed else 0

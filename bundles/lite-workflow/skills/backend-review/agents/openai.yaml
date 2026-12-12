@@ -1,0 +1,6 @@
+interface:
+  display_name: LW 后端专项检查
+  short_description: 只读检查服务端权限、状态变化、事务、回读与联调证据
+  default_prompt: 用 $backend-review 核对当前后端候选、写入边界和回读证据。
+policy:
+  allow_implicit_invocation: false

@@ -106,6 +106,22 @@ describe('v2 role contracts', () => {
     await expect(loadVendorManifest(writeContract(fields))).rejects.toThrow(expected)
   })
 
+  it('restricts optional setup to declared Python files and selected hosts', async () => {
+    const contract = (scripts: unknown) => writeContract({
+      installation: {
+        hosts: ['codex'],
+        distribution: {
+          required_skill_files: { demo: ['scripts/setup.py', 'notes.txt'] },
+          optional_setup: scripts,
+        },
+      },
+    })
+    const valid = { codex: 'demo/scripts/setup.py' }
+    expect((await loadVendorManifest(contract(valid))).optionalSetup).toEqual(valid)
+    for (const scripts of [null, [], { claude: valid.codex }, { codex: 'demo/../scripts/setup.py' }, { codex: 'demo/notes.txt' }, { codex: 'other/scripts/setup.py' }])
+      await expect(loadVendorManifest(contract(scripts))).rejects.toThrow(/optional_setup/u)
+  })
+
   it('keeps v1 and unversioned declarations readable without accepting mixed v2 fields', () => {
     for (const schemaVersion of [1, undefined]) {
       const manifestPath = writeContract({

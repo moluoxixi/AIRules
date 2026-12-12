@@ -7,12 +7,16 @@ export interface VendorAssetInventory {
   commands: string[]
 }
 
+export type ProjectionRollback = (() => void)[]
+
 export interface RebuildVendorAssetsOptions {
   homeDir: string
   role: string
   manifestPath: string
   manifest?: VendorManifest
-  beforeCommit?: () => void | Promise<void>
+  beforeCommit?: (inventory: VendorAssetInventory, stagingRoot: string) => void | Promise<void>
+  /** Projections and required checks must finish before staging backups are discarded. */
+  projectAndVerify?: (rollback: ProjectionRollback) => void | Promise<void>
 }
 
 export interface PlannedAsset {

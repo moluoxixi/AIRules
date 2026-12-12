@@ -17,7 +17,7 @@ import { isBundleSourceDirectory } from './bundle-layout.js'
 import { CAPABILITY_NAMES, capabilityRegistry, composeCapabilities } from './capabilities.js'
 import { HOST_IDS } from './hosts.js'
 import { setupIdentity } from './mcp-catalog.js'
-import { readRoleContract, requiredSkillFiles } from './role-contract.js'
+import { optionalSetupScripts, readRoleContract, requiredSkillFiles } from './role-contract.js'
 import { requireRoleInheritance, resolveRoleInheritance } from './roles.js'
 import { flattenedSkillName, flattenedVendorSkillTarget } from './skill-projection.js'
 
@@ -307,9 +307,11 @@ export async function loadVendorManifest(manifestPath: string): Promise<VendorMa
   const hosts = normalizeRoleHosts(isV2 ? roleContract.hosts : roleContract?.hosts ?? module.hosts ?? module.default?.hosts, manifestPath)
   const packages = normalizeRolePackages(isV2 ? roleContract.packages : roleContract?.packages ?? module.packages ?? module.default?.packages, manifestPath)
   const files = roleContract && requiredSkillFiles(roleContract)
+  const optionalSetup = roleContract && optionalSetupScripts(roleContract, files)
   return {
     ...(hosts === undefined ? {} : { hosts }),
     ...(files === undefined ? {} : { requiredSkillFiles: files }),
+    ...(optionalSetup === undefined ? {} : { optionalSetup }),
     packages,
     version: 1,
     vendors,

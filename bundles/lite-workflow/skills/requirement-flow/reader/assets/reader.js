@@ -689,7 +689,7 @@
       ui.navigation.innerHTML = `<div class="nav-group">入口目录</div>${navigation.map(({ link, doc }) => navLink(doc, 'nav-link', link.label, link.fragment, link.query)).join('') || '<p class="quiet">暂无已核对的文档入口</p>'}`
     }
     const projectPage = taskPages.get('.requirements/panorama/handbook.html')
-    if (projectPage?.format === 'project-panorama/1' && projectPage.synchronized && !projectPage.readError) {
+    if (['project-panorama/1', 'project-panorama/2'].includes(projectPage?.format) && projectPage.synchronized && !projectPage.readError) {
       const dimensions = [['任务', 'tasks'], ['产品需求', 'requirements'], ['产品功能', 'features']]
       ui.navigation.insertAdjacentHTML('afterbegin', `<div class="nav-group">项目全景图</div>${dimensions.map(([title, section]) => navLink(projectPage, 'nav-link', title, section)).join('')}`)
     }

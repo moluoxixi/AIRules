@@ -149,7 +149,7 @@ it('installation linking - legacy host skills directory junction is replaced', (
   }
 })
 
-it('installation linking - Pre-existing folder deletion', () => {
+it('installation linking - preserves a conflicting personal skill before changing either layer', () => {
   const { tmpDir, userHome, moluoHome, claudeHome } = setupMockEnvironment()
 
   try {
@@ -163,17 +163,18 @@ it('installation linking - Pre-existing folder deletion', () => {
 
     assert.ok(!fs.lstatSync(preExistingFolder).isSymbolicLink(), 'Pre-existing folder should not be a symlink initially')
 
-    projectSkillsToHost(userHome, moluoHome, claudeSkillsDir)
-
-    // Verify it was replaced by a symlink
-    assert.ok(fs.lstatSync(preExistingFolder).isSymbolicLink(), 'skill-a should be replaced with a symlink')
+    assert.throws(() => projectSkillsToHost(userHome, moluoHome, claudeSkillsDir), /Skill target conflict.*skill-a/u)
+    assert.ok(fs.lstatSync(preExistingFolder).isDirectory())
+    assert.equal(fs.readFileSync(path.join(preExistingFolder, 'dummy.txt'), 'utf8'), 'hello')
+    assert.equal(fs.existsSync(path.join(userHome, '.agents')), false)
+    assert.equal(fs.existsSync(path.join(claudeSkillsDir, 'skill-b')), false)
   }
   finally {
     cleanup(tmpDir)
   }
 })
 
-it('installation linking - Pre-existing real file occupying skills dir is replaced', () => {
+it('installation linking - preserves a real file occupying the skills directory', () => {
   const { tmpDir, userHome, moluoHome, claudeHome } = setupMockEnvironment()
 
   try {
@@ -183,12 +184,9 @@ it('installation linking - Pre-existing real file occupying skills dir is replac
 
     assert.ok(fs.lstatSync(claudeSkillsDir).isFile(), 'skills path should start as a real file')
 
-    // 不应抛 EEXIST，应清掉占位文件后建目录并投影技能
-    projectSkillsToHost(userHome, moluoHome, claudeSkillsDir)
-
-    assert.ok(fs.lstatSync(claudeSkillsDir).isDirectory(), 'skills path should become a directory')
-    const skillA = path.join(claudeSkillsDir, 'skill-a')
-    assert.ok(fs.lstatSync(skillA).isSymbolicLink(), 'skill-a should be linked after replacing the file')
+    assert.throws(() => projectSkillsToHost(userHome, moluoHome, claudeSkillsDir), /Projection path conflict.*skills/u)
+    assert.ok(fs.lstatSync(claudeSkillsDir).isFile())
+    assert.equal(fs.readFileSync(claudeSkillsDir, 'utf8'), 'stray file occupying the skills dir path')
   }
   finally {
     cleanup(tmpDir)
@@ -209,7 +207,7 @@ it('self-healing - Orphan link cleanup', () => {
     // 2. 在目标目录中手动创建一个"孤儿链接" (指向一个在清单中不存在的目录)
     const staleLink = path.join(claudeSkillsDir, 'stale-skill')
     // 注意：我们将它指向 moluoxixi 内部，这样它才会被"自愈"识别
-    const staleTarget = path.join(moluoHome, 'vendor', 'skills', 'skill-old-deleted')
+    const staleTarget = path.join(moluoHome, 'vendor', 'skills', 'stale-skill')
     fs.mkdirSync(staleTarget, { recursive: true }) // 先创建目标以便建立链接
     fs.symlinkSync(staleTarget, staleLink, 'junction')
     fs.rmSync(staleTarget, { recursive: true, force: true }) // 删除目标使其变成死链接/孤儿
@@ -221,7 +219,7 @@ it('self-healing - Orphan link cleanup', () => {
 
     // 3. 验证
     assert.ok(fs.existsSync(path.join(claudeSkillsDir, 'skill-present')), 'New skill should be linked')
-    assert.ok(!fs.existsSync(staleLink), 'Orphan link pointing to moluoxixi should be cleaned up')
+    assert.equal(fs.lstatSync(staleLink, { throwIfNoEntry: false }), undefined)
   }
   finally {
     cleanup(tmpDir)
@@ -257,7 +255,7 @@ it('self-healing - Safety boundary (External links)', () => {
   }
 })
 
-it('self-healing - Aggressive broken link removal', () => {
+it('self-healing - preserves unrelated broken links', () => {
   const { tmpDir, userHome, moluoHome, claudeHome } = setupMockEnvironment()
 
   try {
@@ -278,15 +276,8 @@ it('self-healing - Aggressive broken link removal', () => {
     // 执行同步
     projectSkillsToHost(userHome, moluoHome, claudeSkillsDir)
 
-    // 验证：即使不属于 moluoxixi，死链接也应该被清理
-    assert.ok(!fs.existsSync(deadLink), 'Dead link should be aggressively removed')
-    try {
-      fs.lstatSync(deadLink)
-      assert.fail('lstatSync should throw for removed dead link')
-    }
-    catch (e) {
-      // Expected
-    }
+    assert.ok(fs.lstatSync(deadLink).isSymbolicLink())
+    assert.equal(path.resolve(path.dirname(deadLink), fs.readlinkSync(deadLink)), nonExistentPath)
   }
   finally {
     cleanup(tmpDir)

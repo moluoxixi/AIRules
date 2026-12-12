@@ -1,5 +1,6 @@
 import type { CommandProjection, HostConfig, HostDeclaration, McpProjection, ResolvedHostPaths } from './types/hosts.js'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseDocument } from 'yaml'
@@ -213,8 +214,14 @@ export function resolveGlobalAgentSkillsPath(userHome: string): string {
   return path.join(resolveUserRelativePath(userHome, GLOBAL_AGENT_SKILLS.homeRelPath), GLOBAL_AGENT_SKILLS.skillsDirName)
 }
 
+export function isCurrentUserHome(userHome: string): boolean {
+  return path.resolve(userHome) === path.resolve(os.homedir())
+}
+
 export function resolveHostPaths(config: HostConfig, userHome: string): ResolvedHostPaths {
-  const hostHome = resolveUserRelativePath(userHome, config.homeRelPath)
+  // Only the caller's Codex home can be overridden. Relative paths start at the invocation directory.
+  const override = config.id === 'codex' && isCurrentUserHome(userHome) ? process.env.CODEX_HOME : undefined
+  const hostHome = override ? path.resolve(override) : resolveUserRelativePath(userHome, config.homeRelPath)
   return {
     hostHome,
     skillsDirName: config.skillsDirName ?? 'skills',

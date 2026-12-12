@@ -226,7 +226,9 @@ async function runVerify(args: string[]) {
     userHome: options.userHome,
   })
 
-  console.log(kleur.green(`[verify] ${role} 通过: ${targets.join(', ')}`))
+  console.log(kleur.green(targets.length > 0
+    ? `[verify] ${role} 通过: ${targets.join(', ')}`
+    : `[verify] ${role} 公共层通过，无宿主投影`))
 }
 
 function runContractDiff(args: string[]) {

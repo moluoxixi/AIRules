@@ -723,21 +723,35 @@ class ReaderTest(unittest.TestCase):
                 self.assertEqual(catalog['entry'], page['path'] if entry else None)
                 self.assertFalse(self.entry.exists())
 
-    def test_project_panorama_serves_pinned_relations_and_sources_with_legacy_cards(self):
+    def legacy_project(self, detail):
+        # Keep an actual v1 fixture. A reader test must not mint live approvals.
         tools = run_path(str(SCRIPT.with_name('project.py')))
-        def publish(*command):
-            args = tools['cli']().parse_args(['--project', str(self.project), *command])
-            return tools['execute'](args)
+        text = {'source': '对话原话', 'sourceBinding': {'status': 'text'}, 'recordedAt': '2026-01-02'}
+        task = dict(text, id='T01', title='验证门店撤回', detail=detail, contexts=[], results=[])
+        return tools, {'schema': 'project-panorama/1', 'revision': 1, 'tasks': [task],
+                       'requirements': [], 'features': []}
+
+    def test_project_panorama_serves_pinned_relations_and_sources_with_legacy_cards(self):
+        tools, model = self.legacy_project('原话\r\n条件\r例外')
         source = self.write('spec/申请条款.md', '启用复核')
-        feat = publish('feature', '--title', '撤回', '--detail', '提交后允许撤回', '--source', '核对源码',
-                       '--environment', '分支', '--role', '门店', '--baseline', 'H5@123')['id']
-        req = publish('requirement', '--title', '撤回条件', '--detail', '审核前允许撤回',
-                      '--feature', feat, '--source', 'spec/申请条款.md')['id']
-        task = publish('open', '--title', '验证门店撤回', '--source', '对话原话', '--detail', '原话\r\n条件\r例外',
-                       '--requirement', req + '@1', '--feature', feat + '@1')['id']
-        source.write_text('仅首次提交可撤回', encoding='utf-8')
-        publish('requirement', '--id', req, '--revision', '1', '--title', '撤回条件',
-                '--detail', '首次提交可撤回', '--source', 'spec/申请条款.md')
+        feat, req, task = "F01", "R17", "T01"
+        observed = {'revision': 1, 'title': '撤回', 'source': '核对源码', 'sourceBinding': {'status': 'text'},
+                    'recordedAt': '2026-01-02', 'detail': '提交后允许撤回', 'environment': '分支',
+                    'role': '门店', 'baseline': 'H5@123'}
+        model['features'].append({'id': feat, 'title': '撤回', 'versions': [observed]})
+        refs = []
+        for revision, detail in enumerate(('审核前允许撤回', '首次提交可撤回'), 1):
+            if revision == 2:
+                source.write_text('仅首次提交可撤回', encoding='utf-8')
+            refs.append({'revision': revision, 'title': '撤回条件', 'features': [feat], 'detail': detail,
+                         'source': 'spec/申请条款.md', 'recordedAt': '2026-01-02',
+                         'sourceBinding': {'status': 'bound', 'sha256': hashlib.sha256(source.read_bytes()).hexdigest()}})
+        model['requirements'].append({'id': req, 'title': '撤回条件', 'versions': refs})
+        model['tasks'][0]['contexts'].append({'revision': 1, 'baseline': [], 'recordedAt': '2026-01-02',
+            'requirements': [{'id': req, 'revision': 1}], 'features': [{'id': feat, 'revision': 1}]})
+        tools['validate'](model)
+        self.write('.requirements/panorama/model.json', json.dumps(model, ensure_ascii=False))
+        self.write('.requirements/panorama/handbook.html', tools['view']()['render'](model))
         self.task_pair()
         self.start_server(tasks=[])
         catalog = self.catalog()
@@ -769,13 +783,10 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(run_path(str(SCRIPT))['ReaderProject'](self.project).catalog()['entry'], page['path'])
 
     def test_medium_project_pair_and_oversize_directory_fallback(self):
-        tools = run_path(str(SCRIPT.with_name('project.py')))
-        args = tools['cli']().parse_args(['--project', str(self.project), 'open', '--title', '试用',
-                                         '--source', '对话', '--detail', '试用。' * 840])
-        files = tools['execute'](args)
-        model_path = Path(files['model'])
+        tools, model = self.legacy_project('试用。' * 840)
+        model_path = self.project / '.requirements/panorama/model.json'
+        model_path.parent.mkdir(parents=True, exist_ok=True)
         html_path = model_path.with_name('handbook.html')
-        model = json.loads(model_path.read_bytes())
         first = model['tasks'][0]
         model['tasks'] = [dict(first, id='task-' + str(i)) for i in range(288)]
         model['revision'] = 288

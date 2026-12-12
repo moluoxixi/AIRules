@@ -1,0 +1,6 @@
+interface:
+  display_name: LW 界面检查
+  short_description: 独立检查指定原型或真实页面的交互、布局、权限和失败恢复
+  default_prompt: 用 $ui-review 对照指定条款核对界面并交回可复查证据。
+policy:
+  allow_implicit_invocation: false

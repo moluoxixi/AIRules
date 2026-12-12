@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { it } from 'vitest'
+import { it, vi } from 'vitest'
 import { resolveHostTargets, resolveToolPaths, syncToHosts, verifyHosts } from '../tool.js'
+import * as vendorSync from '../vendor-sync.js'
 
 function withTempDir<T>(prefix: string, run: (tmpDir: string) => T): T {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
@@ -150,6 +151,127 @@ export const vendors = []
   })
 })
 
+it.each(['default', 'custom', 'relative', 'both', 'isolated'])('tool - optional work follows projection, respects the caller or isolated home (%s) and cannot fail core', async (layout) => {
+  await withTempDirAsync('airules-tool-optional-', async (repoRoot) => {
+    const caller = process.cwd()
+    const userHome = path.join(repoRoot, 'user')
+    const isolated = layout === 'isolated'
+    const defaultHome = isolated ? path.join(repoRoot, 'other') : userHome
+    const defaultCodex = path.join(defaultHome, '.codex')
+    const customCodex = path.join(repoRoot, 'custom codex')
+    const configuredCodex = layout === 'relative' ? path.relative(caller, customCodex) : customCodex
+    const hostHome = isolated || layout === 'default' ? path.join(userHome, '.codex') : customCodex
+    const command = path.join(hostHome, 'skills', 'greet', 'SKILL.md')
+    const home = path.join(repoRoot, 'home')
+    const vendor = path.join(home, 'vendor', 'repos', 'example')
+    const role = path.join(vendor, 'bundles', 'demo')
+    const marker = path.join(userHome, 'started')
+    const options = {
+      repoRoot,
+      userHome: isolated || layout === 'both' ? path.relative(caller, userHome) : undefined,
+      home: path.relative(caller, home),
+      role: 'demo',
+      host: 'codex',
+      verify: true,
+      skipVendors: false,
+    }
+    const contract = `schema_version: 2
+role_id: demo
+provides: { capabilities: [] }
+installation:
+  hosts: [codex]
+  role_vendor:
+    name: example
+    source: https://example.invalid/demo.git
+    projections: [{ kind: role-assets, source_dir: bundles/demo }]
+  distribution:
+    required_skill_files: { sample: [setup.py] }
+    optional_setup: { codex: sample/setup.py }
+`
+    writeFile(path.join(repoRoot, 'bundles', 'demo', 'role.yaml'), contract)
+    writeFile(path.join(role, 'role.yaml'), contract)
+    writeFile(path.join(role, 'skills', 'sample', 'SKILL.md'), '# Sample')
+    writeFile(path.join(role, 'commands', 'greet.md'), '# Greet')
+    const script = path.join(role, 'skills', 'sample', 'setup.py')
+    writeFile(script, `from pathlib import Path
+import json, os, sys
+assert sys.argv[1:] == ['auto']
+assert (Path.home() / ".agents/skills/sample/SKILL.md").is_file()
+assert (Path(os.environ["CODEX_HOME"]) / "skills/greet/SKILL.md").is_file()
+host = os.environ.get("AIRULES_HOST_HOME")
+Path(${JSON.stringify(marker)}).write_text(json.dumps([
+    str(Path.cwd()), str(Path.home().resolve()), str(Path(host).resolve()) if host else None,
+    str(Path(os.environ["CODEX_HOME"]).resolve()), str(Path(os.environ["XDG_CONFIG_HOME"]).resolve())]))
+sys.exit(1)
+`)
+    const previousEnv = process.env
+    const homedir = vi.spyOn(os, 'homedir').mockReturnValue(defaultHome)
+    const sync = vi.spyOn(vendorSync, 'ensureVendorRepo').mockReturnValue(vendor)
+    const check = vi.spyOn(vendorSync, 'verifyVendorRepoRevision').mockReturnValue(undefined)
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      process.env = {
+        ...previousEnv,
+        HOME: defaultHome,
+        USERPROFILE: defaultHome,
+        AIRULES_HOST_HOME: path.join(repoRoot, 'stale'),
+        CODEX_HOME: layout === 'default' ? '' : configuredCodex,
+        XDG_CONFIG_HOME: isolated ? path.join(defaultHome, '.config') : '.config',
+      }
+      if (layout === 'both' || isolated)
+        fs.mkdirSync(defaultCodex, { recursive: true })
+      if (isolated)
+        fs.mkdirSync(customCodex)
+      const skipped = await syncToHosts(options)
+      assert.deepEqual(skipped.skippedHosts, ['codex'])
+      assert.deepEqual(skipped.projectedHosts, [])
+      assert.deepEqual(await verifyHosts(options), [])
+      assert.equal(fs.existsSync(hostHome), false)
+      assert.equal(fs.existsSync(marker), false)
+      fs.mkdirSync(hostHome)
+      await assert.rejects(verifyHosts(options), /Host verification failed: codex/u)
+      await syncToHosts({ ...options, skipVendors: true })
+      assert.equal(fs.existsSync(marker), false)
+      assert.match(fs.readFileSync(command, 'utf8'), /# Greet/u)
+      assert.deepEqual((await syncToHosts(options)).projectedHosts, ['codex'])
+      const resolvedUser = fs.realpathSync(userHome)
+      const resolvedHost = fs.realpathSync(hostHome)
+      const cwd = isolated ? resolvedUser : fs.realpathSync(caller)
+      assert.deepEqual(JSON.parse(fs.readFileSync(marker, 'utf8')), [
+        cwd,
+        resolvedUser,
+        isolated ? resolvedHost : null,
+        resolvedHost,
+        path.join(cwd, '.config'),
+      ])
+      assert.equal(process.env.HOME, defaultHome)
+      assert.equal(process.env.CODEX_HOME, layout === 'default' ? '' : configuredCodex)
+      assert.equal(process.env.AIRULES_HOST_HOME, path.join(repoRoot, 'stale'))
+      assert.match(warning.mock.calls.flat().join(' '), /WARNING.*sample\/setup.py.*airules install demo --host codex/u)
+      fs.unlinkSync(marker)
+      assert.deepEqual(await verifyHosts(options), ['codex'])
+      fs.unlinkSync(command)
+      await assert.rejects(verifyHosts(options), /Host verification failed: codex/u)
+      if (layout === 'both' || isolated)
+        assert.deepEqual(fs.readdirSync(defaultCodex), [])
+      if (isolated)
+        assert.deepEqual(fs.readdirSync(customCodex), [])
+      if (layout === 'relative' || layout === 'custom')
+        assert.equal(fs.existsSync(defaultCodex), false)
+      fs.unlinkSync(script)
+      await assert.rejects(syncToHosts(options), /setup.py/u)
+      assert.equal(fs.existsSync(marker), false)
+    }
+    finally {
+      process.env = previousEnv
+      homedir.mockRestore()
+      sync.mockRestore()
+      check.mockRestore()
+      warning.mockRestore()
+    }
+  })
+})
+
 it('tool - verify fails closed for an unknown host', async () => {
   await withTempDirAsync('airules-tool-verify-unknown-', async (tmpDir) => {
     const repoRoot = path.join(tmpDir, 'repo')
@@ -219,6 +341,10 @@ export const vendors = []
     assert.deepEqual(result.projectedHosts, ['claude', 'codex'])
     assert.equal(result.skippedHosts.includes('cursor'), false)
     assert.equal(fs.existsSync(path.join(userHome, '.agents', 'skills')), true)
+    const verifyOptions = { repoRoot, home: moluoHome, userHome, host: 'all', role: supportedRole }
+    assert.deepEqual(await verifyHosts(verifyOptions), ['claude', 'codex'])
+    fs.renameSync(path.join(userHome, '.codex'), path.join(userHome, 'offline'))
+    assert.deepEqual(await verifyHosts(verifyOptions), ['claude'])
 
     const emptyRole = 'empty'
     writeFile(path.join(repoRoot, 'roles', emptyRole, 'constants', 'skills.ts'), `export const hosts = []

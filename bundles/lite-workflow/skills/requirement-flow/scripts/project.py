@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """维护任务、产品需求与产品功能的同源全景图。"""
-from datetime import datetime, timezone
+import ast
+from copy import deepcopy
 from functools import lru_cache
 import json
 from pathlib import Path
 import re
 from runpy import run_path
 import sys
-from uuid import uuid4
+from types import SimpleNamespace
+
 
 HERE = Path(__file__).resolve().parent
 common = run_path(str(HERE / "panorama.py"))
@@ -16,7 +18,13 @@ fields = common["fields"]
 string = common["string"]
 string_list = common["string_list"]
 item_id = common["identifier"]
-SCHEMA = "project-panorama/1"
+LEGACY = "project-panorama/1"
+life = run_path(str(HERE / "lifecycle.py"))
+SCHEMA = life["SCHEMA"]
+summary = life["summary"]
+by_id = life["get"]
+digest = life["digest"]
+now = life["now"]
 GROUP = {"requirement": "requirements", "feature": "features", "task": "tasks"}
 
 
@@ -25,20 +33,14 @@ def view():
     return run_path(str(HERE / "project_view.py"))
 
 
-def now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+@lru_cache(maxsize=1)
+def host():
+    return run_path(str(HERE / "codex_host.py"))
 
 
 def objects(value):
     require(isinstance(value, list) and all(isinstance(x, dict) for x in value), "需要对象列表")
     return value
-
-
-def by_id(items, key):
-    for item in items:
-        if item["id"] == key:
-            return item
-    raise ValueError("没有找到标识：" + str(key))
 
 
 def position(number, length):
@@ -67,8 +69,9 @@ def sourced(value):
 
 
 def validate(model):
-    fields(model, ["schema", "revision", *GROUP.values()], [])
-    require(model["schema"] == SCHEMA, "目录中已有其他格式，保留原件；请检查项目路径")
+    v2 = isinstance(model, dict) and model.get("schema") == SCHEMA
+    fields(model, ["schema", "revision", *GROUP.values(), *(["receipts"] if v2 else [])], [])
+    require(model["schema"] in (SCHEMA, LEGACY), "目录中已有其他格式，保留原件；请检查项目路径")
     require(type(model["revision"]) is int and model["revision"] >= 1, "项目版次无效")
     for group in GROUP.values():
         ids = set()
@@ -79,12 +82,14 @@ def validate(model):
             ids.add(item["id"])
     for group in ("features", "requirements"):
         for item in model[group]:
-            fields(item, ["id", "title", "versions"], [])
+            fields(item, ["id", "title", "versions"], life["REQ_FIELDS"] if v2 and group == "requirements" else [])
             versions = objects(item["versions"])
-            require(versions and item["title"] == versions[-1].get("title"), "当前标题与最近修订不符")
+            require((not versions and group == "requirements" and v2) or
+                    (versions and item["title"] == versions[-1].get("title")), "当前标题与最近修订不符")
             for n, v in enumerate(versions, 1):
                 extra = ["features"] if group == "requirements" else ["environment", "role", "baseline"]
-                fields(v, ["revision", "title", "detail", "source", "sourceBinding", "recordedAt", *extra], [])
+                fields(v, ["revision", "title", "detail", "source", "sourceBinding", "recordedAt", *extra],
+                       ["proof", "delivery"] if v2 else [])
                 require(type(v["revision"]) is int and v["revision"] == n, "产品修订必须连续")
                 string(v["title"])
                 sourced(v)
@@ -97,7 +102,8 @@ def validate(model):
                     for key in v["features"]:
                         by_id(model["features"], key)
     for task in model["tasks"]:
-        fields(task, ["id", "title", "detail", "source", "sourceBinding", "recordedAt", "contexts", "results"], [])
+        fields(task, ["id", "title", "detail", "source", "sourceBinding", "recordedAt", "contexts", "results"],
+               life["TASK_FIELDS"] if v2 else [])
         sourced(task)
         for n, ctx in enumerate(objects(task["contexts"]), 1):
             fields(ctx, ["revision", "recordedAt", "requirements", "features", "baseline"], [])
@@ -119,6 +125,11 @@ def validate(model):
                 position(result["context"], len(task["contexts"]))
             if "gap" in result:
                 string(result["gap"])
+    if v2:
+        try:
+            life["validate"](model)
+        except (KeyError, TypeError, IndexError, AttributeError) as exc:
+            raise ValueError("任务或回执字段无效，请保留原件并核对记录") from exc
 
 
 def parse_ref(value):
@@ -140,8 +151,8 @@ def add_context(task, args):
     task["contexts"].append(ctx)
 
 
-def new_id(kind):
-    return kind + "-" + uuid4().hex[:12]
+def new_id(kind, key):
+    return kind + "-" + digest(key)[:12]
 
 
 def observation(args, project):
@@ -149,23 +160,29 @@ def observation(args, project):
             "sourceBinding": common["source_binder"](project, project)(args.source)}
 
 
-def product_edit(model, args, project):
+def product_edit(model, args, project, proof):
     kind = args.command
     items = model[GROUP[kind]]
-    v = {"title": args.title, **observation(args, project)}
+    v = {"title": args.title, **observation(args, project), "proof": proof}
     if kind == "feature":
         v.update(environment=args.environment, role=args.role, baseline=args.baseline)
     if args.id:
         require(args.revision is not None, "更新前请读取该条目当前修订，并用 --revision 指定")
         item = by_id(items, args.id)
+        if 0 <= args.revision < len(item["versions"]):
+            saved = item["versions"][args.revision]
+            require(all(saved.get(k) == value for k, value in v.items())
+                    and (kind != "requirement" or args.feature is None or args.feature == saved["features"]),
+                    "产品修订冲突；请重读现有修订再合并")
+            return item, saved["revision"]
         require(args.revision == len(item["versions"]), "产品修订冲突；请重读现有修订再合并")
     else:
         require(args.revision is None, "创建新条目无需指定修订")
         matches = [] if args.new else [x for x in items if x["title"] == args.title]
         require(len(matches) <= 1, "同名条目有多个，请用 --id 选择：" + ", ".join(x["id"] for x in matches))
-        item = matches[0] if matches else None
+        item = matches[0] if matches else life["find"](items, new_id(kind, v))
         if item is None:
-            item = {"id": new_id(kind), "title": args.title, "versions": []}
+            item = {"id": new_id(kind, v), "title": args.title, "versions": []}
             items.append(item)
     previous = item["versions"][-1] if item["versions"] else {}
     if kind == "requirement":
@@ -181,31 +198,6 @@ def product_edit(model, args, project):
     item["versions"].append(v)
     item["title"] = args.title
     return item, v["revision"]
-
-
-def mutate(model, args, project):
-    if args.command in ("requirement", "feature"):
-        return product_edit(model, args, project)
-    if args.command == "open":
-        task = {"id": new_id("task"), "title": args.title, **observation(args, project),
-                "recordedAt": now(), "contexts": [], "results": []}
-        model["tasks"].append(task)
-        add_context(task, args)
-        return task, None
-    task = by_id(model["tasks"], args.task)
-    if args.command == "link":
-        require(args.baseline or args.requirement or args.feature, "请指定新关联的固定版本或当时的系统基线")
-        add_context(task, args)
-    else:
-        require(args.context is not None or len(task["contexts"]) <= 1,
-                "任务有多个历史上下文，请用 --context 指定本次结果实际采用的编号")
-        number = args.context if args.context is not None else (len(task["contexts"]) or None)
-        result = {"context": number, **observation(args, project)}
-        if args.gap is not None:
-            result["gap"] = args.gap
-        if not task["results"] or any(task["results"][-1].get(k) != v for k, v in result.items()):
-            task["results"].append({**result, "recordedAt": now()})
-    return task, None
 
 
 def task_resume(model, query):
@@ -230,9 +222,11 @@ def task_resume(model, query):
             for ref in ctx[group]:
                 linked[group].add(ref["id"])
                 versions[f'{ref["id"]}@{ref["revision"]}'] = at_version(model[group], ref)
+    if task.get("requirement"):
+        linked["requirements"].add(task["requirement"])
     current = {"requirements": {}, "features": {}}
     for item in model["requirements"]:
-        if item["id"] in linked["requirements"]:
+        if item["id"] in linked["requirements"] and item["versions"]:
             latest = item["versions"][-1]
             current["requirements"][item["id"]] = latest
             linked["features"].update(latest["features"])
@@ -241,6 +235,149 @@ def task_resume(model, query):
             scopes = {(v["environment"], v["role"]): v for v in item["versions"]}
             current["features"][item["id"]] = list(scopes.values())
     return {"id": task["id"], "task": task, "pinned": pinned, "current": current}
+
+
+def inspect_test_evidence(flow, task, rd, gate):
+    """Explain a paused round only. Never replace the full delivery check or clear its pause."""
+    dispatch = life["dispatcher"]()
+    try:
+        version = dispatch["previous_steps"](flow, task, rd, "test")
+    except (ValueError, OSError) as exc:
+        stages = "代码复审、联调及前置依据" if rd["integration"] == "required" else "代码复审及前置依据"
+        raise ValueError(f"{stages}待核对。{exc}") from exc
+    review = life["latest"](rd["reviews"], "test")
+    report = flow.verify(review, version, "test", task)
+    if rd.get("delivery"):
+        require(rd["delivery"]["sha256"] == digest([version, review]), "交付摘要不符，请按当前成果复验")
+
+    # The full receipt above binds all three claims. Check the observations and each
+    # milestone independently so a missing acceptance log cannot erase a valid test.
+    errors, results = [], {}
+    try:
+        dispatch["verify_bug_sources"](flow.project, report)
+    except (ValueError, OSError) as exc:
+        errors.append(f"测试{exc}")
+    try:
+        observations = {**review, "report": {**report, "milestones": []}}
+        dispatch["execution_checks"](flow, task, rd, observations)
+        if life["assessment"](report) and rd.get("delivery"):
+            results["testing"] = "已通过"
+        elif any(o["mode"] == "actual" and o["verdict"] == "fail" for o in report.get("observations", [])):
+            results["testing"] = "未通过"
+    except (ValueError, OSError) as exc:
+        errors.append(f"测试实测待复验。{exc}")
+    labels = {"deployment": "部署", "acceptance": "业务验收"}
+    for row in common["object_list"](report, "milestones"):
+        kind = row.get("kind")
+        require(kind in labels, "请核对本轮部署和业务验收原件是否逐项唯一")
+        label = labels.pop(kind)
+        try:
+            original = dispatch["original_record"](flow.project, row)
+            dispatch["milestone_proof"](task, rd, review, row, original)
+            results[kind] = "已通过" if row["verdict"] == "pass" else "未通过"
+        except (ValueError, OSError) as exc:
+            errors.append(f"{label}待复验。{exc}")
+    # A later successful reread cannot turn a transient failure into a positive result.
+    if errors or not rd.get("delivery"):
+        gate.update(results)
+    if errors:
+        raise ValueError("。".join(errors))
+
+
+def resume_gate(flow, info, history):
+    task = info["task"]
+    rd = life["delivered"](task)
+    keys = ("development", "testing", "deployment", "acceptance")
+    gate = {"status": "paused", "basis": "本次只核对当前依据，各项操作仍须核实有效授权"}
+    for key in keys:
+        gate[key] = history[key] if history[key] in ("未开始", "未执行", "未记录") else "待复验"
+    next_step = "先核对需求归属、当前目标和原件，补齐两项独立审核"
+    try:
+        obj = life["owner"](flow.model, task)
+        info["drafts"] = obj.get("drafts", [])
+        flow.rules(obj)
+        next_step = "请准备本轮范围、用例和方案"
+        require(rd, next_step)
+        gate.update(round=rd["round"], scope=rd["scope"])
+        next_step = "请按暂停原因核对本轮范围、用例、方案、本人决定和前置交付"
+        flow.execution(task, rd["round"])
+        prior_fix = task["dispatches"][rd["priorFix"]["request"]] if rd.get("priorFix") else {}
+        recheck = "请按暂停原因核对当前版本，补齐原件并复验后重新接续"
+        if rd.get("delivery"):
+            try:
+                flow.finish(task, rd["round"])
+            except (ValueError, OSError):
+                # finish() can itself stop on a revoked decision. Only diagnose the
+                # recorded evidence after confirming access is still current.
+                flow.execution(task, rd["round"])
+                next_step = recheck
+                life["dispatcher"]()["checked_candidate"](flow, task, rd)
+                gate["development"] = "已有实现"
+                inspect_test_evidence(flow, task, rd, gate)
+                raise
+            gate.update({key: history[key] for key in keys})
+        elif (task.get("batches") and task["batches"][-1]["status"] == "fixing"
+              and (rd.get("candidate") or "next" in prior_fix)):
+            next_step = "请核对修复批次和已写范围，补齐原件并复验，不能重复派发"
+            writer = life["dispatcher"]()["inspect_charged_fix"](flow, task, rd)
+            name = ("修复续单 " if "previous" in writer else "修复单 ") + writer["id"]
+            if writer["state"] == "failed":
+                if "previous" in writer:
+                    next_step = "保留现场，请本人决定后续处理范围"
+                    require(writer.get("executor"), name + " 未加载，本批不能自动重派")
+                    raise ValueError("已核实最新进展" if writer.get("written") else "最新进展尚待核实")
+                next_step = ("核实授权后按原批次接手，不能重复扣次" if writer.get("written")
+                             else "请用 stopped --progress 核实本单已写范围")
+                raise ValueError(name + " 已停止")
+            if writer["state"] == "delivering":
+                next_step = "请按原单核对收讫，收齐后独立复审和复测"
+                raise ValueError(name + " 等待收讫")
+            next_step = "请按原单核对实际执行者、最新交稿或停止进展，不能重复派发"
+            raise ValueError(name + " 尚未结清")
+        elif rd.get("candidate"):
+            next_step = recheck
+            dispatch = life["dispatcher"]()
+            dispatch["checked_candidate"](flow, task, rd)
+            gate["development"] = "已有实现"
+            last = rd["reviews"][-1]["stage"]
+            if last == "test":
+                inspect_test_evidence(flow, task, rd, gate)
+            elif last in life["CHECKS"]:
+                # Reuse the next dispatch's evidence chain. A real failure keeps
+                # its own diagnosis once all supporting records check out.
+                order = dispatch["check_order"](rd)
+                require(last in order, "请核对当前联调阶段与本轮授权")
+                if life["failed_check"](rd):
+                    version = dispatch["previous_steps"](flow, task, rd, last)
+                    dispatch["verified_step"](flow, task, rd, last, version)
+                else:
+                    dispatch["previous_steps"](flow, task, rd, order[order.index(last) + 1])
+        elif rd.get("priorFix"):
+            next_step = f'请核实原修复单 {rd["priorFix"]["request"]} 的终态、进展原件和已用批次，不能重复派发'
+            life["dispatcher"]()["verify_takeover"](flow, task, rd)
+        elif rd.get("split"):
+            next_step = "请逐端核对原单、原件与文件内容，再由指定开发者汇总"
+            dispatch = life["dispatcher"]()
+            for row in dispatch["split_requests"](task, rd).values():
+                if row["state"] == "done":
+                    report = dispatch["part_report"](task, rd, row, flow)
+                    dispatch["code_files"](flow.project, report, rd, part=row["part"])
+            gate["development"] = history["development"]
+        next_step = history["next"]
+        require(history["status"] != "blocked", next_step)
+        gate.update(status="verified", next=history["next"])
+        if gate["deployment"] == "未通过" or gate["acceptance"] == "未通过":
+            gate["next"] = "核对未通过项及原始记录，请本人确认后续处理范围"
+    except (ValueError, OSError) as exc:
+        gate.update(reason=str(exc), next=next_step)
+    interrupted = life["dispatcher"]()["interrupted_fix"](task)
+    if interrupted and "previous" in interrupted:
+        reason = f'修复续单 {interrupted["id"]} 已停止，本批已接手一次，不能自动重派'
+        if gate.get("reason"):
+            reason += "。" + gate["reason"]
+        progress = "保留本单进展" if interrupted.get("written") else "先用 stopped --progress 核实本单已写范围"
+        gate.update(status="paused", reason=reason, next=progress + "，请本人决定后续处理范围")
+    return gate
 
 
 def check_projection(page, model):
@@ -254,6 +391,269 @@ def check_projection(page, model):
             "全景图与模型不一致；" + recovery)
 
 
+def _may_rebind(node, name):
+    """Check visible writes without executing code or assuming a branch runs."""
+    if isinstance(node, ast.Name):
+        return node.id == name and isinstance(node.ctx, (ast.Store, ast.Del))
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return any(alias.name == "*" or (alias.asname or alias.name.split(".")[0]) == name
+                   for alias in node.names)
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        if node.name == name:
+            return True
+        # Defaults, decorators and bases are evaluated in the enclosing scope.
+        for field, value in ast.iter_fields(node):
+            if field == "body":
+                continue
+            children = value if isinstance(value, list) else (value,)
+            if any(_may_rebind(child, name) for child in children if isinstance(child, ast.AST)):
+                return True
+        # Local assignments alone do not replace a module binding.
+        return any(isinstance(child, ast.Global) and name in child.names
+                   for child in ast.walk(node))
+    if isinstance(node, ast.Lambda):
+        return _may_rebind(node.args, name)
+    if isinstance(node, ast.comprehension):
+        # Comprehension targets are local, but assignment expressions can escape.
+        return (_may_rebind(node.iter, name)
+                or any(_may_rebind(test, name) for test in node.ifs))
+    if isinstance(node, ast.ExceptHandler) and node.name == name:
+        return True
+    if isinstance(node, ast.AnnAssign) and node.value is None and isinstance(node.target, ast.Name):
+        return _may_rebind(node.annotation, name)
+    if sys.version_info >= (3, 10) and isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name == name:
+        return True
+    if sys.version_info >= (3, 10) and isinstance(node, ast.MatchMapping) and node.rest == name:
+        return True
+    return any(_may_rebind(child, name) for child in ast.iter_child_nodes(node))
+
+
+def literal_fact(path, text, line, quote, detail):
+    """Only claim a directly observable literal. Never infer a runtime result from text."""
+    reason = "补录事实无法由此代码原文核实，请提供同版实测断言，拟议规则保留草案"
+    require(path.suffix.lower() == ".py", reason)
+    try:
+        tree = ast.parse(text)
+        compile(tree, str(path), "exec")
+    except (SyntaxError, ValueError, RecursionError) as exc:
+        raise ValueError(reason) from exc
+    for index, statement in enumerate(tree.body):
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)) and not statement.decorator_list:
+            if len(statement.body) != 1 or not isinstance(statement.body[0], ast.Return):
+                continue
+            name = statement.name
+            statement = statement.body[0]
+        elif (isinstance(statement, ast.Assign) and len(statement.targets) == 1
+              and isinstance(statement.targets[0], ast.Name)):
+            name = statement.targets[0].id
+        else:
+            continue
+        if (statement.lineno == statement.end_lineno == line and ast.get_source_segment(text, statement) == quote
+                and isinstance(statement.value, ast.Constant) and isinstance(statement.value.value, str)
+                and detail in (quote, statement.value.value)):
+            try:
+                require(not any(_may_rebind(later, name) for later in tree.body[index + 1:]), reason)
+            except RecursionError as exc:
+                raise ValueError(reason) from exc
+            return
+    raise ValueError(reason)
+
+
+def fact(flow, args):
+    path, sep, line = args.proof.rpartition(":")
+    require(sep and line.isdecimal() and int(line) > 0, "补录依据应为项目内源码文件:行号")
+    reader, evidence = common["source_tools"]()
+    bound = life["source"](flow.project, path)
+    if path.endswith(".json"):
+        result = evidence["check"](SimpleNamespace(project=flow.project, receipt=path), flow.project.resolve())
+        require(result["execution"] == "succeeded" and result["freshness"] == "current",
+                "测试记录已失效，请回读当前版本")
+        assertion = common["parse_json"](args.quote)
+        life["text_fields"](assertion, "environment", "version", "input", "expected", "actual")
+        checks = run_path(str(HERE / "atlas_assertion.py"))
+        checks["check_real"](assertion)
+        require(not checks["transport_only"](assertion["actual"]), "仅有执行或请求结果，不能补录业务事实")
+        require(assertion["actual"] == assertion["expected"] == args.detail, "实测断言须与本次补录事实相符")
+        if args.command == "feature":
+            require(assertion["environment"] == args.environment and assertion["version"] == args.baseline
+                    and assertion.get("role", args.role) == args.role, "实测断言与补录环境、版本或角色不符")
+        path += evidence["OUTPUT_SUFFIX"]
+        bound = {**life["source"](flow.project, path), "receipt": bound}
+    source_path = reader["local_path"](flow.project.resolve(), path)
+    raw = source_path.read_bytes()
+    require(life["sha256"](raw).hexdigest() == bound["sourceBinding"]["sha256"], "读取期间补录依据发生变化")
+    text = raw.decode("utf-8-sig")
+    lines = text.splitlines()
+    require(int(line) <= len(lines) and args.quote.strip() and args.quote.strip() == lines[int(line)-1].strip(),
+            "补录依据与当前源码不符，拟议变更请保留在任务草案")
+    if "receipt" in bound:
+        life["fresh"](flow.project, bound["receipt"])
+        receipt = common["read_json"](reader["local_path"](flow.project.resolve(), bound["receipt"]["source"]))
+        require(receipt["log"]["sha256"] == bound["sourceBinding"]["sha256"], "读取期间实测日志已变化")
+    else:
+        literal_fact(source_path, text, int(line), args.quote.strip(), args.detail)
+    proof = {**bound, "line": int(line), "quote": args.quote}
+    item, revision = product_edit(flow.model, args, flow.project, proof)
+    content = {k: v for k, v in item["versions"][revision-1].items() if k != "recordedAt"}
+    label = "业务功能" if args.command == "feature" else "需求条款"
+    hint = f'{label} 第{revision}版 {life["display"](args.detail)} {life["display"](path)} 第{line}行'
+    receipt = flow.decision("fact", item, str(revision), 0, content, hint, {"sha256": digest(content)})
+    return {"kind": args.command, "id": item["id"], "revision": revision, "receipt": receipt, "proof": proof,
+            "latestRevision": len(item["versions"])}
+
+
+def assignment(flow, args):
+    model = flow.model
+    command = args.command
+    if command == "register":
+        observed = {"title": args.title, **observation(args, flow.project)}
+        key = args.key or new_id("requirement", observed)
+        item_id(key)
+        obj = {"id": key, "title": args.title, "versions": [], "drafts": [], "references": []}
+        receipt = flow.decision(command, obj, "0", 0, observed, "待审草案 " + life["display"](args.source),
+                                {"sha256": digest(observed)})
+        earlier = life["find"](model["requirements"], key)
+        if not earlier:
+            require(not life["find"](model["tasks"], key), "标识与现有任务冲突")
+            obj["origin"] = {**observed, "recordedAt": now()}
+            model["requirements"].append(obj)
+        else:
+            require(all(earlier.get("origin", {}).get(k) == v for k, v in observed.items()), "需求已存在，请用原标识补充")
+        return {"id": key, "kind": "requirement", "receipt": receipt}
+    if command == "link":
+        task = by_id(model["tasks"], args.task)
+        require(args.baseline or args.requirement or args.feature or args.new_requirement,
+                "请指定新关联的固定版本或当时的系统基线")
+        observed = {}
+    else:
+        observed = {"title": args.title, **observation(args, flow.project)}
+        task = {"id": args.key or new_id("task", [observed, args.requirement, args.new_requirement]),
+                **observed, "recordedAt": now(), "contexts": [], "results": []}
+        item_id(task["id"])
+        require(not life["find"](model["requirements"], task["id"]), "标识与现有需求冲突")
+    prior = life["owner"](model, task)
+    choice = args.requirement or []
+    require(len(choice) <= 1 and not (choice and args.new_requirement), "请确认单一需求归属")
+    owner = None
+    base = 0
+    if args.new_requirement:
+        key = new_id("requirement", [task["id"], args.new_requirement])
+        owner = life["find"](model["requirements"], key)
+        if not owner:
+            owner = {"id": key, "title": args.new_requirement, "versions": [], "drafts": [], "references": []}
+            model["requirements"].append(owner)
+    elif choice:
+        key, sep, raw = choice[0].rpartition("@")
+        require(sep and raw.isdecimal(), "请指定已核对的需求标识@正式修订，尚无正式版用 @0")
+        owner = by_id(model["requirements"], key)
+        base = int(raw)
+        require(base == len(owner["versions"]), "需求修订冲突，请核对当前版本")
+    elif prior is not task:
+        owner = prior
+        base = len(owner["versions"])
+    if prior is not task:
+        require(prior is owner, "已关联任务不能脱离或改换原需求，请按范围另行拆分")
+    params = {**observed, "requirement": owner["id"] if owner else None, "base": base,
+              "new": args.new_requirement, "baseline": args.baseline, "features": args.feature}
+    hint = ("新建" if args.new_requirement else "补充") + (life["display"](owner["title"]) + " " + owner["id"]
+            + " 正式版" + str(base)) if owner else "独立任务"
+    receipt = flow.decision(command, task, str(base), 0, params, hint, {"sha256": digest(params)})
+    if command == "link" and receipt["id"] in flow.replayed:
+        return {"id": task["id"], "kind": "task", "context": receipt.get("context"),
+                "requirement": params["requirement"], "receipt": receipt}
+    if command == "link":
+        life["protect_round"](task, flow.project)
+    if command == "open":
+        earlier = life["find"](model["tasks"], task["id"])
+        if earlier:
+            require(all(r["id"] == receipt["id"] for r in model["receipts"]
+                        if r["action"] == "open" and r["object"] == task["id"]),
+                    "相同任务的初始登记内容冲突，变更依据请用 link")
+            require(all(earlier.get(k) == v for k, v in observed.items()) and earlier.get("requirement") == params["requirement"],
+                    "任务已有不同来源或归属，请查重")
+            return {"id": earlier["id"], "kind": "task", "context": len(earlier["contexts"]) or None,
+                    "requirement": params["requirement"], "receipt": receipt}
+        model["tasks"].append(task)
+    if command == "link" and owner and prior is task:
+        refs = [r["id"] for r in model["receipts"] if r["object"] == task["id"] and r["action"] == "task"]
+        owner.setdefault("references", []).append({"task": task["id"], "context": len(task["contexts"]),
+                                                    "receipts": refs, "adopted": base, "decision": receipt["id"]})
+    task["requirement"] = params["requirement"]
+    if base == 0:
+        args = deepcopy(args)
+        args.requirement = None
+    add_context(task, args)
+    if command == "link":
+        receipt["context"] = len(task["contexts"]) or None
+    return {"id": task["id"], "kind": "task", "context": len(task["contexts"]) or None,
+            "requirement": params["requirement"], "receipt": receipt}
+
+
+def mutate(flow, args):
+    if args.command == "upgrade":
+        existing = next((r for r in flow.model["receipts"] if r["action"] == "upgrade"), None)
+        if existing:
+            return {"id": "tasks", "kind": "project", "receipt": existing}
+        original = {k: v for k, v in flow.model.items() if k != "receipts"}
+        original["schema"] = LEGACY
+        version = str(original["revision"])
+        proof = {"sha256": digest(original)}
+        receipt = flow.decision("upgrade", {"id": "project", "title": "保留原版本和历史"}, version, 0,
+                                proof, "当前项目修订" + version, proof)
+        return {"id": "tasks", "kind": "project", "receipt": receipt}
+    if args.command in ("requirement", "feature"):
+        return fact(flow, args)
+    if args.command in ("open", "register", "link"):
+        return assignment(flow, args)
+    if args.command == "result":
+        task = by_id(flow.model["tasks"], args.task)
+        require(args.context is not None or len(task["contexts"]) <= 1,
+                "任务有多个历史上下文，请用 --context 指定本次结果实际采用的编号")
+        number = args.context if args.context is not None else (len(task["contexts"]) or None)
+        result = {"context": number, **observation(args, flow.project)}
+        if args.gap is not None:
+            result["gap"] = args.gap
+        if not any({k: v for k, v in row.items() if k != "recordedAt"} == result for row in task["results"]):
+            task["results"].append({**result, "recordedAt": now()})
+        return {"id": task["id"], "kind": "task", "context": number}
+    return life["mutate"](flow, args)
+
+
+def read_model(model_path, page_path, repair=False):
+    if model_path.exists():
+        model = common["read_json"](model_path)
+        validate(model)
+        if not repair:
+            check_projection(page_path, model)
+        return model
+    require(not page_path.exists(), f"图页缺少配对模型；请从备份恢复 {model_path} 后运行 check")
+    return {"schema": SCHEMA, "revision": 0, "tasks": [], "requirements": [], "features": [], "receipts": []}
+
+
+def preview_candidates(model):
+    return {group: [{"id": x["id"], "title": x["title"],
+                     "source": x.get("source") or (x["versions"][-1]["source"] if x.get("versions")
+                                                  else x.get("origin", {}).get("source")),
+                     "revision": len(x.get("versions", []))}
+                    for x in model[group]] for group in ("requirements", "tasks")}
+
+
+def publish_creation(model_path, page_path, data, page):
+    """Commit a create instruction last. Never infer a missed handoff from a stale page."""
+    original = model_path.read_bytes()
+    common["atomic"](page_path, page)
+    try:
+        common["atomic"](model_path, data)
+    except BaseException:
+        # Still holding the writer lock, and no instruction has left execute().
+        # A failed write may already have replaced the file. Undo only our own
+        # exact bytes. repair can always rebuild the page from the surviving model.
+        common["safe_pair"](model_path.parent)
+        if model_path.read_bytes() == data:
+            common["atomic"](model_path, original)
+        raise
+
+
 def execute(args):
     project = Path(args.project).absolute()
     require(project.is_dir(), "项目目录不存在")
@@ -261,65 +661,96 @@ def execute(args):
     model_path, page_path = common["safe_pair"](card)
     paths = {"model": str(model_path), "handbook": str(page_path)}
     if args.command in ("resume", "check"):
-        if not model_path.exists():
-            require(not page_path.exists(), f"图页缺少配对模型；请从备份恢复 {model_path} 后运行 check")
+        model = read_model(model_path, page_path)
+        if not model["revision"]:
             require(args.command == "resume" and not args.task,
                     "未找到项目任务，可查旧卡 .requirements/{active,archive}/ 或项目阅读器")
             return {"candidates": []}
-        model = common["read_json"](model_path)
-        validate(model)
-        check_projection(page_path, model)
         info = task_resume(model, args.task) if args.command == "resume" else {}
         if "id" in info:
             paths["handbook"] += "#task-" + info["id"]
+            if model["schema"] == SCHEMA:
+                history = {"basis": "离线历史记录，仅供追溯。当前依据请查看 gate", **summary(model, info["task"])}
+                gate = resume_gate(life["Workflow"](model, project, host()), info, history)
+                if history["status"] == "delivered" and history["round"]:
+                    history["next"] = "历史交付仅供追溯，当前接续请查看 gate.next"
+                info = {"gate": gate, "status": history, **info}
         return {**info, **paths, "projectRevision": model["revision"]}
-    if args.command in ("open", "requirement", "feature"):
+    preview = getattr(args, "preview", False)
+    if hasattr(args, "data") and isinstance(args.data, str):
+        args.data = common["parse_json"](sys.stdin.read() if args.data == "-" else args.data)
+    if hasattr(args, "round") and args.round is not None:
+        require(args.round > 0, "请指定正整数交付轮次")
+    if args.command in ("feature", "requirement"):
+        require(args.proof and args.quote, "禁止无任务直写正式说明；请走 draft，补录既有事实须有本人决定和 --proof、--quote")
+    def apply(model):
+        if model["schema"] == LEGACY:
+            require(args.command in ("upgrade", "open", "register", "link", "feature", "requirement"),
+                    "旧版记录保持只读，请先用 upgrade --preview 核对保存新版的范围")
+        if args.command == "upgrade":
+            require(model["schema"] == LEGACY or any(r["action"] == "upgrade" for r in model["receipts"]),
+                    "已是项目全景新版")
+        model["schema"] = SCHEMA
+        model.setdefault("receipts", [])
+        flow = life["Workflow"](model, project, host(), preview)
+        if not preview and args.command not in ("open", "register", "link", "feature", "requirement", "dispatch"):
+            flow.host["main_thread"](project)
+        try:
+            info = mutate(flow, args)
+        except (KeyError, IndexError, TypeError, AttributeError, StopIteration) as exc:
+            raise ValueError("缺少有效的当前版本或原始记录，请核对登记、回执和阶段：" + str(exc)) from exc
+        return info, flow.sentences
+
+    if preview:
+        model = read_model(model_path, page_path)
+        candidates = preview_candidates(model)
+        info, prompts = apply(model)
+        info.pop("receipt", None)
+        info.pop("receipts", None)
+        if args.command == "dispatch":
+            info["effect"] = "preview"
+        return {"preview": True, "decisions": prompts, "selected": info, "candidates": candidates,
+                "projectRevision": model["revision"]}
+    if not card.is_dir():
+        require(args.command in ("open", "register", "requirement", "feature"), "尚未建立项目全景图，请先确认归属")
+        initial = read_model(model_path, page_path)
+        apply(initial)
+        initial["revision"] = 1
+        validate(initial)
         card.mkdir(parents=True, exist_ok=True)
     with common["writer_lock"](card):
         common["safe_pair"](card)
-        exists = model_path.exists()
-        if exists:
-            model = common["read_json"](model_path)
-            validate(model)
-            if args.command == "repair":
-                require(args.revision == model["revision"], "项目修订冲突")
-                common["atomic"](page_path, view()["render"](model).encode())
-                return {**paths, "projectRevision": model["revision"]}
-            check_projection(page_path, model)
-        else:
-            require(args.command in ("open", "requirement", "feature"), "尚未建立项目全景图")
+        model = read_model(model_path, page_path, args.command == "repair")
+        if args.command == "repair":
+            require(model["revision"] > 0 and args.revision == model["revision"], "项目修订冲突")
+            common["atomic"](page_path, view()["render"](model).encode())
+            return {**paths, "projectRevision": model["revision"]}
+        first_write = not model["revision"]
+        if first_write:
             require(not any(p.name != ".panorama-write.lock" for p in card.iterdir()), "全景目录已有其他文件，保留原件")
-            model = {"schema": SCHEMA, "revision": 0, "tasks": [], "requirements": [], "features": []}
-        previous = common["canonical"](model)
-        item, observed = mutate(model, args, project)
-        if common["canonical"](model) != previous:
+        before = common["canonical"](model)
+        info, _ = apply(model)
+        if common["canonical"](model) != before:
             model["revision"] += 1
             validate(model)
             page = view()["render"](model).encode()
-            data = (json.dumps(model, ensure_ascii=False, indent=2) + "\n").encode()
-            # JSON commits the change. A stopped process can regenerate either interrupted page from it.
-            if exists:
-                old_page = page_path.read_bytes()
-                common["atomic"](page_path, page)
-                try:
-                    common["atomic"](model_path, data)
-                except BaseException:
-                    common["atomic"](page_path, old_page)
-                    raise
+            data = (json.dumps(model, ensure_ascii=False, separators=(",\n", ": ")) + "\n").encode()
+            # The JSON and its authorization receipts commit together. repair always projects that exact revision.
+            common["safe_pair"](card)
+            if info.get("effect") == "create":
+                publish_creation(model_path, page_path, data, page)
+            elif first_write:
+                require(not any(p.name != ".panorama-write.lock" for p in card.iterdir()), "全景目录已有其他文件，保留原件")
+                common["atomic"](model_path, data, create_only=True)
+                common["atomic"](page_path, page, create_only=True)
             else:
                 common["atomic"](model_path, data)
                 common["atomic"](page_path, page)
-        kind = args.command if args.command in ("requirement", "feature") else "task"
-        paths["handbook"] += "#" + kind + "-" + item["id"]
-        info = {"id": item["id"], "projectRevision": model["revision"]}
-        if observed is not None:
-            paths["handbook"] += "@v" + str(observed)
-            info.update(revision=observed, latestRevision=len(item["versions"]))
-        elif args.command == "result":
-            info["context"] = item["results"][-1]["context"]
-        else:
-            info["context"] = len(item["contexts"]) or None
-        return {**info, **paths}
+        kind = info.pop("kind")
+        paths["handbook"] += "#tasks" if kind == "project" else "#" + kind + "-" + info["id"]
+        if info.get("latestRevision"):
+            paths["handbook"] += "@v" + str(info["revision"])
+        return {**info, **paths, "projectRevision": model["revision"]}
 
 
 def cli():
@@ -327,18 +758,25 @@ def cli():
     parser.add_argument("--project", type=Path, default=Path.cwd(), help="项目根目录；本地来源相对于这里")
     cmds = parser.add_subparsers(dest="command", required=True)
     for name, usage in (("open", "新开任务卡"), ("resume", "按标识/标题接手；省略条件则列出候选"),
-                        ("requirement", "记录已确认的产品需求修订"), ("feature", "记录指定范围内的功能观察"),
+                        ("requirement", "有据补录现行需求"), ("feature", "有据补录现行功能"),
+                        ("register", "仅登记待审需求卡，尚未拆分任务"),
                         ("link", "为任务固定当时使用的版本和基线"), ("result", "把结果、证据和遗留关联到当时的上下文"),
                         ("check", "核对 JSON、引用和人读图页"), ("repair", "用指定版次的 JSON 重新生成图页")):
         p = cmds.add_parser(name, help=usage, description=usage)
         if name in ("resume", "link", "result"):
             p.add_argument("task", nargs="?" if name == "resume" else None)
-        if name in ("open", "requirement", "feature"):
+        if name in ("open", "register", "requirement", "feature", "link"):
+            p.add_argument("--preview", action="store_true", help="只读列出候选、范围、确认句")
+        if name in ("open", "register", "requirement", "feature"):
             p.add_argument("--title", required=True)
-        if name in ("open", "requirement", "feature", "result"):
+        if name in ("open", "register"):
+            p.add_argument("--key", help="明确的业务标识；默认按所选来源和对象生成")
+        if name in ("open", "register", "requirement", "feature", "result"):
             p.add_argument("--source", required=True, help="原话、外部地址或项目根相对文件")
-            p.add_argument("--detail", required=name != "open", help="任务原话、采用的需求条款、实测观察或结果")
+            p.add_argument("--detail", required=name not in ("open", "register"), help="任务原话、采用的需求条款、实测观察或结果")
         if name in ("requirement", "feature"):
+            p.add_argument("--proof", help="既有实现或测试断言的相对路径:行号")
+            p.add_argument("--quote", help="当前原件上该行的准确引文")
             identity = p.add_mutually_exclusive_group()
             identity.add_argument("--id", help="已有产品条目标识；新建时由工具生成")
             identity.add_argument("--new", action="store_true", help="明确创建一个独立的同名产品条目")
@@ -351,6 +789,7 @@ def cli():
             for flag in ("environment", "role", "baseline"):
                 p.add_argument("--" + flag, required=True)
         if name in ("open", "link"):
+            p.add_argument("--new-requirement", help="人工确认同时新建的需求名称")
             for flag in ("requirement", "feature"):
                 p.add_argument("--" + flag, action="append", help="可重复：固定的标识@修订；省略沿用上一上下文")
             p.add_argument("--baseline", action="append", help="当时的仓库/提交、部署/环境或未知范围，可重复")
@@ -359,6 +798,45 @@ def cli():
             p.add_argument("--gap", help="待验证的范围、未决的问题或下一步")
         if name == "repair":
             p.add_argument("--revision", required=True, type=int)
+    p = cmds.add_parser("upgrade", help="获准后将项目全景保存在新版结构")
+    p.add_argument("--preview", action="store_true")
+    for name, usage in (("draft", "修订需求或独立目标草案"), ("prepare", "启动经审目标的新交付轮次"),
+                        ("dispatch", "查重、核权并登记原生委派与收讫"), ("approve", "核对人工②或③"),
+                        ("revise", "退回用例或方案，重新委派"), ("archive", "核对人工④并按对象归档"),
+                        ("defer", "保留承诺和接续条件，明确延期"), ("reopen", "按新范围恢复延期任务"),
+                        ("budget", "核对本人调整的自动修复上限"), ("minor", "记录已授权的局部改字与自检")):
+        p = cmds.add_parser(name, help=usage, description=usage)
+        p.add_argument("task", help="任务标识；草案、设计及整项操作也可使用需求标识")
+        if name in ("prepare", "dispatch", "approve", "revise", "archive", "defer", "reopen"):
+            p.add_argument("--round", type=int, required=name != "archive", help="交付轮次，与修复批次分开")
+        if name in ("approve", "archive", "defer", "reopen", "budget", "minor", "dispatch"):
+            p.add_argument("--preview", action="store_true", help="只读查看本轮授权句")
+        if name in ("draft", "archive"):
+            p.add_argument("--revision", type=int, required=name == "draft", help="当前目标草案修订，首次为 0")
+        if name in ("draft", "prepare", "dispatch", "minor"):
+            p.add_argument("--data", required=name != "dispatch", help="结构化 JSON，- 表示标准输入")
+        if name == "dispatch":
+            p.add_argument("stage", choices=list(life["ROLES"]))
+            p.add_argument("--request", required=True, help="本任务内唯一的原请求标识")
+            p.add_argument("--action", required=True, choices=("open", "proxy-open", "created", "receipt", "ack", "inspect",
+                           "unknown", "uncreated", "proxy", "stopped", "retry", "summarize"))
+            for key in ("owner", "owner-role", "thread", "previous", "progress"):
+                p.add_argument("--" + key)
+            p.add_argument("--by", choices=("owner", "main"), default="main")
+            p.add_argument("--bug", action="append", help="本批缺陷，可重复")
+        if name == "budget":
+            p.add_argument("--limit", type=int, required=True)
+        if name == "defer":
+            p.add_argument("--reason", required=True)
+            p.add_argument("--next", required=True)
+        if name == "approve":
+            p.add_argument("kind", choices=("cases", "start", "both"))
+        if name == "revise":
+            p.add_argument("kind", choices=("cases", "plan"))
+            p.add_argument("--generation", type=int, default=1, help="退回的原稿次，省略只对应首稿")
+        if name == "archive":
+            p.add_argument("kind", choices=("prd", "ui", "task", "requirement"))
+            p.add_argument("--when-passed", action="store_true", help="预先确认本轮按已审用例全部实测通过后归档")
     return parser
 
 

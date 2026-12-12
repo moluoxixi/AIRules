@@ -70,11 +70,21 @@ export async function verifyHost(
   userHome = os.homedir(),
   role = DEFAULT_ROLE,
 ): Promise<boolean> {
+  return verifyHostStatus(host, moluoHome, userHome, role) !== 'failed'
+}
+
+/** An absent host is optional, but cannot be reported as a verified projection. */
+export function verifyHostStatus(
+  host: string,
+  moluoHome: string,
+  userHome: string,
+  role: string,
+): 'passed' | 'failed' | 'skipped' {
   console.log(`\n--- 正在验证宿主: ${host} ---`)
 
   const config = findHostConfig(host)
   if (!config)
-    return false
+    return 'failed'
 
   const { hostHome, skillsDirName, excludedSkills, projectSkills, mcpHome, mcp } = resolveHostPaths(config, userHome)
   const resolvedHostHome = path.resolve(hostHome)
@@ -85,8 +95,8 @@ export async function verifyHost(
     && (mcp.requireHostHome !== true || hasHostHome),
   )
   if (!hasHostHome && !hasMcpHome) {
-    console.warn(`[SKIP] 宿主目录不存在: ${resolvedHostHome}`)
-    return true
+    console.warn(`[SKIP] 宿主目录不存在，跳过宿主投影校验: ${host} (${resolvedHostHome})`)
+    return 'skipped'
   }
   let skillsValid = true
   if (projectSkills && hasHostHome) {
@@ -114,7 +124,7 @@ export async function verifyHost(
       commandsValid = false
     }
   }
-  return skillsValid && mcpValid && commandsValid
+  return skillsValid && mcpValid && commandsValid ? 'passed' : 'failed'
 }
 
 function verifyProjectedMcp(

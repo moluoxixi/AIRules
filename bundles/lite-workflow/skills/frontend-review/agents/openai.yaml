@@ -1,0 +1,6 @@
+interface:
+  display_name: LW 前端专项检查
+  short_description: 只读检查界面状态、请求契约、异步恢复和前端联调证据
+  default_prompt: 用 $frontend-review 核对当前前端候选与接口约定，列出差异和依据。
+policy:
+  allow_implicit_invocation: false

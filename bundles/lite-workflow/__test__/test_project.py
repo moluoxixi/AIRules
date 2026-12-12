@@ -8,9 +8,24 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "skills/requirement-flow/scripts/project.py"
+
+
+# Only this test process substitutes the host. The installed script has no test switch.
+RUN = r"""
+from runpy import run_path
+from hashlib import sha256
+from pathlib import Path
+import sys
+tools = run_path(sys.argv[1])
+def decide(project, sentence, *, previous=None):
+    return {"thread":"main", "turn":"turn", "item":"item", "sha256":sha256(sentence.encode()).hexdigest()}
+tools["host"]().update(main_thread=lambda project: "main", require_decision=decide)
+raise SystemExit(tools["main"](sys.argv[2:]))
+"""
 
 
 class ProjectTests(unittest.TestCase):
@@ -21,7 +36,13 @@ class ProjectTests(unittest.TestCase):
         self.card = self.root / ".requirements/panorama"
 
     def cmd(self, *args, error=None):
-        run = subprocess.run([sys.executable, "-B", str(SCRIPT), "--project", str(self.root), *args],
+        if args[0] in ("requirement", "feature") and "--proof" not in args:
+            detail = args[args.index("--detail") + 1]
+            quote = "observed = " + repr(detail)
+            path = "checked-" + sha256(quote.encode()).hexdigest()[:12] + ".py"
+            (self.root / path).write_text(quote, encoding="utf8")
+            args = (*args, "--proof", path + ":1", "--quote", quote)
+        run = subprocess.run([sys.executable, "-B", "-c", RUN, str(SCRIPT), "--project", str(self.root), *args],
                              text=True, encoding="utf8", capture_output=True)
         if error:
             self.assertEqual(run.returncode, 1, run.stdout)
@@ -32,6 +53,137 @@ class ProjectTests(unittest.TestCase):
 
     def model(self):
         return json.loads((self.card / "model.json").read_text(encoding="utf8"))
+
+    def interrupt_first_write(self, args, checkpoint):
+        injection = r"""
+import os
+original_fsync = os.fsync
+sync_count = 0
+
+def interrupted_fsync(fd):
+    global sync_count
+    original_fsync(fd)
+    sync_count += 1
+    if sync_count == CHECKPOINT:
+        os._exit(86)
+
+os.fsync = interrupted_fsync
+"""
+        marker = 'raise SystemExit(tools["main"](sys.argv[2:]))'
+        self.assertEqual(RUN.count(marker), 1)
+        script = RUN.replace(
+            marker,
+            injection.replace("CHECKPOINT", str(checkpoint)) + "\n" + marker,
+        )
+        run = subprocess.run(
+            [sys.executable, "-B", "-c", script, str(SCRIPT),
+             "--project", str(self.root), *args],
+            capture_output=True, timeout=30,
+        )
+        self.assertEqual(run.returncode, 86, (run.stdout, run.stderr))
+
+    def test_first_model_process_death_can_retry_original_open(self):
+        args = ("open", "--title", "首次建卡中断", "--source", "本次对话")
+        self.interrupt_first_write(args, 1)
+        self.assertTrue(self.card.is_dir())
+        self.assertEqual(list(self.card.iterdir()), [])
+        staged = list(self.card.parent.glob(".panorama-*"))
+        self.assertEqual(len(staged), 1)
+        original = staged[0].read_bytes()
+        self.assertEqual(json.loads(original)["revision"], 1)
+
+        created = self.cmd(*args)
+        self.assertEqual(created["projectRevision"], 1)
+        self.assertEqual(self.cmd(*args), created)
+        self.assertEqual(self.cmd("check")["projectRevision"], 1)
+        model = self.model()
+        self.assertEqual([task["id"] for task in model["tasks"]], [created["id"]])
+        self.assertEqual(len(model["receipts"]), 1)
+        self.assertEqual(staged[0].read_bytes(), original)
+        self.assertEqual(
+            {path.name for path in self.card.iterdir()},
+            {"model.json", "handbook.html"},
+        )
+
+    def test_first_page_process_death_repairs_committed_model(self):
+        args = ("open", "--title", "首次图页中断", "--source", "本次对话")
+        self.interrupt_first_write(args, 2)
+        model_path = self.card / "model.json"
+        original = model_path.read_bytes()
+        model = json.loads(original)
+        self.assertEqual(model["revision"], 1)
+        self.assertEqual(len(model["tasks"]), 1)
+        self.assertEqual(len(model["receipts"]), 1)
+        self.assertFalse((self.card / "handbook.html").exists())
+        self.assertEqual(
+            {path.name for path in self.card.iterdir()},
+            {"model.json"},
+        )
+
+        self.cmd(*args, error="repair")
+        self.assertEqual(model_path.read_bytes(), original)
+        self.assertEqual(self.cmd("repair", "--revision", "1")["projectRevision"], 1)
+        recovered = self.cmd(*args)
+        self.assertEqual(recovered["id"], model["tasks"][0]["id"])
+        self.assertEqual(recovered["projectRevision"], 1)
+        self.assertEqual(model_path.read_bytes(), original)
+        self.assertEqual(self.cmd("check")["projectRevision"], 1)
+
+    def test_first_write_preserves_unproven_directory_contents(self):
+        self.card.mkdir(parents=True)
+        for name in (".panorama-unknown", "user.txt"):
+            with self.subTest(name=name):
+                path = self.card / name
+                path.write_bytes(b"existing user content")
+                self.cmd("open", "--title", "拒绝接管", "--source", "本次对话",
+                         error="全景目录已有其他文件")
+                self.assertEqual(path.read_bytes(), b"existing user content")
+                self.assertEqual(list(self.card.iterdir()), [path])
+                path.unlink()
+
+    def test_first_publication_never_replaces_existing_destination(self):
+        self.card.mkdir(parents=True)
+        atomic = run_path(str(SCRIPT))["common"]["atomic"]
+        for name in ("model.json", "handbook.html"):
+            with self.subTest(name=name):
+                path = self.card / name
+                path.write_bytes(b"existing user content")
+                with self.assertRaises(FileExistsError):
+                    atomic(path, b"candidate", create_only=True)
+                self.assertEqual(path.read_bytes(), b"existing user content")
+        self.assertEqual(list(self.card.parent.glob(".panorama-*")), [])
+
+    def test_current_execution_receipt_does_not_make_simulation_or_http_a_business_fact(self):
+        samples = [({"environment": "mock"}, "模拟"), ({"environment": "本地模拟"}, "模拟"),
+                   ({"environment": "Stub API"}, "模拟"), ({"mode": "mock"}, "模拟"),
+                   ({"environment": "测试桩"}, "模拟"), ({"environment": "隔离环境-桩服务"}, "模拟"),
+                   ({"actual": "HTTP 200 OK, 0 bytes"}, "业务"), ({"actual": "Connection: keep-alive"}, "业务"),
+                   ({"actual": '{"status":200,"connection":"keep-alive"}'}, "业务"),
+                   ({"kind": "mock"}, "模拟"), ({"actual": "HTTP 200，耗时 0.2 秒"}, "业务"),
+                   ({"actual": "GET /list 返回 HTTP 200 Content-Type: application/json"}, "业务"),
+                   ({}, None)]
+        lines = []
+        for changes, _ in samples:
+            row = dict(environment="隔离测试", version="v1", input="待审核", actual="待审可撤回")
+            row.update(changes)
+            lines.append(json.dumps(dict(row, expected=row["actual"])))
+        (self.root / "actual.py").write_text("print(" + repr("\n".join(lines)) + ")", encoding="utf8")
+        run = subprocess.run([sys.executable, "-B", str(SCRIPT.with_name("evidence.py")), "run",
+                              "--project", str(self.root), "--output", "result.json", "--input", "actual.py",
+                              "--", sys.executable, "-B", "actual.py"], check=True, capture_output=True)
+        self.assertEqual(json.loads(run.stdout)["execution"], "succeeded")
+        for n, (quote, (_, error)) in enumerate(zip(lines, samples), 1):
+            values = json.loads(quote)
+            args = ("--title", "撤回", "--source", "actual.py", "--detail", values["actual"],
+                    "--proof", f"result.json:{n}", "--quote", quote)
+            with self.subTest(line=n):
+                self.cmd("requirement", *args, error=error)
+                self.cmd("feature", *args, "--role", "申请人", "--environment", values["environment"],
+                         "--baseline", "v1", error=error)
+                if error:
+                    self.assertFalse(self.card.exists())
+        for key in ("requirements", "features"):
+            self.assertEqual(self.model()[key][0]["versions"][0]["detail"], "待审可撤回")
 
     def test_resume_preserves_original_mixed_newlines_across_checkout(self):
         text = "门店原话\r\n收银说明\r业务异常\n待确认"
@@ -50,7 +202,7 @@ class ProjectTests(unittest.TestCase):
         root = self.root / "中文项目"
         root.mkdir()
         env = {**os.environ, "PYTHONIOENCODING": "cp1252:strict"}
-        command = [sys.executable, "-B", str(SCRIPT), "--project", str(root)]
+        command = [sys.executable, "-B", "-c", RUN, str(SCRIPT), "--project", str(root)]
         created = subprocess.run([*command, "open", "--title", "核对🧪", "--source", "本次对话"],
                                  env=env, capture_output=True)
         self.assertEqual(created.returncode, 0, created.stderr)
@@ -68,9 +220,13 @@ class ProjectTests(unittest.TestCase):
         (self.root / "rule.txt").write_text("原始条款", encoding="utf8")
         task = self.cmd("open", "--title", "阅读", "--source", "rule.txt")["id"]
         model = self.model()
+        model["schema"] = "project-panorama/1"
+        del model["receipts"], model["tasks"][0]["requirement"]
+        (self.card / "model.json").write_text(json.dumps(model, ensure_ascii=False), encoding="utf8")
         page = self.card / "handbook.html"
-        current = page.read_bytes()
-        previous = run_path(str(SCRIPT.with_name("project_view.py")))["render"](model, offline_notice=False).encode()
+        render = run_path(str(SCRIPT.with_name("project_view.py")))["render"]
+        current = render(model).encode()
+        previous = render(model, offline_notice=False).encode()
         self.assertNotEqual(previous, current)
         page.write_bytes(previous)
         self.assertEqual(self.cmd("resume", task)["task"]["source"], "rule.txt")
@@ -200,6 +356,7 @@ class ProjectTests(unittest.TestCase):
         first = self.cmd(*args, "--detail", "门店审核")
         self.cmd(*args, "--detail", "总部审核", error="--new")
         other = self.cmd(*args, "--detail", "总部审核", "--new")
+        self.assertEqual(self.cmd(*args, "--detail", "总部审核", "--new"), other)
         self.assertNotEqual(first["id"], other["id"])
         self.cmd(*args, "--detail", "总部审核", error="同名条目有多个")
         updated = self.cmd(*args, "--detail", "总部二次审核", "--id", other["id"], "--revision", "1")
@@ -213,11 +370,277 @@ class ProjectTests(unittest.TestCase):
                                     range(3)))
             self.assertEqual(len(set(ids)), 3)
         first = self.cmd("requirement", "--title", "规则", "--detail", "v1", "--source", "决定")
-        self.cmd("requirement", "--id", first["id"], "--revision", "1", "--title", "规则", "--detail", "v2",
-                 "--source", "决定")
+        update = ("requirement", "--id", first["id"], "--revision", "1", "--title", "规则", "--detail", "v2",
+                  "--source", "决定")
+        previous = self.cmd(*update)
+        current = self.cmd("requirement", "--id", first["id"], "--revision", "2", "--title", "规则",
+                           "--detail", "v3", "--source", "决定")
+        replay = self.cmd(*update)
+        self.assertEqual(replay["receipt"], previous["receipt"])
+        self.assertEqual(replay["projectRevision"], current["projectRevision"])
         self.cmd("requirement", "--id", first["id"], "--revision", "1", "--title", "规则", "--detail", "v3",
                  "--source", "决定", error="修订冲突")
         self.cmd("check")
+
+
+class ResumeGateTests(unittest.TestCase):
+    """D3-06, D3-08, D3-13, F-04. Only this fixture substitutes native host records."""
+
+    def setUp(self):
+        self.fixtures = run_path(str(Path(__file__).with_name("test_lifecycle.py")))
+        self.f = self.fixtures["LifecycleTest"]()
+        self.addCleanup(self.f.doCleanups)
+        self.f.setUp()
+        self.f.start()
+
+    def deliver(self, *, failed_acceptance=False):
+        f = self.f
+        f.plan_round()
+        f.stage("develop", f.code(value=str(f.round)))
+        f.stage("pre", self.fixtures["PASS"])
+        report = f.observations()
+        report["milestones"] = [
+            dict(kind="deployment", environment="隔离发布", actual=f"已部署 v{f.round}", verdict="pass"),
+            dict(kind="acceptance", environment="隔离验收", actual=self.fixtures["CASE"]["expected"], verdict="pass")]
+        if failed_acceptance:
+            report["milestones"][1].update(actual="列表仍显示待审", verdict="fail")
+        f.stage("test", report)
+        return {"testing": report["observations"][0], **{m["kind"]: m for m in report["milestones"]}}
+
+    def resume(self, expected="paused"):
+        before = self.f.snapshot()
+        info = self.f.cmd("resume", "T1")
+        self.assertEqual(self.f.snapshot(), before)
+        self.assertEqual(info["gate"]["status"], expected)
+        self.assertIn("历史", info["status"]["basis"])
+        if expected == "paused":
+            self.assertNotIn("归档", info["gate"]["next"])
+            self.assertNotIn("选择归档", info["status"]["next"])
+        return info
+
+    def test_split_resume_requires_each_original_and_lead_confirmation(self):
+        f = self.f
+        f.split_round()
+        opened = f.dispatch("T1", "develop", request="front", data={**self.fixtures["SPLIT"], "part": "front"})
+        f.part_writer(opened, f.code("front"))
+        f.part_ack("front")
+        partial = self.resume("verified")["gate"]
+        self.assertIn("待实现", partial["next"])
+        self.assertIn("back", partial["next"])
+        f.file("front.py", "changed")
+        self.assertIn("front.py", self.resume()["gate"]["reason"])
+        f.code("front")
+        second = f.dispatch("T1", "develop", request="back", data={"part": "back"})
+        f.part_writer(second, f.code("back"))
+        original = f.part_ack("back")
+        waiting = self.resume("verified")["gate"]
+        self.assertIn("汇总", waiting["next"])
+        self.assertNotEqual(waiting["development"], "已有实现")
+        f.part_summary(original)
+        self.assertEqual(self.resume("verified")["gate"]["development"], "已有实现")
+        f.events.pop("writer-front")
+        self.assertEqual(self.resume()["gate"]["development"], "待复验")
+
+    def test_resume_checks_only_latest_delivery_and_does_not_authorize_actions(self):
+        old = self.deliver()
+        self.f.round = 2
+        current = self.deliver()
+        self.f.file(old["testing"]["source"], "{}")
+        result = self.resume("verified")
+        self.assertLess(list(result).index("gate"), list(result).index("task"))
+        self.assertEqual([rd["round"] for rd in result["task"]["rounds"]], [1, 2])
+        self.assertEqual(result["gate"]["round"], 2)
+        self.assertIn("授权", result["gate"]["basis"])
+        self.assertTrue(all(result["gate"][key] == "已通过" for key in current))
+        self.assertEqual(result["status"]["status"], "delivered")
+        self.assertIn("gate.next", result["status"]["next"])
+
+    def test_resume_rechecks_each_original_separately_even_when_more_than_one_changed(self):
+        records = self.deliver()
+        prior = self.resume("verified")
+        for keys in (("acceptance",), ("deployment",), ("testing",), ("deployment", "testing"), tuple(records)):
+            with self.subTest(keys=keys):
+                paths = [self.f.root / records[key]["source"] for key in keys]
+                saved = {path: path.read_bytes() for path in paths}
+                for path in paths:
+                    path.write_bytes(b"{}")
+                result = self.resume()
+                self.assertEqual(result["status"], prior["status"])
+                for key in records:
+                    self.assertEqual(result["gate"][key], "待复验" if key in keys else "已通过")
+                self.assertIn("复验", result["gate"]["next"])
+                for path, value in saved.items():
+                    self.assertIn(path.name, result["gate"]["reason"])
+                    path.write_bytes(value)
+                self.assertEqual(self.resume("verified"), prior)
+
+    def test_resume_before_delivery_rechecks_the_same_stages_as_the_next_dispatch(self):
+        f = self.f
+        f.params["integration"] = "required"
+        f.plan_round()
+        f.stage("develop", f.code())
+        f.stage("pre", self.fixtures["PASS"])
+        reviewer = f.threads["t" + str(f.n)]
+        with patch.dict(reviewer, answer={}):
+            self.assertIn("联调前代码审核", self.resume()["gate"]["reason"])
+            with self.assertRaisesRegex(ValueError, "回执"):
+                f.dispatch("T1", "integration", request="blocked")
+        result = f.observations()
+        f.stage("integration", result)
+        path = f.root / result["observations"][0]["source"]
+        original = path.read_bytes()
+        for stage in ("post", "test"):
+            with self.subTest(next_stage=stage):
+                before = self.resume("verified")
+                path.write_bytes(b"{}")
+                paused = self.resume()
+                self.assertEqual(paused["status"], before["status"])
+                self.assertIn(path.name, paused["gate"]["reason"])
+                self.assertIn("联调", paused["gate"]["reason"])
+                self.assertIn("复验", paused["gate"]["next"])
+                with self.assertRaisesRegex(ValueError, "联调"):
+                    f.dispatch("T1", stage, request="blocked")
+                path.write_bytes(original)
+                self.assertEqual(self.resume("verified"), before)
+                if stage == "post":
+                    f.stage(stage, self.fixtures["PASS"])
+                    with patch.dict(f.threads["t" + str(f.n)], answer={}):
+                        self.assertIn("联调后代码审核", self.resume()["gate"]["reason"])
+                else:
+                    f.stage(stage, f.observations())
+        self.assertEqual(self.resume("verified")["gate"]["testing"], "已通过")
+
+    def test_resume_stale_implementation_or_integration_cannot_credit_downstream_records(self):
+        f = self.f
+        f.params["integration"] = "required"
+        f.plan_round()
+        f.deliver()
+        rd = f.model()["tasks"][0]["rounds"][-1]
+        integration = f.tools["life"]["latest"](rd["reviews"], "integration")
+        f.file(integration["report"]["observations"][0]["source"], "{}")
+        gate = self.resume()["gate"]
+        self.assertEqual((gate["testing"], gate["deployment"], gate["acceptance"]), ("待复验", "未记录", "未记录"))
+        self.assertIn("联调", gate["reason"])
+        f.file("T1.py", "version = 2")
+        gate = self.resume()["gate"]
+        self.assertEqual((gate["development"], gate["testing"]), ("待复验", "待复验"))
+        self.assertIn("T1.py", gate["reason"])
+
+    def test_resume_does_not_read_implementation_or_test_evidence_after_revocation(self):
+        records = self.deliver()
+        forbidden = {entry["source"] for entry in records.values()}
+        original = os.open
+
+        def guarded(path, *args, **kwargs):
+            self.assertNotIn(Path(path).name, forbidden)
+            return original(path, *args, **kwargs)
+
+        with patch.object(os, "open", guarded):
+            author = self.f.threads["t" + str(self.f.n)]
+            with patch.dict(author, answer={}):
+                invalid = self.resume()["gate"]
+                self.assertIn("回执", invalid["reason"])
+                self.assertTrue(all(invalid[key] == "待复验" for key in records))
+            forbidden.add("T1.py")
+            checks = []
+
+            def revoke(project, sentence, **kwargs):
+                if sentence.startswith("确认按方案开工 "):
+                    checks.append(sentence)
+                    if len(checks) == 2:
+                        self.f.auth.clear()
+                return self.f.decision(project, sentence, **kwargs)
+
+            with patch.dict(self.f.host, require_decision=revoke):
+                self.assertIn("本人决定", self.resume()["gate"]["reason"])
+            info = self.resume()
+        self.assertIn("本人决定", info["gate"]["reason"])
+        self.assertIn("本人决定", info["gate"]["next"])
+        for key in records:
+            self.assertNotEqual(info["gate"][key], "已通过")
+            self.assertEqual(info["status"][key], "已通过")
+
+    def test_resume_keeps_a_real_acceptance_failure_distinct_from_missing_deployment(self):
+        records = self.deliver(failed_acceptance=True)
+        self.assertEqual(self.resume("verified")["gate"]["acceptance"], "未通过")
+        (self.f.root / records["deployment"]["source"]).unlink()
+        result = self.resume()
+        gate = result["gate"]
+        self.assertEqual((gate["testing"], gate["deployment"], gate["acceptance"]), ("已通过", "待复验", "未通过"))
+        self.assertEqual(result["status"]["acceptance"], "未通过")
+        self.f.file(records["acceptance"]["source"], "{}")
+        stale = self.resume()
+        self.assertEqual(stale["gate"]["acceptance"], "待复验")
+        self.assertEqual(stale["status"]["acceptance"], "未通过")
+
+    def test_resume_keeps_a_failed_test_and_its_original_issue(self):
+        f = self.f
+        f.plan_round()
+        f.stage("develop", f.code())
+        f.stage("pre", self.fixtures["PASS"])
+        report = {**f.observations(), **f.defect("B1")}
+        expected = self.fixtures["WITHDRAWN"]
+        report["observations"][0].update(verdict="fail", **self.fixtures["outcome"](expected, dict(expected, 通知次数=2)))
+        f.stage("test", report)
+        info = self.resume()
+        self.assertEqual(info["gate"]["testing"], "未通过")
+        self.assertIn("缺陷", info["gate"]["next"])
+        self.assertEqual(info["task"]["bugs"][0]["id"], "B1")
+
+    def test_pre_review_failure_keeps_its_own_evidence(self):
+        self.check_failure_source("pre")
+
+    def test_integration_failure_keeps_its_own_evidence(self):
+        self.check_failure_source("integration")
+
+    def test_post_review_failure_keeps_its_own_evidence(self):
+        self.check_failure_source("post")
+
+    def test_test_failure_keeps_its_own_evidence(self):
+        self.check_failure_source("test")
+
+    def check_failure_source(self, stage):
+        f = self.f
+        f.params["integration"] = "required"
+        f.plan_round()
+        f.stage("develop", f.code())
+        for prior in ("pre", "integration", "post", "test"):
+            if prior == stage:
+                break
+            f.stage(prior, f.observations() if prior == "integration" else self.fixtures["PASS"])
+        failure = f.defect("B1")
+        source = f.file("bug-source.txt", "未执行回读")
+        failure["bugs"][0].update(source)
+        if stage in ("integration", "test"):
+            failure["observations"] = f.observations()["observations"]
+            failure["observations"][0].update(verdict="fail", **self.fixtures["outcome"](
+                self.fixtures["WITHDRAWN"], self.fixtures["DENIED"]))
+        f.stage(stage, failure)
+        before = self.resume()
+        self.assertEqual(before["status"]["status"], "blocked")
+        self.assertEqual(before["task"]["bugs"][0]["status"], "open")
+        self.assertIn("缺陷范围", before["gate"]["next"])
+        path = f.root / source["source"]
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                if missing:
+                    path.unlink()
+                else:
+                    path.write_text("记录已变", encoding="utf8")
+                result = self.resume()
+                self.assertEqual(result["status"], before["status"])
+                self.assertEqual(result["task"], before["task"])
+                gate = result["gate"]
+                for label in (f.tools["life"]["CHECKS"][stage], "B1", path.name):
+                    self.assertIn(label, gate["reason"])
+                self.assertIn("补齐原件", gate["next"])
+                self.assertIn("复验", gate["next"])
+                if stage == "test":
+                    self.assertEqual(gate["testing"], "未通过")
+                f.reject("dispatch", "T1", "fix", "--round", 1, "--request", "fix", "--action", "open",
+                         "--bug", "B1", message="bug-source.txt")
+                f.file(path.name, "未执行回读")
+                self.assertEqual(self.resume(), before)
 
 
 if __name__ == "__main__":

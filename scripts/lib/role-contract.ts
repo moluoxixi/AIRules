@@ -50,6 +50,25 @@ export function requiredSkillFiles(contract: RoleContractData): Record<string, s
   }))
 }
 
+/** Only the selected bootstrap manifest may opt a host into a projected Python entry point. */
+export function optionalSetupScripts(contract: RoleContractData, files?: Record<string, string[]>): Record<string, string> | undefined {
+  const distribution = contract.distribution
+  if (!distribution || typeof distribution !== 'object' || !('optional_setup' in distribution))
+    return undefined
+  const location = `${contract.path} installation.distribution.optional_setup`
+  const scripts = requireRecord(distribution.optional_setup, location)
+  return Object.fromEntries(Object.entries(scripts).map(([host, script]) => {
+    const [skill, ...parts] = typeof script === 'string' ? script.split('/') : []
+    const listed = files?.[skill]
+    if (!Array.isArray(contract.hosts) || !contract.hosts.includes(host)
+      || typeof script !== 'string' || !script.endsWith('.py')
+      || !Array.isArray(listed) || !listed.includes(parts.join('/'))) {
+      throw new TypeError(`${location} must map selected hosts to Python scripts in required_skill_files`)
+    }
+    return [host, script]
+  }))
+}
+
 export function readRoleContract(contractPath: string): RoleContractData {
   const location = `Role contract "${contractPath}"`
   const document = parseDocument(fs.readFileSync(contractPath, 'utf8'), {

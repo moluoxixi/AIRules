@@ -13,6 +13,7 @@ from runpy import run_path
 import stat
 import sys
 import tempfile
+import time
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 console = run_path(str(Path(__file__).with_name("cli_output.py")))
@@ -505,8 +506,10 @@ def render(model):
     return re.sub(r"@@([A-Z]+)@@", lambda match: parts[match[1]], template)
 
 
-def atomic(path, content):
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".panorama-", delete=False) as stream:
+def atomic(path, content, *, create_only=False):
+    # A killed first writer must not leave staging files inside an empty card.
+    directory = path.parent.parent if create_only else path.parent
+    with tempfile.NamedTemporaryFile(dir=directory, prefix=".panorama-", delete=False) as stream:
         name = Path(stream.name)
         try:
             stream.write(content)
@@ -517,7 +520,11 @@ def atomic(path, content):
             name.unlink(missing_ok=True)
             raise
     try:
-        os.replace(name, path)
+        if create_only:
+            # Publish complete bytes without replacing an existing destination.
+            os.link(name, path)
+        else:
+            os.replace(name, path)
     finally:
         name.unlink(missing_ok=True)
 
@@ -526,7 +533,15 @@ def atomic(path, content):
 def writer_lock(card):
     if os.name == "nt":
         # Exclusive creation with delete-on-close releases the name even after process death.
-        fd = os.open(card / ".panorama-write.lock", os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_TEMPORARY)
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                fd = os.open(card / ".panorama-write.lock", os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_TEMPORARY)
+                break
+            except FileExistsError:
+                if time.monotonic() >= deadline:
+                    raise ValueError("已有写入仍在进行，请先回读原请求")
+                time.sleep(0.05)
     else:
         import fcntl
         fd = os.open(card, os.O_RDONLY)
@@ -563,6 +578,10 @@ def check_page(path, model):
 def publish(command, card, input_path=None, expected=None, project=None):
     card = Path(card).absolute()
     model_path, page_path = safe_pair(card)
+    if command != "check":
+        reserved = [p for p in (card.resolve(), *card.resolve().parents)
+                    if p.name.casefold() == "panorama" and p.parent.name.casefold() == ".requirements"]
+        require(not reserved, "项目全景目录仅由 project.py 维护；单卡请使用 .requirements/active/ 或 archive/")
     if command == "check":
         model = read_json(model_path)
         validate(model)

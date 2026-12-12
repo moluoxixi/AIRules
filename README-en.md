@@ -17,34 +17,30 @@ The AIRules installer handles user-level package setup, asset distribution, and 
 
 ## `lite-workflow`
 
-For capable models that judge and execute autonomously, this Codex bundle complements official Ponytail in full mode with business understanding, continuity, and reviewable evidence.
-
-See the [next-stage plan](bundles/lite-workflow/NEXT.md) for entry-Skill dispatch, independent Agents, task archiving, and the explicit experience command. These planned capabilities are not implemented yet.
+Use `$requirement-flow` to open a read-only business map in Codex. Follow a feature to its product documents, implementation and test results for each client. Use `$requirement-task` to pick up a task at its recorded version. For development, [`$lite-workflow`](bundles/lite-workflow/skills/lite-workflow/SKILL.md) coordinates eight specialist roles. You decide requirement ownership, test cases, the development plan and start scope, and what to archive.
 
 ### Install
 
 ```bash
 npm install --global moluoxixi-ai-rules@latest
 airules install lite-workflow --host codex
-python3 ~/.agents/skills/requirement-flow/scripts/ponytail.py setup --default full
 airules verify lite-workflow --host codex
+python3 -B ~/.agents/skills/requirement-flow/scripts/ponytail.py doctor --lw
 ```
 
-To migrate an existing installation, first upgrade the installer to a release that supports `lite-workflow`, then install and verify using the new ID. The old bundle ID `requirement-flow` is retired and has no alias. Existing project documentation, task data, and handoff records remain intact. The `requirement-task` and `requirement-flow` skill names, their paths under `~/.agents/skills/`, and their invocation syntax stay the same.
-
-The bundle provides two skills. `requirement-task` opens and resumes task cards. `requirement-flow` maintains a shared panorama of tasks, product requirements and product features. Ponytail is installed and updated through its official plugin mechanism, with full as the default and specialist capabilities used when needed. Review its native hooks when prompted, then open a fresh session. No project initialization is needed; the bundle guide distinguishes installation checks from runtime verification.
+These commands use the published installer and distribution source. Verify the local 0.18.0 candidate separately. The old `requirement-flow` bundle ID is retired. Existing skill names and project records remain available at the original paths.
 
 ### Features
 
-Simple changes can proceed directly. One project model links confirmed product requirements, observed product features and the revisions, evidence and gaps from each task. AI reads `model.json`. People explore the same data in the generated `handbook.html`. Link to existing specifications, prototypes and evidence at their original locations.
+Explore the project, requirements, features, implementation and tasks. Open a requirement to check its state transitions, end-to-end frontend and backend behavior, and test evidence for each client. Development pauses when either review is missing or fails.
 
-The optional reader finds requirements and features alongside project Markdown. The evidence helper captures command output and declared inputs. The business conclusion depends on what the assertions and environment observations actually show.
+This candidate checks official Ponytail resources at install time and respects disabled settings. Frontend, backend and UI checks load on demand. Selecting documents for reading leaves project settings alone. Explicitly request project setup to preview any changes. Invoke `lw-experience` to summarize lessons from selected tasks.
 
 ### Usage
 
-Describe the work in Codex or invoke `$requirement-flow`. Update with `airules install lite-workflow --host codex` as shown above; business documentation and handoff records remain project-owned. See the [bundle guide](bundles/lite-workflow/README.md).
+In the project folder, ask Codex “Use $requirement-flow to show what is blocked and where the evidence is. Only read the sources I selected.” To resume a task, ask “Use $requirement-task to show which version we used and what is still open.”
 
-The [verification record](bundles/lite-workflow/VERIFICATION.md) identifies exercised cases, evidence, unresolved limits, and how observed failures were resolved.
+[Getting started](bundles/lite-workflow/README.md) · [Verification](bundles/lite-workflow/VERIFICATION.md) · [Local progress](bundles/lite-workflow/NEXT.md)
 
 ## `general`
 

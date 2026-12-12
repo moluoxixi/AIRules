@@ -1,19 +1,23 @@
+import { execFileSync } from 'node:child_process'
+import { lstatSync, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { HOST_IDS, resolveHostId } from './hosts.js'
+import { findHostConfig, HOST_IDS, isCurrentUserHome, resolveHostId, resolveHostPaths } from './hosts.js'
 import {
   ensureGlobalSkillLink,
   ensureInstallRoot,
   getDefaultInstallPaths,
+  preflightInstallProjections,
   projectHostById,
   runSkillSetupCommands,
 } from './install.js'
 import { resolveRoleManifestPath } from './roles.js'
+import { assertProjectionDirectory } from './skill-projection.js'
 import { cleanupEmptyVendorSkillDirectories, rebuildVendorAssets } from './vendor-staging.js'
-import { ensureVendorRepo, verifyVendorRepoRevision } from './vendor-sync.js'
+import { ensureVendorRepo, preflightVendorRepo, verifyVendorRepoRevision } from './vendor-sync.js'
 import { loadVendorManifest } from './vendors.js'
-import { verifyGlobalAgentSkills, verifyHost, verifyInstalledRole } from './verify.js'
+import { verifyGlobalAgentSkills, verifyHostStatus, verifyInstalledRole } from './verify.js'
 
 export interface ToolPaths {
   repoRoot: string
@@ -94,86 +98,72 @@ function roleSupportedHosts(paths: ToolPaths, manifest: Awaited<ReturnType<typeo
   return manifest.hosts
 }
 
-async function syncVendorsIfNeeded(paths: ToolPaths, skipVendors: boolean, manifest: Awaited<ReturnType<typeof loadVendorManifest>>) {
-  if (!skipVendors) {
-    for (const vendor of Object.values(manifest.vendors)) {
-      ensureVendorRepo(paths.moluoHome, vendor)
-    }
-  }
-  else {
-    for (const vendor of Object.values(manifest.vendors)) {
-      verifyVendorRepoRevision(paths.moluoHome, vendor)
-    }
-  }
-  return manifest
+function syncVendorsIfNeeded(paths: ToolPaths, skipVendors: boolean, manifest: Awaited<ReturnType<typeof loadVendorManifest>>) {
+  // Check all destinations before synchronizing even the first vendor.
+  const vendors = Object.values(manifest.vendors)
+  for (const vendor of vendors)
+    preflightVendorRepo(paths.moluoHome, vendor)
+  const sync = skipVendors ? verifyVendorRepoRevision : ensureVendorRepo
+  for (const vendor of vendors)
+    sync(paths.moluoHome, vendor)
 }
 
-/**
- * 先把所有可安装内容汇入 vendor，再从 vendor 分发到各宿主。
- * 这一步只负责 staging，不做宿主投影。
- */
-async function syncVendorStaging(paths: ToolPaths, skipVendors: boolean, manifest: Awaited<ReturnType<typeof loadVendorManifest>>) {
+export async function syncToHosts(options: SyncOptions): Promise<SyncResult> {
+  const invocationDir = process.cwd()
+  const paths = resolveToolPaths(options.repoRoot, options.home, options.userHome, options.role)
+  const manifest = await loadVendorManifest(paths.manifestPath)
+  const targets = resolveHostTargets(options.host, roleSupportedHosts(paths, manifest))
+  const projectedHosts: string[] = []
+  const skippedHosts: string[] = []
   const installPaths = {
     ...getDefaultInstallPaths(paths.userHome),
     moluoHome: paths.moluoHome,
     repoRoot: paths.repoRoot,
   }
-  await syncVendorsIfNeeded(paths, skipVendors, manifest)
+  assertProjectionDirectory(path.join(paths.moluoHome, 'vendor', 'repos'))
+  syncVendorsIfNeeded(paths, options.skipVendors, manifest)
   await rebuildVendorAssets({
     homeDir: paths.moluoHome,
     role: paths.role,
     manifestPath: paths.manifestPath,
     manifest,
-    beforeCommit: skipVendors ? undefined : () => runSkillSetupCommands(manifest, paths.moluoHome),
-  })
-  ensureInstallRoot(installPaths)
-  ensureGlobalSkillLink(installPaths)
-}
+    beforeCommit: (inventory, stagingRoot) => {
+      const skills = inventory.skills.map(name => ({ name, source: path.join(paths.moluoHome, 'vendor', 'skills', name) }))
+      preflightInstallProjections(installPaths, targets, stagingRoot, skills)
+      if (!options.skipVendors)
+        runSkillSetupCommands(manifest, paths.moluoHome)
+      assertProjectionDirectory(path.join(paths.moluoHome, 'vendor', 'repos'))
+    },
+    projectAndVerify: async (rollback) => {
+      ensureInstallRoot(installPaths, rollback)
+      const retired = ensureGlobalSkillLink(installPaths, rollback)
+      if (options.verify && !await verifyGlobalAgentSkills(paths.moluoHome, paths.userHome))
+        throw new Error('Mandatory global Agent skills verification failed')
 
-export async function syncToHosts(options: SyncOptions): Promise<SyncResult> {
-  const paths = resolveToolPaths(options.repoRoot, options.home, options.userHome, options.role)
-  const manifest = await loadVendorManifest(paths.manifestPath)
-  const targets = resolveHostTargets(options.host, roleSupportedHosts(paths, manifest))
-
-  await syncVendorStaging(paths, options.skipVendors, manifest)
-
-  if (options.verify && !await verifyGlobalAgentSkills(paths.moluoHome, paths.userHome))
-    throw new Error('Mandatory global Agent skills verification failed')
-
-  const projectedHosts: string[] = []
-  const skippedHosts: string[] = []
-  const failedHosts: string[] = []
-
-  for (const host of targets) {
-    const { success } = projectHostById(
-      host,
-      paths.userHome,
-      paths.moluoHome,
-      paths.role,
-    )
-    if (!success) {
-      skippedHosts.push(host)
-      continue
-    }
-
-    projectedHosts.push(host)
-    if (options.verify) {
-      const verified = await verifyHost(
-        host,
-        paths.moluoHome,
-        paths.userHome,
-        paths.role,
-      )
-      if (!verified) {
-        failedHosts.push(host)
+      const failedHosts: string[] = []
+      for (const host of targets) {
+        const { success } = projectHostById(host, paths.userHome, paths.moluoHome, paths.role, retired, rollback)
+        if (!success) {
+          skippedHosts.push(host)
+          continue
+        }
+        projectedHosts.push(host)
+        if (options.verify && verifyHostStatus(host, paths.moluoHome, paths.userHome, paths.role) !== 'passed')
+          failedHosts.push(host)
       }
+      if (failedHosts.length > 0)
+        throw new Error(`Host verification failed: ${failedHosts.join(', ')}`)
+      cleanupEmptyVendorSkillDirectories(paths.moluoHome, rollback)
+    },
+  })
+
+  // Keep optional work outside staging and mandatory verification, including on multi-host installs.
+  if (!options.skipVendors) {
+    for (const host of projectedHosts) {
+      const script = manifest.optionalSetup?.[host]
+      if (script)
+        runOptionalSetup(paths, host, script, invocationDir)
     }
-  }
-
-  cleanupEmptyVendorSkillDirectories(paths.moluoHome)
-
-  if (failedHosts.length > 0) {
-    throw new Error(`Host verification failed: ${failedHosts.join(', ')}`)
   }
 
   return {
@@ -183,10 +173,55 @@ export async function syncToHosts(options: SyncOptions): Promise<SyncResult> {
   }
 }
 
+function runOptionalSetup(paths: ToolPaths, host: string, script: string, invocationDir: string): void {
+  const { userHome, moluoHome, role } = paths
+  try {
+    const root = realpathSync(path.join(moluoHome, 'vendor', 'skills'))
+    const entry = path.join(root, script)
+    if (realpathSync(entry) !== entry || !lstatSync(entry).isFile())
+      throw new Error('Expected a plain projected script')
+    const { hostHome } = resolveHostPaths(findHostConfig(host)!, userHome)
+    if (!lstatSync(hostHome).isDirectory())
+      throw new Error('Expected a plain host directory for optional setup')
+    const env = { ...process.env }
+    delete env.AIRULES_HOST_HOME
+    // Relative host and config paths belong to the caller unless targeting a separate user home.
+    const isolated = !isCurrentUserHome(userHome)
+    const cwd = isolated ? userHome : invocationDir
+    if (isolated) {
+      Object.assign(env, {
+        HOME: userHome,
+        USERPROFILE: userHome,
+        XDG_CONFIG_HOME: path.join(userHome, '.config'),
+        APPDATA: path.join(userHome, 'AppData', 'Roaming'),
+        AIRULES_HOST_HOME: hostHome,
+      })
+    }
+    if (host === 'codex')
+      env.CODEX_HOME = hostHome
+    const launchers = process.platform === 'win32' ? [['py', '-3'], ['python'], ['python3']] : [['python3'], ['python']]
+    for (const [command, ...args] of launchers) {
+      try {
+        execFileSync(command, [...args, '-I', '-B', entry, 'auto'], { cwd, env, stdio: 'inherit', timeout: 120000 })
+        return
+      }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+          throw error
+      }
+    }
+    throw new Error('Python 3 is required for optional setup')
+  }
+  catch (error) {
+    console.warn(`[WARNING] ${role} 核心已安装，可选增强未就绪 (${script})。排除故障后重试 airules install ${role} --host ${host}。\n${String(error)}`)
+  }
+}
+
 export async function verifyHosts(options: VerifyOptions): Promise<string[]> {
   const paths = resolveToolPaths(options.repoRoot, options.home, options.userHome, options.role)
   const manifest = await loadVendorManifest(paths.manifestPath)
   const targets = resolveHostTargets(options.host, roleSupportedHosts(paths, manifest))
+  const verifiedHosts: string[] = []
   const failedHosts: string[] = []
 
   verifyInstalledRole(manifest, paths.moluoHome, paths.userHome, paths.role)
@@ -194,20 +229,21 @@ export async function verifyHosts(options: VerifyOptions): Promise<string[]> {
     throw new Error('Mandatory global Agent skills verification failed')
 
   for (const host of targets) {
-    const verified = await verifyHost(
+    const status = verifyHostStatus(
       host,
       paths.moluoHome,
       paths.userHome,
       paths.role,
     )
-    if (!verified) {
+    if (status === 'passed')
+      verifiedHosts.push(host)
+    else if (status === 'failed')
       failedHosts.push(host)
-    }
   }
 
   if (failedHosts.length > 0) {
     throw new Error(`Host verification failed: ${failedHosts.join(', ')}`)
   }
 
-  return targets
+  return verifiedHosts
 }

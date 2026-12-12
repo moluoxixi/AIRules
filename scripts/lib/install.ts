@@ -1,6 +1,8 @@
 import type { LinkEntry } from './links.js'
+import type { FlattenedSkillSource } from './skill-projection.js'
 import type { McpProjection } from './types/hosts.js'
 import type { McpServerOwner } from './types/mcp.js'
+import type { ProjectionRollback } from './types/vendor-staging.js'
 import type { SetupCommand, VendorManifest } from './vendors.js'
 import { execFileSync } from 'node:child_process'
 import {
@@ -12,7 +14,6 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
-  rmSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -21,15 +22,15 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { BUNDLE_SOURCE_DIRECTORIES, bundleRootFromManifestPath } from './bundle-layout.js'
-import { areSamePaths, canonicalPath, canonicalPathKey, isPathInside } from './canonical-path.js'
-import { projectCommandsToHost } from './command-projection.js'
+import { areSamePaths, isPathInside } from './canonical-path.js'
+import { preflightCommands, projectCommandsToHost } from './command-projection.js'
 import { findHostConfig, resolveGlobalAgentSkillsPath, resolveHostPaths } from './hosts.js'
 import { buildLinkPlan } from './links.js'
 import { loadMcpCatalog, mergeMcpServer, readMcpServerFile, setupIdentity } from './mcp-catalog.js'
 import { requireRoleName } from './role-assets.js'
 import { readRoleContract } from './role-contract.js'
 import { DEFAULT_ROLE, resolveRoleInheritance } from './roles.js'
-import { collectFlattenedSkillSources, discoverSkillDirectories, flattenedSkillName } from './skill-projection.js'
+import { assertProjectionDirectory, collectFlattenedSkillSources, discoverSkillDirectories, flattenedSkillName, linksDirectlyTo, linksToSkillSource, makeProjectionDirectory, managedSkillLink, projectionDirectoryConflict } from './skill-projection.js'
 import { loadVendorManifest, rolePackageSetupCommands } from './vendors.js'
 
 /** 获取 vendor 技能目录的绝对路径 */
@@ -40,48 +41,6 @@ function vendorSkillsPath(homeDir: string): string {
 /** 获取全局 .agents/skills 目录的绝对路径 */
 function agentsSkillsPath(userHome: string): string {
   return resolveGlobalAgentSkillsPath(userHome)
-}
-
-function resetDir(targetDir: string) {
-  removePath(targetDir)
-  mkdirSync(targetDir, { recursive: true })
-}
-
-function removePath(targetPath: string) {
-  try {
-    const stats = lstatSync(targetPath)
-    if (stats.isSymbolicLink()) {
-      unlinkSync(targetPath)
-      return
-    }
-  }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return
-    }
-
-    throw error
-  }
-
-  rmSync(targetPath, { recursive: true, force: true })
-}
-
-function ensureManagedDirectory(targetDir: string) {
-  try {
-    const stats = lstatSync(targetDir)
-    // 目标是软链接，或是真实文件等非目录占位物时，先移除再建目录，避免 mkdir 抛 EEXIST。
-    // 真实目录保留，供自愈式同步清理其中过时条目。
-    if (stats.isSymbolicLink() || !stats.isDirectory()) {
-      removePath(targetDir)
-    }
-  }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      throw error
-    }
-  }
-
-  mkdirSync(targetDir, { recursive: true })
 }
 
 const windowsCommandShims = new Set(['npm', 'npx', 'pnpm', 'yarn'])
@@ -197,7 +156,7 @@ function setupCommandText(command: SetupCommand): string {
 }
 
 function rememberFlattenedTarget(targets: Map<string, string>, target: string, source: string) {
-  const targetKey = canonicalPathKey(target)
+  const targetKey = path.resolve(target).toLowerCase()
   const previousSource = targets.get(targetKey)
   if (previousSource && !isSamePath(previousSource, source)) {
     throw new Error(`Flattened skill target collision "${target}": ${previousSource} conflicts with ${source}`)
@@ -214,27 +173,63 @@ function linkTypeForCurrentPlatform(): 'junction' | 'dir' {
   return process.platform === 'win32' ? 'junction' : 'dir'
 }
 
+function skillConflict(target: string): never {
+  throw new Error(`Skill target conflict, existing entry preserved: ${target}`)
+}
+
+function checkLinkTarget(source: string, target: string, managed?: (link: string) => boolean): boolean {
+  if (path.resolve(source) === path.resolve(target) || linksDirectlyTo(target, source))
+    return false
+  const stats = lstatSync(target, { throwIfNoEntry: false })
+  if (stats && (!stats.isSymbolicLink() || !managed?.(target)))
+    skillConflict(target)
+  return true
+}
+
 export function replaceWithSymlink(source: string, target: string, type: 'junction' | 'dir' | 'file') {
-  if (isSamePath(source, target)) {
+  writeSkillLink(source, target, type)
+}
+
+/** Record only mutations made by this installation, never a copy of a user's tree. */
+function removeSkillLink(target: string, rollback?: ProjectionRollback) {
+  assertProjectionDirectory(path.dirname(target))
+  const source = readlinkSync(target)
+  unlinkSync(target)
+  rollback?.push(() => {
+    assertProjectionDirectory(path.dirname(target))
+    symlinkSync(source, target, linkTypeForCurrentPlatform())
+  })
+}
+
+function writeSkillLink(
+  source: string,
+  target: string,
+  type: 'junction' | 'dir' | 'file',
+  managed?: (link: string) => boolean,
+  rollback?: ProjectionRollback,
+) {
+  assertProjectionDirectory(path.dirname(target))
+  if (!checkLinkTarget(source, target, managed))
     return
-  }
-
-  // 如果目标已经是一个软链接并指向了源码，则无需重复创建
-  if (existsSync(target) && lstatSync(target).isSymbolicLink()) {
-    if (isSamePath(realpathSync(target), source)) {
+  makeProjectionDirectory(path.dirname(target), rollback)
+  if (lstatSync(target, { throwIfNoEntry: false })) {
+    if (!checkLinkTarget(source, target, managed))
       return
-    }
+    removeSkillLink(target, rollback)
   }
-
-  mkdirSync(path.dirname(target), { recursive: true })
-  removePath(target)
   try {
     symlinkSync(source, target, type)
+    rollback?.push(() => {
+      assertProjectionDirectory(path.dirname(target))
+      if (!linksDirectlyTo(target, source))
+        skillConflict(target)
+      unlinkSync(target)
+    })
   }
   catch (error) {
     const fileSystemError = error as NodeJS.ErrnoException
     if (type === 'file' && fileSystemError.code === 'EPERM' && process.platform === 'win32') {
-      cpSync(source, target)
+      cpSync(source, target, { force: false, errorOnExist: true })
       return
     }
     throw error
@@ -259,42 +254,165 @@ export function getDefaultInstallPaths(userHome = os.homedir()): InstallPaths {
   }
 }
 
-export function ensureInstallRoot(paths: InstallPaths) {
-  for (const dir of [
+export function ensureInstallRoot(paths: InstallPaths, rollback?: ProjectionRollback) {
+  const directories = [
     paths.moluoHome,
-    path.join(paths.moluoHome, 'vendor'),
     path.join(paths.moluoHome, 'vendor', 'repos'),
     vendorSkillsPath(paths.moluoHome),
-    paths.globalAgentSkillsHome,
-  ]) {
-    mkdirSync(dir, { recursive: true })
+  ]
+  const root = paths.globalAgentSkillsHome
+  assertProjectionDirectory(path.dirname(root))
+  // A direct legacy link will be migrated after checking all targets.
+  if (!linksDirectlyTo(root, vendorSkillsPath(paths.moluoHome)))
+    directories.push(root)
+  for (const directory of directories)
+    assertProjectionDirectory(directory)
+  for (const directory of directories)
+    makeProjectionDirectory(directory, rollback)
+}
+
+function syncCanonicalSkills(userHome: string, moluoHome: string, hostRoot: string, rollback?: ProjectionRollback) {
+  return syncFlattenedSkills(vendorSkillsPath(moluoHome), agentsSkillsPath(userHome), moluoHome, { rollback, hostRoots: [hostRoot] })
+}
+
+type ProjectionPaths = Pick<InstallPaths, 'moluoHome' | 'globalAgentSkillsHome' | 'userHome'>
+
+// A switch can remove the old nested source before we recheck the live links.
+// Scope that evidence to this installation and to the exact observed link inode.
+interface LegacyLink {
+  destination: string
+  ino: number
+  birthtimeMs: number
+}
+const projectionChecks = new WeakMap<ProjectionPaths, { links: Map<string, LegacyLink>, hostRoots: string[] }>()
+
+function rememberNestedLinks(paths: ProjectionPaths, hostRoots: string[] = []) {
+  const vendor = vendorSkillsPath(paths.moluoHome)
+  const previous = new Map<string, LegacyLink>()
+  for (const root of [paths.globalAgentSkillsHome, ...hostRoots]) {
+    if (projectionDirectoryConflict(root) || !existsSync(root))
+      continue
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isSymbolicLink())
+        continue
+      const target = path.join(root, entry.name)
+      if (linksDirectlyTo(target, path.join(vendor, entry.name)) || !linksToSkillSource(target, [vendor]))
+        continue
+      const { ino, birthtimeMs } = lstatSync(target)
+      previous.set(target, { destination: readlinkSync(target), ino, birthtimeMs })
+    }
+  }
+  projectionChecks.set(paths, { links: previous, hostRoots })
+}
+
+export function ensureGlobalSkillLink(paths: InstallPaths, rollback?: ProjectionRollback) {
+  const shared = paths.globalAgentSkillsHome
+  const previous = projectionChecks.get(paths)
+  const observed = (target: string) => {
+    const old = previous?.links.get(target)
+    if (!old || projectionDirectoryConflict(path.dirname(target)))
+      return false
+    const stats = lstatSync(target, { throwIfNoEntry: false })
+    return stats?.isSymbolicLink() === true && old.ino === stats.ino && old.birthtimeMs === stats.birthtimeMs
+      && readlinkSync(target) === old.destination
+  }
+  const retired = syncFlattenedSkills(vendorSkillsPath(paths.moluoHome), shared, paths.moluoHome, { rollback, observed, hostRoots: previous?.hostRoots })
+  // Old hosts can point straight to the nested source without a canonical hop.
+  for (const target of previous?.links.keys() ?? []) {
+    if (path.dirname(target) !== shared && observed(target))
+      removeSkillLink(target, rollback)
+  }
+  rememberNestedLinks(paths)
+  return retired
+}
+
+interface SyncFlattenedSkillsOptions {
+  rollback?: ProjectionRollback
+  observed?: (target: string) => boolean
+  hostRoots?: string[]
+  excludedSkills?: string[]
+  retired?: ReadonlySet<string>
+}
+
+// Creating the missing shared hop would make a personal link indistinguishable
+// from an installed projection, even on a later retry. Stop before creating it.
+function checkNewSharedLinks(sharedRoot: string, skills: FlattenedSkillSource[], hostRoots: string[]) {
+  for (const root of hostRoots) {
+    if (projectionDirectoryConflict(root) || !existsSync(root))
+      continue
+    for (const { name } of skills) {
+      const target = path.join(root, name)
+      const shared = path.join(sharedRoot, name)
+      if (linksDirectlyTo(target, shared) && !lstatSync(shared, { throwIfNoEntry: false }))
+        skillConflict(target)
+    }
   }
 }
 
-/**
- * 确保全局 Agent 技能目录 (~/.agents/skills) 的链接正确。
- * ~/.agents 是行业标准共享层，始终存在。
- * 链路固定为 vendor/skills → ~/.agents/skills。
- * 遵循层级自愈同步逻辑。
- */
-function syncCanonicalSkills(userHome: string, moluoHome: string) {
-  const agentsSkillsDir = agentsSkillsPath(userHome)
-  mkdirSync(path.dirname(agentsSkillsDir), { recursive: true })
-  syncFlattenedSkills(vendorSkillsPath(moluoHome), agentsSkillsDir, moluoHome)
+/** Inspect all targets before creating the directory or cleaning even one obsolete link. */
+function checkSkillTargets(
+  targetDir: string,
+  skills: FlattenedSkillSource[],
+  managed: (target: string) => boolean,
+  legacyRoot?: string,
+  retiringCommands?: ReadonlySet<string>,
+): void {
+  assertProjectionDirectory(path.dirname(targetDir))
+  const legacy = legacyRoot && linksDirectlyTo(targetDir, legacyRoot)
+  if (!legacy)
+    assertProjectionDirectory(targetDir)
+  const existing = !legacy && existsSync(targetDir) ? readdirSync(targetDir) : []
+  const names = new Map(existing.map(name => [name.toLowerCase(), name]))
+  for (const { name, source } of skills) {
+    if (!name || name === '.' || name === '..' || path.basename(name) !== name)
+      throw new Error(`Invalid projected skill name: ${name}`)
+    const alias = names.get(name.toLowerCase())
+    if (alias && alias !== name)
+      skillConflict(path.join(targetDir, alias))
+    names.set(name.toLowerCase(), name)
+    if (legacy)
+      continue
+    const target = path.join(targetDir, name)
+    if (!retiringCommands?.has(target))
+      checkLinkTarget(source, target, managed)
+  }
 }
 
-export function ensureGlobalSkillLink(paths: InstallPaths) {
-  syncFlattenedSkills(vendorSkillsPath(paths.moluoHome), paths.globalAgentSkillsHome, paths.moluoHome)
+function syncSkillTargets(
+  targetDir: string,
+  skills: FlattenedSkillSource[],
+  managed: (target: string) => boolean,
+  legacyRoot?: string,
+  rollback?: ProjectionRollback,
+  hostRoots: string[] = [],
+): Set<string> {
+  checkSkillTargets(targetDir, skills, managed, legacyRoot)
+  checkNewSharedLinks(targetDir, skills, hostRoots)
+  if (legacyRoot && linksDirectlyTo(targetDir, legacyRoot))
+    removeSkillLink(targetDir, rollback)
+  assertProjectionDirectory(targetDir)
+  makeProjectionDirectory(targetDir, rollback)
+  const wanted = new Set(skills.map(skill => skill.name))
+  const retired = new Set<string>()
+  for (const skill of skills)
+    writeSkillLink(skill.source, path.join(targetDir, skill.name), linkTypeForCurrentPlatform(), managed, rollback)
+  for (const entry of readdirSync(targetDir, { withFileTypes: true })) {
+    if (!entry.isSymbolicLink() || wanted.has(entry.name))
+      continue
+    const target = path.join(targetDir, entry.name)
+    if (managed(target)) {
+      removeSkillLink(target, rollback)
+      retired.add(entry.name)
+    }
+  }
+  return retired
 }
 
-/**
- * 同步展平的技能软链接，并清理过时链接。
- * @param sourceDir 源技能目录
- * @param targetDir 目标链接目录
- * @param moluoHome moluoxixi 根目录（用于识别自愈时需要删除的内部链接）
- */
-interface SyncFlattenedSkillsOptions {
-  excludedSkills?: string[]
+function availableSkills(directory: string): FlattenedSkillSource[] {
+  assertProjectionDirectory(directory)
+  if (!existsSync(directory))
+    return []
+  return collectFlattenedSkillSources(directory).filter(skill => existsSync(skill.source))
 }
 
 export function syncFlattenedSkills(
@@ -303,49 +421,13 @@ export function syncFlattenedSkills(
   moluoHome: string,
   options: SyncFlattenedSkillsOptions = {},
 ) {
-  if (!existsSync(sourceDir)) {
-    return
-  }
-  ensureManagedDirectory(targetDir)
-
-  const excludedSkills = new Set(options.excludedSkills ?? [])
-  const skillSources = collectFlattenedSkillSources(sourceDir)
-    .filter(skill => !excludedSkills.has(skill.name))
-  const currentSkills = new Set(skillSources.map(skill => skill.name))
-
-  // 自愈式同步：清理目标目录中不再需要的技能链接
-  if (existsSync(targetDir)) {
-    for (const entry of readdirSync(targetDir, { withFileTypes: true })) {
-      const targetPath = path.join(targetDir, entry.name)
-
-      if (entry.isSymbolicLink()) {
-        const isBroken = !existsSync(targetPath)
-
-        if (isBroken) {
-          removePath(targetPath)
-          console.log(`[cleanup] 已移除失效的死链接: ${entry.name}`)
-          continue
-        }
-
-        const resolvedPath = realpathSync(targetPath)
-        const isInternal = isPathInside(moluoHome, resolvedPath)
-          || isPathInside(process.cwd(), resolvedPath)
-
-        // 如果该链接指向我们的项目，但不在当前技能集合中，则视为过时并移除
-        if (isInternal && !currentSkills.has(entry.name)) {
-          removePath(targetPath)
-        }
-      }
-    }
-  }
-
-  // 为所有当前有效的技能创建或更新软链接
-  for (const skill of skillSources) {
-    const source = skill.source
-    const target = path.join(targetDir, skill.name)
-
-    replaceWithSymlink(source, target, linkTypeForCurrentPlatform())
-  }
+  if (!existsSync(sourceDir))
+    return new Set<string>()
+  const vendor = vendorSkillsPath(moluoHome)
+  const shared = sourceDir === vendor ? undefined : sourceDir
+  const skills = availableSkills(sourceDir).filter(skill => !options.excludedSkills?.includes(skill.name))
+  const managed = (link: string) => managedSkillLink(link, vendor, shared, options.retired) || options.observed?.(link) === true
+  return syncSkillTargets(targetDir, skills, managed, vendor, options.rollback, options.hostRoots)
 }
 
 /**
@@ -371,7 +453,7 @@ export async function syncFirstPartySkillsToVendor(sourceRoot: string, moluoHome
   }
 
   const vendorSkillsDir = vendorSkillsPath(moluoHome)
-  mkdirSync(vendorSkillsDir, { recursive: true })
+  assertProjectionDirectory(vendorSkillsDir)
 
   const seenSkillNames = new Map<string, { name: string, source: string, root: string }>()
 
@@ -400,40 +482,10 @@ export async function syncFirstPartySkillsToVendor(sourceRoot: string, moluoHome
         throw new Error(`Role/shared skill target conflict "${skill.name}": ${target} conflicts with ${skill.source}`)
     }
   }
-  const currentSkillNames = new Set(skillSources.map(skill => skill.name))
-  const normalizedSourceSkillRoots = sourceSkillRoots.map(canonicalPath)
-  const normalizedManagedSkillRoots = sourceBundleRoots.length > 0
-    ? sourceBundleRoots.flatMap(directory => readdirSync(directory, { withFileTypes: true })
-        .filter(entry => entry.isDirectory())
-        .map(entry => path.join(directory, entry.name, 'skills')))
-        .filter(existsSync)
-        .map(canonicalPath)
-    : normalizedSourceSkillRoots
-
-  for (const entry of readdirSync(vendorSkillsDir, { withFileTypes: true })) {
-    const targetPath = path.join(vendorSkillsDir, entry.name)
-    if (!entry.isSymbolicLink()) {
-      continue
-    }
-
-    if (!existsSync(targetPath)) {
-      removePath(targetPath)
-      continue
-    }
-
-    const resolvedPath = realpathSync(targetPath)
-    if (normalizedManagedSkillRoots.some(sourceSkillsDir => isPathInside(sourceSkillsDir, resolvedPath)) && !currentSkillNames.has(entry.name)) {
-      removePath(targetPath)
-    }
-  }
-
-  for (const skill of skillSources) {
-    replaceWithSymlink(
-      skill.source,
-      path.join(vendorSkillsDir, skill.name),
-      linkTypeForCurrentPlatform(),
-    )
-  }
+  const roots = [...sourceSkillRoots, ...sourceBundleRoots.flatMap(directory => readdirSync(directory, { withFileTypes: true })
+    .filter(entry => entry.isDirectory())
+    .map(entry => path.join(directory, entry.name, 'skills')))]
+  syncSkillTargets(vendorSkillsDir, skillSources, link => linksToSkillSource(link, roots))
 }
 
 export async function rebuildVendorSkillLinks({ homeDir, manifestPath }: { homeDir: string, manifestPath: string }): Promise<LinkEntry[]> {
@@ -443,7 +495,8 @@ export async function rebuildVendorSkillLinks({ homeDir, manifestPath }: { homeD
   const vendorSkillsDir = vendorSkillsPath(homeDir)
   const targetSources = new Map<string, string>()
 
-  resetDir(vendorSkillsDir)
+  assertProjectionDirectory(vendorSkillsDir)
+  const skills: FlattenedSkillSource[] = []
 
   for (const entry of plan) {
     if (!existsSync(entry.source)) {
@@ -462,31 +515,86 @@ export async function rebuildVendorSkillLinks({ homeDir, manifestPath }: { homeD
 
     for (const linkSource of linkSources) {
       rememberFlattenedTarget(targetSources, linkSource.target, linkSource.source)
-
-      if (isSamePath(linkSource.source, linkSource.target)) {
-        console.log(`[link] Skip (source === target): ${linkSource.target}`)
-        continue
-      }
-
-      mkdirSync(path.dirname(linkSource.target), { recursive: true })
-      replaceWithSymlink(linkSource.source, linkSource.target, linkTypeForCurrentPlatform())
+      skills.push({ name: path.basename(linkSource.target), source: linkSource.source })
     }
   }
 
-  // 为 vendor/skills 生成 .gitignore
-  const projectedSkillNames = readdirSync(vendorSkillsDir).filter(n => !n.startsWith('.'))
-
-  const gitignoreContent = [
+  const ignoreFile = path.join(vendorSkillsDir, '.gitignore')
+  const repos = path.join(homeDir, 'vendor', 'repos')
+  const managed = (link: string) => linksToSkillSource(link, [repos])
+  const generated = (names: string[]) => [
     '# 由 rebuildVendorSkillLinks 自动生成，请勿手动编辑',
     '# 这些 vendor skill 软链接应被 git 忽略',
-    ...projectedSkillNames,
+    ...names.filter(name => !name.startsWith('.')).sort(),
     '',
   ].join('\n')
-
-  mkdirSync(vendorSkillsDir, { recursive: true })
-  writeFileSync(path.join(vendorSkillsDir, '.gitignore'), gitignoreContent, 'utf8')
+  const previous = lstatSync(ignoreFile, { throwIfNoEntry: false })
+  if (previous) {
+    const owned = readdirSync(vendorSkillsDir).filter(name => managed(path.join(vendorSkillsDir, name)))
+    if (!previous.isFile() || readFileSync(ignoreFile, 'utf8') !== generated(owned))
+      skillConflict(ignoreFile)
+  }
+  syncSkillTargets(vendorSkillsDir, skills, managed)
+  if (previous)
+    unlinkSync(ignoreFile)
+  writeFileSync(ignoreFile, generated([...new Set(skills.map(skill => skill.name))]), { flag: 'wx' })
 
   return plan
+}
+
+function checkSharedSkills(moluoHome: string, sharedRoot: string, skills: FlattenedSkillSource[]) {
+  const vendor = vendorSkillsPath(moluoHome)
+  checkSkillTargets(sharedRoot, skills, link => managedSkillLink(link, vendor), vendor)
+}
+
+function checkPrivateSkills(
+  moluoHome: string,
+  sharedRoot: string,
+  hostRoot: string,
+  skills: FlattenedSkillSource[],
+  options: SyncFlattenedSkillsOptions,
+  retiringCommands?: ReadonlySet<string>,
+) {
+  const vendor = vendorSkillsPath(moluoHome)
+  const planned = new Map(skills.map(({ name }) => [name, path.join(sharedRoot, name)]))
+  // The host also inherits personal canonical skills. Ignore only known obsolete projections.
+  if (!linksDirectlyTo(sharedRoot, vendor)) {
+    for (const { name, source } of availableSkills(sharedRoot)) {
+      if (!managedSkillLink(source, vendor) && !planned.has(name))
+        planned.set(name, source)
+    }
+  }
+  const targets = [...planned]
+    .filter(([name]) => !options.excludedSkills?.includes(name))
+    .map(([name, source]) => ({ name, source }))
+  checkSkillTargets(hostRoot, targets, link => managedSkillLink(link, vendor, sharedRoot, options.retired), vendor, retiringCommands)
+}
+
+/** Run against staged names before setup or a version switch. Actual writes check the live paths again. */
+export function preflightInstallProjections(
+  paths: ProjectionPaths,
+  hosts: string[],
+  stagedVendorRoot: string,
+  skills: FlattenedSkillSource[],
+  retired?: ReadonlySet<string>,
+) {
+  const { moluoHome, globalAgentSkillsHome, userHome } = paths
+  const hostRoots: string[] = []
+  checkSharedSkills(moluoHome, globalAgentSkillsHome, skills)
+  for (const host of hosts) {
+    const config = findHostConfig(host)!
+    const { hostHome, projectSkills, skillsDirName, excludedSkills } = resolveHostPaths(config, userHome)
+    const hostRoot = path.join(hostHome, skillsDirName)
+    hostRoots.push(hostRoot)
+    if (!existsSync(hostHome))
+      continue
+    const retiring = preflightCommands(config, moluoHome, userHome, stagedVendorRoot, retired)
+    if (projectSkills)
+      checkPrivateSkills(moluoHome, globalAgentSkillsHome, hostRoot, skills, { excludedSkills, retired }, retiring)
+  }
+  checkNewSharedLinks(globalAgentSkillsHome, skills, hostRoots)
+  if (retired === undefined)
+    rememberNestedLinks(paths, hostRoots)
 }
 
 /**
@@ -502,11 +610,14 @@ export function projectSkillsToHost(
 ) {
   const agentsSkillsDir = agentsSkillsPath(userHome)
 
-  // 1. vendor/skills → ~/.agents/skills
-  syncCanonicalSkills(userHome, moluoHome)
-
-  // 2. ~/.agents/skills → 宿主 skills 目录
-  syncFlattenedSkills(agentsSkillsDir, hostSkillsHome, moluoHome, options)
+  const skills = availableSkills(vendorSkillsPath(moluoHome))
+  checkSharedSkills(moluoHome, agentsSkillsDir, skills)
+  checkPrivateSkills(moluoHome, agentsSkillsDir, hostSkillsHome, skills, options)
+  const retired = syncCanonicalSkills(userHome, moluoHome, hostSkillsHome, options.rollback)
+  syncFlattenedSkills(agentsSkillsDir, hostSkillsHome, moluoHome, {
+    ...options,
+    retired: new Set([...options.retired ?? [], ...retired]),
+  })
 }
 
 /**
@@ -518,7 +629,11 @@ export function cleanupLegacyHostSkillLinks(
   hostSkillsHome: string,
   userHome: string,
   moluoHome: string,
+  retired?: ReadonlySet<string>,
+  rollback?: ProjectionRollback,
 ) {
+  if (projectionDirectoryConflict(hostSkillsHome))
+    return
   const hostSkillsStats = lstatSync(hostSkillsHome, { throwIfNoEntry: false })
   // Never traverse a user-managed skills-directory symlink (or a non-directory
   // placeholder). The cleanup is limited to entries inside a real host skills
@@ -527,16 +642,15 @@ export function cleanupLegacyHostSkillLinks(
     return
 
   const canonicalSkillsHome = agentsSkillsPath(userHome)
+  if (isSamePath(canonicalSkillsHome, hostSkillsHome))
+    return
   for (const entry of readdirSync(hostSkillsHome, { withFileTypes: true })) {
     if (!entry.isSymbolicLink())
       continue
 
     const linkPath = path.join(hostSkillsHome, entry.name)
-    const linkTarget = path.resolve(path.dirname(linkPath), readlinkSync(linkPath))
-    const isLegacyLink = isPathInside(moluoHome, linkTarget)
-      || isPathInside(canonicalSkillsHome, linkTarget)
-    if (isLegacyLink)
-      unlinkSync(linkPath)
+    if (managedSkillLink(linkPath, vendorSkillsPath(moluoHome), canonicalSkillsHome, retired))
+      removeSkillLink(linkPath, rollback)
   }
 }
 
@@ -609,7 +723,7 @@ export function readInstalledMcpServers(moluoHome: string, role: string): Record
 
 function readHostConfigForMerge(targetFile: string): string {
   if (existsSync(targetFile) && lstatSync(targetFile).isSymbolicLink()) {
-    removePath(targetFile)
+    unlinkSync(targetFile)
     return ''
   }
   return existsSync(targetFile) ? readFileSync(targetFile, 'utf8').replace(/^\uFEFF/u, '') : ''
@@ -761,6 +875,8 @@ export function projectToHost({
   customSkillsDirName = 'skills',
   excludedSkills = [],
   projectSkills = true,
+  retired,
+  rollback,
   role = DEFAULT_ROLE,
   mcpHome = hostHome,
   mcp,
@@ -771,6 +887,8 @@ export function projectToHost({
   customSkillsDirName?: string
   excludedSkills?: string[]
   projectSkills?: boolean
+  retired?: ReadonlySet<string>
+  rollback?: ProjectionRollback
   role?: string
   mcpHome?: string
   mcp?: McpProjection
@@ -780,12 +898,13 @@ export function projectToHost({
       userHome,
       moluoHome,
       path.join(hostHome, customSkillsDirName),
-      { excludedSkills },
+      { excludedSkills, retired, rollback },
     )
   }
   else {
-    syncCanonicalSkills(userHome, moluoHome)
-    cleanupLegacyHostSkillLinks(path.join(hostHome, customSkillsDirName), userHome, moluoHome)
+    const hostRoot = path.join(hostHome, customSkillsDirName)
+    const removed = syncCanonicalSkills(userHome, moluoHome, hostRoot, rollback)
+    cleanupLegacyHostSkillLinks(hostRoot, userHome, moluoHome, new Set([...retired ?? [], ...removed]), rollback)
   }
   if (mcp)
     projectMcpToHost(moluoHome, role, mcpHome, mcp)
@@ -799,6 +918,8 @@ export function projectHostById(
   userHome: string,
   moluoHome: string,
   role = DEFAULT_ROLE,
+  retired?: ReadonlySet<string>,
+  rollback?: ProjectionRollback,
 ): { success: boolean } {
   const config = findHostConfig(host)
   if (!config) {
@@ -821,8 +942,16 @@ export function projectHostById(
 
   // Clear obsolete command files before normal skills can take over the same name.
   // Preflight also preserves modified command files instead of overwriting them with a skill link.
-  if (hasHostHome)
-    projectCommandsToHost(config, moluoHome, userHome)
+  if (hasHostHome) {
+    preflightInstallProjections(
+      { userHome, moluoHome, globalAgentSkillsHome: agentsSkillsPath(userHome) },
+      [host],
+      path.join(moluoHome, 'vendor'),
+      availableSkills(vendorSkillsPath(moluoHome)),
+      retired,
+    )
+    projectCommandsToHost(config, moluoHome, userHome, retired, rollback)
+  }
 
   projectToHost({
     userHome,
@@ -831,6 +960,8 @@ export function projectHostById(
     customSkillsDirName: skillsDirName,
     excludedSkills,
     projectSkills,
+    retired,
+    rollback,
     role,
     mcpHome,
     mcp: hasMcpHome ? mcp : undefined,

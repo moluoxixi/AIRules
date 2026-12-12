@@ -1,0 +1,4 @@
+interface:
+  display_name: Lite Workflow 研发协作
+  short_description: 调度八个独立角色，从需求、设计到代码审核、测试和缺陷复验，在关键决定处等你确认
+  default_prompt: 用 $lite-workflow 推进这项需求，先查已有资料，到需要我决定时停下来。

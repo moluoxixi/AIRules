@@ -23,7 +23,7 @@ from playwright.sync_api import expect, sync_playwright
 from reader_compat_support import ReaderSession, tree_snapshot
 
 
-class ReaderBrowserCompatibility(unittest.TestCase):
+class ChromiumEnvironment(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.playwright = sync_playwright().start()
@@ -35,6 +35,9 @@ class ReaderBrowserCompatibility(unittest.TestCase):
         cls.addClassCleanup(cls.browser.close)
         print(json.dumps({"browser": "chromium", "version": cls.browser.version}))
 
+
+
+class ReaderBrowserCompatibility(ChromiumEnvironment):
     def setUp(self):
         self.session = ReaderSession().fixture()
         self.addCleanup(self.session.close)

@@ -6,6 +6,7 @@ import type {
   ManagedEntrySpec,
   MaterializedPlan,
   PlannedAsset,
+  ProjectionRollback,
   RebuildVendorAssetsOptions,
   SourceKind,
   VendorAssetInventory,
@@ -749,6 +750,7 @@ async function commitManagedEntries(
   roleStagingRoot: string | undefined,
   homeDir: string,
   role: string,
+  projectAndVerify: RebuildVendorAssetsOptions['projectAndVerify'],
 ): Promise<void> {
   preflightManagedEntries(stagingRoot, roleStagingRoot, homeDir, role)
   const resolvedHome = path.resolve(homeDir)
@@ -770,6 +772,7 @@ async function commitManagedEntries(
   const committedEntries: ManagedEntryCommit[] = []
   const createdRoots: string[] = []
   const emptiedRoots: string[] = []
+  const rollback: ProjectionRollback = []
 
   try {
     fs.mkdirSync(nextRoot)
@@ -815,9 +818,22 @@ async function commitManagedEntries(
         entry.installedNext = true
       }
     }
+    // Retired directories cannot appear in the inventory used by projections.
+    for (const root of emptiedRoots)
+      removeEmptyDirectoryBestEffort(root, rollback)
+    await projectAndVerify?.(rollback)
   }
   catch (error) {
-    const rollbackErrors = rollbackManagedEntries(committedEntries)
+    const rollbackErrors: Error[] = []
+    for (const restore of rollback.reverse()) {
+      try {
+        restore()
+      }
+      catch (failure) {
+        rollbackErrors.push(failure instanceof Error ? failure : new Error(String(failure)))
+      }
+    }
+    rollbackErrors.push(...rollbackManagedEntries(committedEntries))
     for (const root of [...createdRoots].reverse()) {
       try {
         fs.rmdirSync(root)
@@ -830,7 +846,7 @@ async function commitManagedEntries(
     if (rollbackErrors.length > 0) {
       throw new AggregateError(
         [error, ...rollbackErrors],
-        `Role and vendor staging commit failed and rollback did not restore every managed asset: ${String(error)}`,
+        `Role and vendor staging commit failed and rollback did not restore every managed asset: ${String(error)}; backups: ${backupRoot}; ${rollbackErrors.join('; ')}`,
       )
     }
 
@@ -838,37 +854,37 @@ async function commitManagedEntries(
     throw new Error(`Role and vendor staging commit failed; previous managed assets restored: ${String(error)}`, { cause: error })
   }
 
-  for (const root of emptiedRoots)
-    removeEmptyDirectoryBestEffort(root)
   removeBestEffort(nextWorkspace)
   removeBestEffort(backupRoot)
 }
 
-function removeEmptyDirectoryBestEffort(target: string): void {
+function removeEmptyDirectoryBestEffort(target: string, rollback?: ProjectionRollback): void {
   try {
+    const mode = fs.statSync(target).mode & 0o777
     fs.rmdirSync(target)
+    rollback?.push(() => fs.mkdirSync(target, { mode }))
   }
   catch {
     // Host junctions can keep an empty skill directory locked until projection finishes.
   }
 }
 
-function cleanupEmptyDirectoryTree(root: string): void {
+function cleanupEmptyDirectoryTree(root: string, rollback?: ProjectionRollback): void {
   for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
     if (entry.isDirectory())
-      cleanupEmptyDirectoryTree(path.join(root, entry.name))
+      cleanupEmptyDirectoryTree(path.join(root, entry.name), rollback)
   }
-  removeEmptyDirectoryBestEffort(root)
+  removeEmptyDirectoryBestEffort(root, rollback)
 }
 
-export function cleanupEmptyVendorSkillDirectories(homeDir: string): void {
+export function cleanupEmptyVendorSkillDirectories(homeDir: string, rollback?: ProjectionRollback): void {
   const skillsRoot = path.resolve(homeDir, 'vendor', 'skills')
   if (!fs.existsSync(skillsRoot))
     return
   requirePlainDirectoryOrMissing(skillsRoot, 'Managed vendor skills root')
   for (const entry of fs.readdirSync(skillsRoot, { withFileTypes: true })) {
     if (entry.isDirectory())
-      cleanupEmptyDirectoryTree(path.join(skillsRoot, entry.name))
+      cleanupEmptyDirectoryTree(path.join(skillsRoot, entry.name), rollback)
   }
 }
 
@@ -882,8 +898,8 @@ export async function rebuildVendorAssets(options: RebuildVendorAssetsOptions): 
   try {
     const inventory = validateInventory(stagingRoot, finalVendorRoot, role, roleStagingRoot)
     preflightManagedEntries(stagingRoot, roleStagingRoot, options.homeDir, role)
-    await options.beforeCommit?.()
-    await commitManagedEntries(stagingRoot, roleStagingRoot, options.homeDir, role)
+    await options.beforeCommit?.(inventory, stagingRoot)
+    await commitManagedEntries(stagingRoot, roleStagingRoot, options.homeDir, role, options.projectAndVerify)
     return inventory
   }
   finally {

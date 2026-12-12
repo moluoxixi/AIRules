@@ -1,5 +1,6 @@
 import type { CommandSource } from './command-source.js'
 import type { CommandProjection, HostConfig } from './types/hosts.js'
+import type { ProjectionRollback } from './types/vendor-staging.js'
 import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
@@ -8,7 +9,7 @@ import { parseDocument, stringify, visit } from 'yaml'
 import { canonicalPath, isPathInside } from './canonical-path.js'
 import { discoverCommandSources, readCommandSource } from './command-source.js'
 import { resolveGlobalAgentSkillsPath, resolveHostPaths } from './hosts.js'
-import { collectFlattenedSkillSources } from './skill-projection.js'
+import { assertProjectionDirectory, collectFlattenedSkillSources, makeProjectionDirectory, managedSkillLink } from './skill-projection.js'
 
 interface OutputFile {
   content: Buffer
@@ -128,15 +129,16 @@ function resources(source: CommandSource): Map<string, OutputFile> {
   return files
 }
 
-function createPlan(config: HostConfig, moluoHome: string, userHome: string): CommandPlan {
+function createPlan(config: HostConfig, moluoHome: string, userHome: string, vendorRoot = path.join(moluoHome, 'vendor')): CommandPlan {
   const resolved = resolveHostPaths(config, userHome)
+  assertProjectionDirectory(resolved.hostHome)
   const hostHome = canonicalPath(resolved.hostHome)
   const projection: CommandProjection = resolved.commands ?? {
     format: 'skill',
     relDir: resolved.skillsDirName,
     invocationPolicy: 'unverified',
   }
-  const sources = discoverCommandSources(path.join(moluoHome, 'vendor', 'commands'))
+  const sources = discoverCommandSources(path.join(vendorRoot, 'commands'))
   const files = new Map<string, OutputFile>()
   const names = new Set<string>()
   const packageRoots = new Set<string>()
@@ -229,7 +231,7 @@ function matches(file: OutputFile, record: FileRecord): boolean {
   return hash(file.content) === record.hash && (process.platform === 'win32' || file.mode === record.mode)
 }
 
-function rejectSharedSkillDuplicates(plan: CommandPlan, config: HostConfig, moluoHome: string, userHome: string, owned: Record<string, FileRecord>): void {
+function rejectSharedSkillDuplicates(plan: CommandPlan, config: HostConfig, moluoHome: string, userHome: string, owned: Record<string, FileRecord>, stagedSkills: string, retired?: ReadonlySet<string>): void {
   const { skillsDirName } = resolveHostPaths(config, userHome)
   const roots = [resolveGlobalAgentSkillsPath(userHome)]
   if (plan.projection.format === 'markdown')
@@ -249,30 +251,32 @@ function rejectSharedSkillDuplicates(plan: CommandPlan, config: HostConfig, molu
       if (Object.keys(owned).some(filename => filename.startsWith(`${relative}/`)))
         continue
       // The ordinary skills sync removes stale AIRules links after a role switch.
-      if (stats.isSymbolicLink() && (!fs.existsSync(target) || isPathInside(moluoHome, target)))
+      if (stats.isSymbolicLink() && name === source.name
+        && managedSkillLink(target, path.join(moluoHome, 'vendor', 'skills'), roots[0], retired)
+        && !fs.existsSync(path.join(stagedSkills, name, 'SKILL.md'))) {
         continue
+      }
       throw new Error(`Command "${source.name}" conflicts with an existing skill: ${target}`)
     }
   }
 }
 
 /** Only old AIRules skill links are replaceable; arbitrary user symlinks stay protected. */
-function staleSkillLinks(plan: CommandPlan, moluoHome: string, userHome: string): Map<string, string> {
+function staleSkillLinks(plan: CommandPlan, moluoHome: string, userHome: string, stagedSkills: string, retired?: ReadonlySet<string>): Map<string, string> {
   const links = new Map<string, string>()
   if (plan.projection.format !== 'skill')
     return links
-  const managedRoots = [path.join(moluoHome, 'vendor', 'skills'), resolveGlobalAgentSkillsPath(userHome)]
+  const vendor = path.join(moluoHome, 'vendor', 'skills')
+  const shared = resolveGlobalAgentSkillsPath(userHome)
   for (const source of plan.sources) {
     const relative = path.posix.join(plan.projection.relDir, source.name)
     safeTarget(plan.hostHome, path.posix.dirname(relative))
     const target = path.join(plan.hostHome, relative)
     if (!fs.lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink())
       continue
-    const link = fs.readlinkSync(target)
-    const destination = path.resolve(path.dirname(target), link)
-    if (managedRoots.some(root => isPathInside(root, destination))
-      && !fs.existsSync(path.join(moluoHome, 'vendor', 'skills', source.name, 'SKILL.md'))) {
-      links.set(relative, link)
+    if (managedSkillLink(target, vendor, shared, retired)
+      && !fs.existsSync(path.join(stagedSkills, source.name, 'SKILL.md'))) {
+      links.set(relative, fs.readlinkSync(target))
     }
   }
   return links
@@ -294,22 +298,26 @@ function assertReplaceableDirectory(directory: string, root: string, removable: 
   }
 }
 
-/** Ordinary skill projection replaces its whole target; do not let it erase command user additions. */
-function protectSkillTakeover(plan: CommandPlan, config: HostConfig, moluoHome: string, userHome: string, removable: Set<string>): void {
-  const { projectSkills, skillsDirName, excludedSkills } = resolveHostPaths(config, userHome)
+/** Only a fully owned, unmodified command package can make way for a skill. */
+function protectSkillTakeover(plan: CommandPlan, config: HostConfig, stagedSkills: string, userHome: string, removable: Set<string>): Set<string> {
+  const retiring = new Set<string>()
+  const { hostHome, projectSkills, skillsDirName, excludedSkills } = resolveHostPaths(config, userHome)
   if (!projectSkills || removable.size === 0)
-    return
+    return retiring
   // Private host skills also include user-owned canonical skills, not just vendor output.
-  const sourceRoots = [path.join(moluoHome, 'vendor', 'skills'), resolveGlobalAgentSkillsPath(userHome)]
+  const sourceRoots = [stagedSkills, resolveGlobalAgentSkillsPath(userHome)]
   const skills = sourceRoots.filter(root => fs.existsSync(root)).flatMap(root => collectFlattenedSkillSources(root))
   for (const skill of skills) {
     const relative = path.posix.join(skillsDirName, skill.name)
     if (excludedSkills.includes(skill.name) || ![...removable].some(file => file.startsWith(`${relative}/`)))
       continue
     const target = safeTarget(plan.hostHome, relative)
-    if (fs.lstatSync(target, { throwIfNoEntry: false })?.isDirectory())
+    if (fs.lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) {
       assertReplaceableDirectory(target, plan.hostHome, removable)
+      retiring.add(path.join(hostHome, relative))
+    }
   }
+  return retiring
 }
 
 function removeEmptyTree(directory: string): void {
@@ -322,8 +330,8 @@ function removeEmptyTree(directory: string): void {
   fs.rmdirSync(directory)
 }
 
-function atomicWrite(filename: string, file: OutputFile): void {
-  fs.mkdirSync(path.dirname(filename), { recursive: true })
+function atomicWrite(filename: string, file: OutputFile, rollback?: ProjectionRollback): void {
+  makeProjectionDirectory(path.dirname(filename), rollback)
   const temporary = path.join(path.dirname(filename), `.airules-command-${randomUUID()}.tmp`)
   try {
     fs.writeFileSync(temporary, file.content, { mode: file.mode, flag: 'wx' })
@@ -335,27 +343,39 @@ function atomicWrite(filename: string, file: OutputFile): void {
   }
 }
 
-function pruneEmptyParents(filename: string, root: string): void {
+function pruneEmptyParents(filename: string, root: string, rollback: ProjectionRollback): void {
   let directory = path.dirname(filename)
   while (directory !== root && isPathInside(root, directory)) {
     if (!fs.existsSync(directory) || fs.readdirSync(directory).length > 0)
       return
-    fs.rmdirSync(directory)
+    const removed = directory
+    const mode = fs.statSync(removed).mode & 0o777
+    fs.rmdirSync(removed)
+    rollback.push(() => {
+      assertProjectionDirectory(path.dirname(removed))
+      fs.mkdirSync(removed, { mode })
+    })
     directory = path.dirname(directory)
   }
 }
 
-/** Project once per host; never put command wrappers in the shared skills directory. */
-export function projectCommandsToHost(config: HostConfig, moluoHome: string, userHome: string): number {
-  const plan = createPlan(config, moluoHome, userHome)
+function prepareCommands(
+  config: HostConfig,
+  moluoHome: string,
+  userHome: string,
+  vendorRoot = path.join(moluoHome, 'vendor'),
+  retired?: ReadonlySet<string>,
+) {
+  const plan = createPlan(config, moluoHome, userHome, vendorRoot)
   const previous = readState(plan)
   if (plan.sources.length === 0 && !previous)
-    return 0
+    return
+  const stagedSkills = path.join(vendorRoot, 'skills')
   const previousFiles = previous?.files ?? {}
-  rejectSharedSkillDuplicates(plan, config, moluoHome, userHome, previousFiles)
-  const staleLinks = staleSkillLinks(plan, moluoHome, userHome)
+  rejectSharedSkillDuplicates(plan, config, moluoHome, userHome, previousFiles, stagedSkills, retired)
+  const staleLinks = staleSkillLinks(plan, moluoHome, userHome, stagedSkills, retired)
   const removable = new Set(Object.keys(previousFiles).filter(relative => !plan.files.has(relative)))
-  protectSkillTakeover(plan, config, moluoHome, userHome, removable)
+  const retiring = protectSkillTakeover(plan, config, stagedSkills, userHome, removable)
   const absent = new Set([...removable, ...staleLinks.keys()])
   for (const root of plan.packageRoots) {
     const target = safeTarget(plan.hostHome, root, absent)
@@ -388,77 +408,94 @@ export function projectCommandsToHost(config: HostConfig, moluoHome: string, use
     }
     backups.set(relative, undefined)
   }
+  return { plan, staleLinks, removable, retiring, backups, replacementDirectories }
+}
+
+/** Validate staged commands, including transitions between ordinary skills and commands. */
+export function preflightCommands(config: HostConfig, moluoHome: string, userHome: string, vendorRoot: string, retired?: ReadonlySet<string>) {
+  return prepareCommands(config, moluoHome, userHome, vendorRoot, retired)?.retiring
+}
+
+/** Refuse to overwrite a change made after preflight, including during recovery. */
+function checkCommandFile(target: string, expected: OutputFile | undefined) {
+  assertProjectionDirectory(path.dirname(target))
+  const actual = readOutput(target)
+  if (actual ? !expected || !matches(actual, fileRecord(expected)) : expected)
+    throw new Error(`Command target changed, preserved: ${target}`)
+}
+
+function installCommandFile(target: string, desired: OutputFile, previous: OutputFile | undefined, undo: ProjectionRollback) {
+  checkCommandFile(target, previous)
+  if (previous && matches(previous, fileRecord(desired)))
+    return
+  atomicWrite(target, desired, undo)
+  undo.push(() => {
+    checkCommandFile(target, desired)
+    if (previous)
+      atomicWrite(target, previous)
+    else
+      fs.unlinkSync(target)
+  })
+}
+
+/** Project once per host; never put command wrappers in the shared skills directory. */
+export function projectCommandsToHost(config: HostConfig, moluoHome: string, userHome: string, retired?: ReadonlySet<string>, rollback?: ProjectionRollback): number {
+  const prepared = prepareCommands(config, moluoHome, userHome, undefined, retired)
+  if (!prepared)
+    return 0
+  const { plan, staleLinks, removable, backups, replacementDirectories } = prepared
   const oldState = readOutput(plan.stateFile)
   const state: CommandState = {
     version: 1,
     hostHome: plan.hostHome,
     files: Object.fromEntries([...plan.files].map(([relative, file]) => [relative, fileRecord(file)])),
   }
-  const written = new Set<string>()
-  const removedLinks = new Set<string>()
+  // A full install owns rollback until every host has passed verification.
+  const undo: ProjectionRollback = rollback ?? []
   try {
-    for (const relative of staleLinks.keys()) {
-      fs.unlinkSync(path.join(plan.hostHome, relative))
-      removedLinks.add(relative)
+    for (const [relative, source] of staleLinks) {
+      const target = path.join(plan.hostHome, relative)
+      assertProjectionDirectory(path.dirname(target))
+      if (fs.readlinkSync(target) !== source)
+        throw new Error(`Command target changed, preserved: ${target}`)
+      fs.unlinkSync(target)
+      undo.push(() => {
+        assertProjectionDirectory(path.dirname(target))
+        fs.symlinkSync(source, target, process.platform === 'win32' ? 'junction' : 'dir')
+      })
     }
     for (const relative of removable) {
       const target = safeTarget(plan.hostHome, relative)
-      fs.rmSync(target, { force: true })
-      pruneEmptyParents(target, plan.hostHome)
+      const previous = backups.get(relative)
+      checkCommandFile(target, previous)
+      if (previous) {
+        fs.unlinkSync(target)
+        undo.push(() => {
+          checkCommandFile(target, undefined)
+          atomicWrite(target, previous)
+        })
+      }
+      pruneEmptyParents(target, plan.hostHome, undo)
     }
     for (const relative of replacementDirectories) {
       const target = safeTarget(plan.hostHome, relative)
       if (fs.existsSync(target))
         removeEmptyTree(target)
     }
-    for (const [relative, desired] of plan.files) {
-      const target = safeTarget(plan.hostHome, relative)
-      if (!backups.get(relative) || !matches(backups.get(relative)!, fileRecord(desired))) {
-        atomicWrite(target, desired)
-        written.add(relative)
-      }
-    }
-    atomicWrite(plan.stateFile, { content: Buffer.from(`${JSON.stringify(state, null, 2)}\n`), mode: 0o600 })
+    for (const [relative, desired] of plan.files)
+      installCommandFile(safeTarget(plan.hostHome, relative), desired, backups.get(relative), undo)
+    installCommandFile(plan.stateFile, { content: Buffer.from(`${JSON.stringify(state, null, 2)}\n`), mode: 0o600 }, oldState, undo)
   }
   catch (error) {
+    if (rollback)
+      throw new Error(`Command projection failed: ${String(error)}`, { cause: error })
     const failures: string[] = []
-    for (const relative of [...written].reverse()) {
+    for (const restore of undo.reverse()) {
       try {
-        const target = safeTarget(plan.hostHome, relative)
-        fs.rmSync(target, { force: true })
+        restore()
       }
       catch (rollbackError) { failures.push(String(rollbackError)) }
     }
-    // Include failed writes: mkdir may have succeeded before rename failed.
-    for (const relative of [...plan.files.keys()].sort((left, right) => right.length - left.length)) {
-      try {
-        pruneEmptyParents(path.join(plan.hostHome, relative), plan.hostHome)
-      }
-      catch (rollbackError) { failures.push(String(rollbackError)) }
-    }
-    for (const [relative, backup] of backups) {
-      if (backup) {
-        try {
-          atomicWrite(safeTarget(plan.hostHome, relative), backup)
-        }
-        catch (rollbackError) { failures.push(String(rollbackError)) }
-      }
-    }
-    for (const relative of removedLinks) {
-      try {
-        const target = safeTarget(plan.hostHome, relative)
-        fs.mkdirSync(path.dirname(target), { recursive: true })
-        fs.symlinkSync(staleLinks.get(relative)!, target, process.platform === 'win32' ? 'junction' : 'dir')
-      }
-      catch (rollbackError) { failures.push(String(rollbackError)) }
-    }
-    try {
-      if (oldState)
-        atomicWrite(plan.stateFile, oldState)
-      else
-        fs.rmSync(plan.stateFile, { force: true })
-    }
-    catch (rollbackError) { failures.push(String(rollbackError)) }
     throw new Error(`Command projection failed: ${String(error)}${failures.length ? `; rollback errors: ${failures.join('; ')}` : ''}`)
   }
   if (plan.sources.length > 0 && plan.projection.invocationPolicy === 'unverified') {

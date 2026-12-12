@@ -1,9 +1,9 @@
 schema_version: 2
 role_id: lite-workflow
-role_version: 0.17.0
+role_version: 0.18.0
 status: experimental
 canonical_root: bundles/lite-workflow
-description: Project panoramas for tasks, product requirements and product features, with optional task cards and reviewable evidence.
+description: Coordinate independent development roles with human review, project panoramas, task cards and verifiable evidence.
 extends_roles: []
 provides:
   capabilities: []
@@ -11,6 +11,7 @@ installation:
   hosts: [codex]
   assets:
     skills: skills
+    commands: commands
   role_vendor:
     name: requirement-flow-role
     source: https://github.com/moluoxixi/AIRules.git
@@ -20,32 +21,64 @@ installation:
       - kind: skills
         source_base_dir: bundles/lite-workflow/skills
         skills:
+          - backend-review
+          - frontend-review
+          - lite-workflow
           - requirement-flow
           - requirement-task
+          - ui-review
   distribution:
     bootstrap_manifest: role.yaml
     full_role_path_required: true
     npm_embedded_source: false
+    optional_setup:
+      codex: requirement-flow/scripts/ponytail.py
     required_skill_files:
+      backend-review:
+        - agents/openai.yaml
+      frontend-review:
+        - agents/openai.yaml
+      ui-review:
+        - agents/openai.yaml
+      lite-workflow:
+        - agents/openai.yaml
+        - references/connection.md
+        - scripts/connect.py
+        - references/recovery.md
+        - scripts/role.py
       requirement-flow:
+        - references/atlas.md
         - references/business.md
+        - references/ponytail.md
         - references/project.md
         - references/reader.md
         - references/verification.md
         - references/work.md
         - references/workflow-conflicts.md
+        - scripts/atlas.py
+        - scripts/atlas_assertion.py
+        - scripts/atlas_facts.py
+        - scripts/atlas_sources.py
         - scripts/cli_output.py
+        - scripts/codex_host.py
+        - scripts/dispatch.py
         - scripts/evidence.py
         - scripts/feature_scan.py
+        - scripts/lifecycle.py
         - scripts/panorama.html
         - scripts/panorama.py
         - scripts/ponytail.py
+        - scripts/ponytail_source.py
         - scripts/project.py
         - scripts/project_view.py
         - scripts/reader.py
+        - scripts/task_dispatch.py
         - scripts/workflow_conflicts.py
+        - reader/atlas.html
         - reader/index.html
         - reader/metadata.mjs
+        - reader/assets/atlas.css
+        - reader/assets/atlas.js
         - reader/assets/reader.css
         - reader/assets/reader.js
         - reader/assets/search.js

@@ -248,7 +248,7 @@ it('install - 全局技能链接尊重调用方提供的 canonical 目标目录'
   assert.equal(fs.existsSync(path.join(userHome, '.agents', 'skills', 'skill-one')), false)
 }))
 
-it('install - replaceWithSymlink 跳过同路径、复用正确链接并替换错误目标', () => withTempDir('airules-link-', (tmpDir) => {
+it('install - replaceWithSymlink 跳过同路径、复用正确链接并保护未受管目标', () => withTempDir('airules-link-', (tmpDir) => {
   const source = path.join(tmpDir, 'source')
   const target = path.join(tmpDir, 'target')
   const other = path.join(tmpDir, 'other')
@@ -268,8 +268,8 @@ it('install - replaceWithSymlink 跳过同路径、复用正确链接并替换�
   replaceWithSymlink(source, target, 'junction')
   assert.equal(fs.readlinkSync(target), before)
 
-  replaceWithSymlink(other, target, 'junction')
-  assert.equal(realLinkPath(target), realLinkPath(other))
+  assert.throws(() => replaceWithSymlink(other, target, 'junction'), /Skill target conflict/u)
+  assert.equal(fs.readlinkSync(target), before)
 }))
 
 it('roles - 未声明继承的角色不隐式叠加 common', async () => {
@@ -363,6 +363,7 @@ it('install - Hermes 复用 canonical skills 并只清理旧 AIRules 链接', ()
   writeFile(path.join(hermesHome, 'SOUL.md'), '# Soul\n\n身份与人格描述。\n')
   fs.mkdirSync(path.join(vendorSkillsDir, 'api-docs'), { recursive: true })
   fs.mkdirSync(path.join(hermesHome, 'skills'), { recursive: true })
+  fs.symlinkSync(path.join(vendorSkillsDir, 'api-docs'), path.join(hermesHome, 'skills', 'api-docs'), linkType)
   fs.symlinkSync(path.join(vendorSkillsDir, 'api-docs'), path.join(hermesHome, 'skills', 'legacy-api-docs'), linkType)
   writeFile(path.join(hermesHome, 'skills', 'user-skill', 'SKILL.md'), 'user skill\n')
 
@@ -377,7 +378,7 @@ it('install - Hermes 复用 canonical skills 并只清理旧 AIRules 链接', ()
   assert.equal(soul, '# Soul\n\n身份与人格描述。\n')
 
   assert.equal(fs.existsSync(path.join(hermesHome, 'skills', 'api-docs')), false)
-  assert.equal(fs.existsSync(path.join(hermesHome, 'skills', 'legacy-api-docs')), false)
+  assert.ok(fs.lstatSync(path.join(hermesHome, 'skills', 'legacy-api-docs')).isSymbolicLink())
   assert.equal(fs.readFileSync(path.join(hermesHome, 'skills', 'user-skill', 'SKILL.md'), 'utf8'), 'user skill\n')
   assert.ok(fs.lstatSync(path.join(userHome, '.agents', 'skills', 'api-docs')).isSymbolicLink())
 }))
@@ -661,15 +662,18 @@ it('install - canonical skills 宿主只清理 AIRules 旧链接并保留用户�
   fs.mkdirSync(vendorSkill, { recursive: true })
   fs.mkdirSync(externalSkill, { recursive: true })
   writeFile(path.join(hostSkills, 'user-file', 'SKILL.md'), 'user\n')
+  fs.symlinkSync(vendorSkill, path.join(hostSkills, 'managed'), 'junction')
   fs.symlinkSync(vendorSkill, path.join(hostSkills, 'legacy-managed'), 'junction')
   fs.symlinkSync(externalSkill, path.join(hostSkills, 'user-link'), 'junction')
   fs.mkdirSync(path.join(userHome, '.agents', 'skills', 'canonical'), { recursive: true })
   fs.symlinkSync(path.join(userHome, '.agents', 'skills', 'canonical'), path.join(hostSkills, 'legacy-canonical'), 'junction')
+  fs.symlinkSync(path.join(userHome, '.agents', 'skills', 'canonical'), path.join(hostSkills, 'canonical'), 'junction')
 
   cleanupLegacyHostSkillLinks(hostSkills, userHome, moluoHome)
 
-  assert.equal(fs.existsSync(path.join(hostSkills, 'legacy-managed')), false)
-  assert.equal(fs.existsSync(path.join(hostSkills, 'legacy-canonical')), false)
+  assert.equal(fs.lstatSync(path.join(hostSkills, 'managed'), { throwIfNoEntry: false }), undefined)
+  for (const name of ['legacy-managed', 'legacy-canonical', 'canonical'])
+    assert.ok(fs.lstatSync(path.join(hostSkills, name)).isSymbolicLink())
   assert.ok(fs.existsSync(path.join(hostSkills, 'user-file', 'SKILL.md')))
   assert.ok(fs.lstatSync(path.join(hostSkills, 'user-link')).isSymbolicLink())
 }))

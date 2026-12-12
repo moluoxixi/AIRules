@@ -17,34 +17,30 @@ AIRules 安装器负责用户级 package setup、资产分发和受管 skills/co
 
 ## `lite-workflow`
 
-面向能够自主判断和执行的新模型，与官方 Ponytail 默认 full 配合，保留业务理解、上下文接续和可复核的交付依据。
-
-入口 Skill 调度独立 Agent、任务归档与经验命令的后续设计见[下一阶段计划](bundles/lite-workflow/NEXT.md)；该计划尚未实现。
+用 `$requirement-flow` 请 Codex 生成只读业务地图。点开功能查产品原文、实现和各端验证结果。用 `$requirement-task` 找回任务采用的版本和下一步。要开发时用 [`$lite-workflow`](bundles/lite-workflow/skills/lite-workflow/SKILL.md) 调度八个角色，由你决定需求归属、验收用例、开发方案与开工范围、归档对象。
 
 ### 安装
 
 ```bash
 npm install --global moluoxixi-ai-rules@latest
 airules install lite-workflow --host codex
-python3 ~/.agents/skills/requirement-flow/scripts/ponytail.py setup --default full
 airules verify lite-workflow --host codex
+python3 -B ~/.agents/skills/requirement-flow/scripts/ponytail.py doctor --lw
 ```
 
-从旧套装升级时，先将安装器升级到支持 `lite-workflow` 的发布版本，再使用新 ID 安装和校验。旧套装 ID `requirement-flow` 已停用，不保留别名。项目中的业务文档、任务与交接数据继续保留；`requirement-task`、`requirement-flow` 的技能名称、`~/.agents/skills/` 下的安装路径和调用方式不变。
-
-本套装分发 `requirement-task`（开卡与接续）和 `requirement-flow`（维护任务、产品需求、产品功能全景图），Ponytail 通过官方插件机制单独安装、升级和切档。首次按提示完成原生 hooks 审查，再开新会话；专项能力按需调用。无需逐项目初始化，安装与运行验证的边界见套装说明。
+安装命令获取已发布的安装器和分发源。0.18.0 的本地候选与远端版本需分开核对。旧套装 ID `requirement-flow` 已停用，原有两个技能名称和项目资料路径保留。
 
 ### 功能
 
-简单任务直接推进。项目全景图保存最新确认的需求口径、按环境核实的功能和每次任务采用的版本、实测与缺口。AI 读 `model.json`，人从同源生成的 `handbook.html` 查看需求全景图；项目已有规范、原型和回执作为来源链接。
+地图展示项目、需求、功能、实现和任务五个视角。点进一条需求，可以分开看状态机、前后端逻辑闭环和各端的实测记录。两项审核中有一项未通过，就暂停相关开发。
 
-可选项目阅读器按业务或功能查找全景图，查看已有 Markdown 导览、原文及证据。命令采证工具保存原始输出与输入摘要，业务结论以具体断言和环境观察为依据。
+当前候选在安装时检查官方 Ponytail，根据现有设置取用，允许关闭。前端、后端和界面检查按需调用。只有明确接入时才核对工作根和项目配置。用 `lw-experience` 显式提炼选定任务的经验。
 
 ### 用法
 
-日常直接从 Codex 提出需求，或使用 `$requirement-flow`。更新时使用上面的 `airules install lite-workflow --host codex` 命令，项目业务文档与交接记录由项目自行保存。详见[套装说明](bundles/lite-workflow/README.md)。
+在项目目录中对 Codex 说“用 $requirement-flow 只读查看我选的资料，告诉我目前卡在哪，点开能看到依据”。想继续上次的任务，可以说“用 $requirement-task 查上次采用的版本，告诉我还差哪一步”。
 
-实际演练、证据与未验证范围见[验证记录](bundles/lite-workflow/VERIFICATION.md)，其中保留失败发现及其闭环依据。
+[首次使用](bundles/lite-workflow/README.md) · [验证范围](bundles/lite-workflow/VERIFICATION.md) · [本地进度](bundles/lite-workflow/NEXT.md)
 
 ## `general`
 
