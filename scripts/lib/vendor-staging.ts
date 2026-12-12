@@ -488,6 +488,17 @@ export function buildStagingPlan(
   }
 }
 
+function copyStagedAsset(source: string, target: string, dereference: boolean): void {
+  // Node 22 on Windows can write a different path for non-ASCII names
+  // (nodejs/node#61878). Accept every entry to use the Unicode-safe walk
+  // instead of the native recursive copy, including for nested filenames.
+  fs.cpSync(source, target, {
+    recursive: true,
+    dereference,
+    filter: process.platform === 'win32' ? () => true : undefined,
+  })
+}
+
 function copyPlannedAsset(
   stagingRoot: string,
   asset: PlannedAsset,
@@ -499,7 +510,7 @@ function copyPlannedAsset(
     fs.writeFileSync(target, `${JSON.stringify({ mcpServers }, null, 2)}\n`, 'utf8')
     return
   }
-  fs.cpSync(asset.source, target, { recursive: true, dereference: true })
+  copyStagedAsset(asset.source, target, true)
 }
 
 function materializePlan(plan: VendorStagingPlan, role: string): MaterializedPlan {
@@ -534,7 +545,7 @@ function materializePlan(plan: VendorStagingPlan, role: string): MaterializedPla
     if (plan.roleSource !== undefined && plan.roleVendorId !== undefined) {
       roleStagingRoot = path.join(buildRoot, 'roles', role)
       fs.mkdirSync(path.dirname(roleStagingRoot), { recursive: true })
-      fs.cpSync(plan.roleSource, roleStagingRoot, { recursive: true, dereference: false })
+      copyStagedAsset(plan.roleSource, roleStagingRoot, false)
       validateSourceTree(roleStagingRoot, buildRoot, 'staged-role', new Set())
     }
     return { buildRoot, stagingRoot, roleStagingRoot }
@@ -776,7 +787,7 @@ async function commitManagedEntries(
 
   try {
     fs.mkdirSync(nextRoot)
-    fs.cpSync(stagingRoot, nextRoot, { recursive: true, dereference: true })
+    copyStagedAsset(stagingRoot, nextRoot, true)
     const specs: ManagedEntrySpec[] = managedEntryNames.map(name => ({
       current: path.join(vendorRoot, name),
       next: path.join(nextRoot, name),
@@ -786,7 +797,7 @@ async function commitManagedEntries(
     if (roleStagingRoot !== undefined) {
       const nextRole = path.join(nextWorkspace, 'roles', role)
       fs.mkdirSync(path.dirname(nextRole), { recursive: true })
-      fs.cpSync(roleStagingRoot, nextRole, { recursive: true, dereference: true })
+      copyStagedAsset(roleStagingRoot, nextRole, true)
       specs.unshift({
         current: path.join(rolesRoot, role),
         next: nextRole,

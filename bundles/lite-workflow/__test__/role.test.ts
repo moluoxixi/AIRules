@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cp } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -45,9 +46,16 @@ it.concurrent('loads roles from the projected --home even when the default bundl
     const { moluoHome: homeDir, manifestPath } = resolveToolPaths(repo, path.join(sandbox, '自定义 home'), userHome, bundle)
     const manifest = await loadVendorManifest(manifestPath)
     const checkout = path.join(homeDir, manifest.vendors['requirement-flow-role'].cloneDir, 'bundles', bundle)
+    // Prepare the checkout independently of the synchronous installer. Native
+    // recursive cpSync on Windows with Node 22 can corrupt a Chinese path.
     for (const name of ['role.yaml', 'skills', 'agents', 'commands'])
-      cpSync(path.join(bundleDirectory, name), path.join(checkout, name), { recursive: true })
-    await rebuildVendorAssets({ homeDir, role: bundle, manifestPath, manifest })
+      await cp(path.join(bundleDirectory, name), path.join(checkout, name), { recursive: true })
+    const review = path.join('skills', 'backend-review', 'SKILL.md')
+    const original = readFileSync(path.join(bundleDirectory, review))
+    expect(readFileSync(path.join(checkout, review))).toEqual(original)
+    const install = () => rebuildVendorAssets({ homeDir, role: bundle, manifestPath, manifest })
+    await install()
+    expect(readFileSync(path.join(homeDir, 'vendor', review))).toEqual(original)
     const paths = { ...getDefaultInstallPaths(userHome), moluoHome: homeDir }
     ensureInstallRoot(paths)
     ensureGlobalSkillLink(paths)
@@ -84,7 +92,7 @@ it.concurrent('loads roles from the projected --home even when the default bundl
     })
     writeFileSync(role, expected.role_toml)
     const other = path.join(userHome, '.moluoxixi', 'roles', bundle)
-    cpSync(path.join(homeDir, 'roles', bundle), other, { recursive: true })
+    await cp(path.join(homeDir, 'roles', bundle), other, { recursive: true })
     const otherManifest = path.join(other, 'role.yaml')
     writeFileSync(otherManifest, stringify({ ...parse(readFileSync(otherManifest, 'utf8')), role_version: '0.17.0' }))
     writeFileSync(path.join(other, 'agents', 'lw-pm.toml'), expected.role_toml.replace('description = "', 'description = "older '))
@@ -93,6 +101,9 @@ it.concurrent('loads roles from the projected --home even when the default bundl
     const mismatch = resolve()
     expect(mismatch.status).toBe(2)
     expect(mismatch.stderr).toContain('套装版本不一致')
+    await install()
+    expect(JSON.parse(resolve().stdout)).toMatchObject(expected)
+    expect(readFileSync(path.join(homeDir, 'vendor', review))).toEqual(original)
   }
   finally {
     rmSync(sandbox, { recursive: true, force: true })
