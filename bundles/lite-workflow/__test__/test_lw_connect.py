@@ -148,6 +148,24 @@ class ConnectTests(unittest.TestCase):
         self.approved.add(result["sentence"])
         return result
 
+    def test_existing_config_requires_native_busy_protection_on_darwin(self):
+        self.path.parent.mkdir()
+        self.path.write_bytes(b"# user settings\n")
+        before = MODULE["snapshot"](self.a)
+        self.choose()
+        result = connect("apply", self.a, self.a)
+        if sys.platform == "darwin" and int(os.uname().release.split(".")[0]) < 25:
+            # macOS 15 cannot provide AT_NODELETEBUSY. The original must stay
+            # in place, even if the project and the edit were both approved.
+            self.assertEqual(result["status"], "blocked", result)
+            self.assertIn("占用", result["error"])
+            self.assertEqual(MODULE["snapshot"](self.a), before)
+        else:
+            self.assertEqual(result["status"], "written", result)
+            self.assertTrue(self.path.read_bytes().startswith(before[0]))
+            self.assertIn(b"max_depth = 2", self.path.read_bytes())
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
     def test_first_selected_root_no_other_writes_and_idempotent_reconnect(self):
         before = self.user.read_bytes()
         preview = self.choose()

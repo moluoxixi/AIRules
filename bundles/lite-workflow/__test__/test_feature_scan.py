@@ -14,6 +14,11 @@ SCRIPT = Path(__file__).resolve().parents[1] / "skills/requirement-flow/scripts/
 
 class FeatureScanTest(unittest.TestCase):
     def setUp(self):
+        # Runners often enable Git LFS globally. The scanner correctly avoids
+        # status in that case. Each fixture must opt into its own filters.
+        config = patch.dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        config.start()
+        self.addCleanup(config.stop)
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)
         self.root = Path(workspace.name)
@@ -142,6 +147,12 @@ class FeatureScanTest(unittest.TestCase):
         self.assertFalse(any("--others" in call for call in calls))
         for call in calls:
             self.assertNotIn(b"routesx.ts", subprocess.check_output(call))
+        external = self.write(".git/test-global", '[filter "lfs"]\n\tprocess = git-lfs filter-process\n')
+        with patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(external)):
+            unknown, calls = self.traced_scan(filename)
+            self.assertIsNone(unknown["repositories"]["."]["dirty"])
+            self.assertTrue(unknown["incomplete"])
+            self.assertFalse(any("status" in call for call in calls))
         self.git("config", "filter.probe.clean", "touch filter-ran; cat")
         self.git("config", "core.fsmonitor", "touch fsmonitor-ran")
         selected.write_text('router.get("/updated!");', encoding="utf-8")
@@ -842,6 +853,11 @@ class FeatureScanTest(unittest.TestCase):
             self.assertNotIn("~HEAD", json.dumps(narrow))
             self.assertEqual(narrow["warnings"][0]["uncertainAttributions"],
                              [{"scope": scope, "reason": "scope-boundary"}])
+
+
+def load_tests(loader, tests, pattern):
+    from suite_workers import isolated
+    return isolated(tests, __name__)
 
 
 if __name__ == "__main__":

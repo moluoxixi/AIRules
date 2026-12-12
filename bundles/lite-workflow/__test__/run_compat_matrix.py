@@ -42,7 +42,7 @@ PYTHON_SUITES = [
     ("test_project.py", 26), ("test_feature_scan.py", 21), ("test_reader.py", 101), ("test_ponytail.py", 33),
     ("test_workflow_conflicts.py", 32),
     ("test_atlas.py", 111), ("test_codex_host.py", 71), ("test_lifecycle.py", 110),
-    ("test_lw_connect.py", 36), ("test_lw_dispatch.py", 13), ("test_recovery.py", 37),
+    ("test_lw_connect.py", 37), ("test_lw_dispatch.py", 13), ("test_recovery.py", 37),
 ]
 BROWSER_ATLAS_MINIMUM = 32
 CODEX_BASELINE = "0.177.3"
@@ -638,7 +638,7 @@ class Run:
         # strict compatibility gate and platform deadlines from role.test.ts.
         for name, minimum in PYTHON_SUITES:
             self.python_suite(ORIGINAL, name, minimum, existing=True)
-        self.python_suite(HERE, "test_compat_runner.py", 21)
+        self.python_suite(HERE, "test_compat_runner.py", 23)
         self.python_suite(HERE, "test_reader_compat.py", 8)
         self.python_suite(HERE, "test_core_without_node.py", 9)
         if not self.args.python_only:

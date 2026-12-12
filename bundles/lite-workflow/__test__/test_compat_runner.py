@@ -4,6 +4,7 @@ Simulate the Windows launcher boundary so the probe order can be checked on
 all hosts, including the Python 3.9 minimum-runtime job.
 """
 import ast
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ import unittest
 from unittest import mock
 
 import run_compat_matrix as matrix
+from suite_workers import ProjectSuite
 
 
 class WindowsLauncherProbeTest(unittest.TestCase):
@@ -166,8 +168,43 @@ class EvidenceGateTest(unittest.TestCase):
         self.assertTrue(any("passed test count" in problem for problem in problems))
 
 
+class WorkerProbe(unittest.TestCase):
+    """Selected explicitly by the two worker tests, never by discovery."""
+
+    def success(self):
+        self.assertTrue(True)
+
+    def failure(self):
+        with self.subTest(sample=1):
+            self.fail("expected fixture failure")
+
+    def error(self):
+        raise ValueError("expected fixture error")
+
+    def skipped(self):
+        self.skipTest("fixture skip")
+
+
+class ProjectSuiteTest(unittest.TestCase):
+    def test_workers_retain_errors_failures_skips_and_original_case_ids(self):
+        cases = [WorkerProbe(name) for name in ("success", "failure", "error", "skipped")]
+        log = StringIO()
+        result = unittest.TextTestRunner(stream=log, verbosity=2).run(ProjectSuite(cases, 2))
+        self.assertFalse(result.wasSuccessful())
+        self.assertEqual(result.testsRun, 4)
+        self.assertEqual([len(result.errors), len(result.failures), len(result.skipped)], [1, 1, 1])
+        self.assertIn("expected fixture failure", log.getvalue())
+        self.assertIn("expected fixture error", log.getvalue())
+        self.assertEqual(result.skipped, [(cases[-1], "fixture skip")])
+
+    def test_workers_reject_duplicate_case_ids(self):
+        suite = ProjectSuite([WorkerProbe("success"), WorkerProbe("success")], 2)
+        with self.assertRaisesRegex(ValueError, "Duplicate test identities"):
+            unittest.TextTestRunner(stream=StringIO()).run(suite)
+
+
 class ApplicabilityTest(unittest.TestCase):
-    connect_count = 36
+    connect_count = 37
     missing = "Codex CLI 未安装，保留原生层待核验"
     mismatch = "此实测以 Codex CLI 0.177.3 为基线"
     directory = "目录句柄为 POSIX 专有"
@@ -412,7 +449,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
                                if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"))
                 declared_total += declared
                 self.assertEqual(call.kwargs["minimum"], declared)
-        self.assertEqual(declared_total, 720)
+        self.assertEqual(declared_total, 723)
 
     def test_offline_child_keeps_both_browser_suites_and_runtime_check(self):
         self.runner.args.python_only = False
@@ -441,7 +478,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
                     self.runner.python, "-B", "-c", matrix.READER_DIAGNOSTIC_RUNNER,
                     matrix.ORIGINAL, "test_reader.py",
                 ])
-                for name, minimum in (("test_compat_runner", 21),
+                for name, minimum in (("test_compat_runner", 23),
                                       ("test_reader_compat", 8), ("test_core_without_node", 9)):
                     self.assertEqual(calls[name].args[2], 60)
                     self.assertEqual(calls[name].kwargs, {

@@ -316,6 +316,10 @@ class BusinessAssertionTest(unittest.TestCase):
 
 
 class RecoveryTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        fixtures["LifecycleTest"].prepare_fixtures(cls)
+
     def setUp(self):
         self.f = fixtures["LifecycleTest"]()
         self.addCleanup(self.f.doCleanups)
@@ -336,7 +340,7 @@ class RecoveryTest(unittest.TestCase):
 
     def test_cases_must_match_actual_designer_and_both_receipts(self):
         f = self.f
-        f.start()
+        f.use_prefix(type(f).start)
         f.cmd("prepare", "T1", "--round", 1, data=f.params)
         f.stage("design", f.design)
         designer = "t" + str(f.n)
@@ -629,7 +633,7 @@ class RecoveryTest(unittest.TestCase):
 
     def test_reopening_old_cases_request_delivers_only_to_the_bound_round(self):
         f = self.f
-        f.start()
+        f.use_prefix(type(f).start)
         f.cmd("prepare", "T1", "--round", 1, data=f.params)
         f.stage("design", f.design)
         design = self.task()["rounds"][0]["reviews"][0]["request"]
@@ -658,7 +662,7 @@ class RecoveryTest(unittest.TestCase):
 
     def test_capability_restored_after_main_creation_failure(self):
         f = self.f
-        f.start()
+        f.use_prefix(type(f).start)
         f.cmd("prepare", "T1", "--round", 1, data=f.params)
         opened = f.dispatch("T1", "plan", request="old")
         failure = {"type": "collabAgentToolCall", "tool": "spawnAgent", "senderThreadId": "main",
@@ -684,9 +688,7 @@ class RecoveryTest(unittest.TestCase):
 
     def test_replay_of_old_evidence_or_metadata_only_never_proves_new_candidate(self):
         f = self.f
-        f.start()
-        f.plan_round()
-        f.deliver()
+        f.use_prefix(type(f).delivered_prefix)
         old = self.task()["rounds"][0]["reviews"][-1]["report"]
         f.round = 2
         f.plan_round()
@@ -727,7 +729,7 @@ class RecoveryTest(unittest.TestCase):
 
     def test_first_run_must_use_the_approved_cross_store_denial(self):
         f = self.f
-        f.start()
+        f.use_prefix(type(f).start)
         f.cmd("prepare", "T1", "--round", 1, data=f.params)
         f.stage("plan", f.plan)
         case = {**CASE, "precondition": "他店待审单", "steps": "跨店确认撤回", "expected": brief(DENIED)}
@@ -813,9 +815,7 @@ class RecoveryTest(unittest.TestCase):
 
     def test_deployment_pass_needs_an_affirmative_fact_in_its_own_original(self):
         f = self.f
-        f.start()
-        f.plan_round()
-        f.stage("develop", f.code())
+        f.use_prefix(type(f).review_prefix)
         f.stage("pre", PASS)
         deployment = dict(kind="deployment", environment="隔离发布", actual="已部署 v1", verdict="pass")
         acceptance = dict(kind="acceptance", environment="业务验收", actual=CASE["expected"], verdict="pass")
@@ -848,9 +848,7 @@ class RecoveryTest(unittest.TestCase):
 
     def test_acceptance_needs_approved_business_values_in_its_own_original(self):
         f = self.f
-        f.start()
-        f.plan_round()
-        f.stage("develop", f.code())
+        f.use_prefix(type(f).review_prefix)
         f.stage("pre", PASS)
         milestone = dict(kind="acceptance", environment="隔离发布", actual=brief(WITHDRAWN), verdict="pass")
         report = {**f.observations(), "milestones": [milestone]}
@@ -1149,9 +1147,7 @@ class RecoveryTest(unittest.TestCase):
 
     def test_first_restricted_repair_waits_without_writing_or_spending_twice(self):
         f = self.f
-        f.start()
-        f.plan_round()
-        f.stage("develop", f.code())
+        f.use_prefix(type(f).review_prefix)
         f.stage("pre", PASS)
         f.stage("test", self.failure())
         tester = "t" + str(f.n)
@@ -1194,9 +1190,7 @@ class RecoveryTest(unittest.TestCase):
 
     def test_tester_must_request_repair_of_own_finding(self):
         f = self.f
-        f.start()
-        f.plan_round()
-        f.stage("develop", f.code())
+        f.use_prefix(type(f).review_prefix)
         f.stage("pre", PASS)
         f.stage("test", self.failure())
         tester = "t" + str(f.n)
@@ -1205,6 +1199,11 @@ class RecoveryTest(unittest.TestCase):
         f.reject(*args, "--owner", "t4", "--owner-role", "lw-tester", message="实际交付人")
         f.stage("fix", self.repaired, more=("--bug", "B1", "--owner", tester, "--owner-role", "lw-tester"))
         self.assertEqual(self.task()["bugs"][0]["status"], "recheck")
+
+
+def load_tests(loader, tests, pattern):
+    from suite_workers import isolated
+    return isolated(tests, __name__)
 
 
 if __name__ == "__main__":

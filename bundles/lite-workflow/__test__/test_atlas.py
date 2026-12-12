@@ -22,6 +22,11 @@ import reader
 
 
 class AtlasTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import test_lifecycle
+        test_lifecycle.LifecycleTest.prepare_fixtures(cls)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -1401,11 +1406,14 @@ class AtlasTest(unittest.TestCase):
 
     def lifecycle_case(self, configure=None, req="R17"):
         case = self.project_case()
-        if configure:
-            configure(case)
-        case.start(req=req)
-        case.plan_round()
-        case.deliver()
+        if configure is None and req == "R17":
+            case.use_prefix(type(case).delivered_prefix)
+        else:
+            if configure:
+                configure(case)
+            case.start(req=req)
+            case.plan_round()
+            case.deliver()
         scope = {"model": ".requirements/panorama/model.json", "product": "spec.md", "ui": "page.html",
                  "code": "T1.py", "plan": "plan.md", "cases": "cases.md"}
         self.proofs(case, scope)
@@ -3295,6 +3303,11 @@ class AtlasSourceScope07Test(unittest.TestCase):
             model.selected.verify(reselect=True)
             self.assertIn("/private-order", model.body.decode())
             ignore.write_text("private.ts\n", encoding="utf-8")
+
+
+def load_tests(loader, tests, pattern):
+    from suite_workers import isolated
+    return isolated(tests, __name__)
 
 
 if __name__ == "__main__":

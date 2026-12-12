@@ -643,5 +643,10 @@ class ResumeGateTests(unittest.TestCase):
                 self.assertEqual(self.resume(), before)
 
 
+def load_tests(loader, tests, pattern):
+    from suite_workers import isolated
+    return isolated(tests, __name__)
+
+
 if __name__ == "__main__":
     unittest.main()

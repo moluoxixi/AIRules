@@ -53,18 +53,27 @@ def sha(text):
 class LifecycleTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.prepare_fixtures(cls)
+
+    @classmethod
+    def prepare_fixtures(cls, owner):
+        # Atlas and recovery also build real projects using these commands.
+        # Scope the caches to the consuming test class and restore on cleanup.
         # run_path still reads every file and executes it in fresh globals.
         # Share only immutable code objects keyed by source bytes, path and mode.
         compiler = patch("runpy.compile", lru_cache(maxsize=32)(compile), create=True)
         compiler.start()
-        cls.addClassCleanup(compiler.stop)
-        cls.prefixes = {}
-        cls.addClassCleanup(cls.prefixes.clear)
+        owner.addClassCleanup(compiler.stop)
+        prefixes = patch.object(cls, "prefixes", {}, create=True)
+        prefixes.start()
+        owner.addClassCleanup(prefixes.stop)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        # Match the canonical root used by the desktop host, including /var
+        # aliases on macOS and short temporary directory names on Windows.
+        self.root = Path(tmp.name).resolve()
         self.card = self.root / ".requirements/panorama"
         self.tools = run_path(str(SCRIPT))
         self.parser = self.tools["cli"]()
@@ -98,6 +107,10 @@ class LifecycleTest(unittest.TestCase):
         # Run identical setup commands once in a separate project. Only relative files
         # and synthetic records cross this boundary, never a live host or a project path.
         self.assertFalse(self.card.exists())
+        # Browser scenarios also use this fixture directly, without a suite
+        # lifetime. Build in their own project in that case.
+        if not hasattr(self, "prefixes"):
+            return build(self, *args)
         key = (build, args)
         if key not in self.prefixes:
             case = type(self)()
@@ -4167,6 +4180,11 @@ class LifecycleTest(unittest.TestCase):
         self.cmd("draft", "T1", "--revision", 0, data=self.target)
         self.reject("draft", "T1", "--revision", 0, data={**self.target, "detail": "不同草案"})
         self.cmd("check")
+
+
+def load_tests(loader, tests, pattern):
+    from suite_workers import isolated
+    return isolated(tests, __name__)
 
 
 if __name__ == "__main__":
