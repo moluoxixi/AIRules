@@ -452,18 +452,20 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
             offline_netns=False, netns_child=False, python_only=True,
         )
 
-    def test_full_profile_minima_cover_the_declared_methods_and_all_six_vitest_files(self):
+    def test_full_profile_minima_cover_the_declared_methods_and_all_vitest_files(self):
         self.runner.args.python_only = False
         self.runner.node = "node"
         with mock.patch.object(self.runner, "stage") as stage:
             self.runner.run_profile()
         calls = {call.args[0]: call for call in stage.call_args_list}
-        self.assertEqual(len(matrix.PYTHON_SUITES), 14)
+        self.assertEqual(len(matrix.PYTHON_SUITES), 15)
+        counts = dict(matrix.PYTHON_SUITES)
+        self.assertEqual(counts["test_lifecycle.py"] + counts["test_archive.py"], 110)
         self.assertEqual(len(calls), len(matrix.PYTHON_SUITES) + 6)
         vitest = calls.pop("existing_vitest")
         self.assertEqual(vitest.args[2], 180)
-        self.assertEqual(vitest.kwargs, {"kind": "vitest", "minimum": 321, "minimum_files": 6})
-        self.assertEqual([Path(name).name for name in vitest.args[1][-6:]], matrix.VITEST_FILES)
+        self.assertEqual(vitest.kwargs, {"kind": "vitest", "minimum": 322, "minimum_files": 7})
+        self.assertEqual([Path(name).name for name in vitest.args[1][-7:]], matrix.VITEST_FILES)
         declared_total = 0
         for name, call in calls.items():
             with self.subTest(suite=name):
@@ -474,7 +476,36 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
                                if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"))
                 declared_total += declared
                 self.assertEqual(call.kwargs["minimum"], declared)
-        self.assertEqual(declared_total, 731)
+        self.assertEqual(declared_total, 732)
+
+    def test_windows_groups_partition_every_file_and_keep_every_deadline(self):
+        self.runner.args.python_only = False
+        self.runner.node = "node"
+
+        def commands(group):
+            self.runner.args.group = group
+            with mock.patch.object(self.runner, "stage") as stage:
+                self.runner.run_profile()
+            vitest, *python = stage.call_args_list
+            self.assertEqual(vitest.args[0], "existing_vitest")
+            self.assertEqual(vitest.args[2], 180)
+            files = [Path(arg).name for arg in vitest.args[1] if str(arg).endswith(".test.ts")]
+            self.assertEqual(len(files), vitest.kwargs["minimum_files"])
+            return files, vitest.kwargs["minimum"], python
+
+        files, minimum, direct = commands("full")
+        a, left, first = commands("reader")
+        b, right, second = commands("workflow")
+        self.assertFalse(set(a).intersection(b))
+        self.assertCountEqual(a + b, files)
+        self.assertEqual(left + right, minimum)
+        self.assertCountEqual(first + second, direct)
+        # The typed wrappers must name each direct suite exactly once.
+        for paths, suites in ((a, matrix.READER_SUITES), (b, matrix.WORKFLOW_SUITES)):
+            registered = [name for path in paths
+                          for name in re.findall(r"'(test_[a-z_]+\.py)'",
+                                                 (matrix.ORIGINAL / path).read_text(encoding="utf8"))]
+            self.assertCountEqual(registered, [name for name, _ in suites])
 
     def test_offline_child_keeps_both_browser_suites_and_runtime_check(self):
         self.runner.args.python_only = False
@@ -503,7 +534,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
                     self.runner.python, "-B", "-c", matrix.READER_DIAGNOSTIC_RUNNER,
                     matrix.ORIGINAL, "test_reader.py",
                 ])
-                for name, minimum in (("test_compat_runner", 24),
+                for name, minimum in (("test_compat_runner", 25),
                                       ("test_reader_compat", 8), ("test_core_without_node", 9)):
                     self.assertEqual(calls[name].args[2], 60)
                     self.assertEqual(calls[name].kwargs, {

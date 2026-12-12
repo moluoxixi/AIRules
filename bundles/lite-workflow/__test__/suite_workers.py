@@ -100,7 +100,8 @@ class ProjectSuite(unittest.TestSuite):
         index = ctx.Value("i", 0)
         with ExitStack() as stack:
             fixtures = None
-            if ids and all(name.startswith("test_lifecycle.LifecycleTest.") for name in ids):
+            if ids and all(name.startswith(("test_lifecycle.LifecycleTest.", "test_archive.ArchiveTest."))
+                           for name in ids):
                 # Share only serialized snapshots of the named, deterministic
                 # prerequisites. All test commands still run in separate roots.
                 manager = stack.enter_context(ctx.Manager())
@@ -129,7 +130,7 @@ def isolated(tests, module, *, first=()):
         return tests
     # On Windows durable replacements and per-file inspection dominate these
     # fixtures. Bound concurrency without omitting writes, fsync or assertions.
-    limits = {"test_lifecycle": (4, 10), "test_atlas": (3, 6), "test_recovery": (2, 4),
+    limits = {"test_lifecycle": (4, 10), "test_archive": (3, 6), "test_atlas": (3, 6), "test_recovery": (2, 4),
               "test_project": (2, 3), "test_feature_scan": (2, 3), "test_reader": (2, 2),
               "browser_atlas": (2, 2)}
     posix, windows = limits[module.rsplit(".", 1)[-1]]

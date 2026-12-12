@@ -1270,7 +1270,10 @@ A[保存] --> B[刷新]
             Response.prototype.json = async function () {
                 const data = await read.call(this)
                 if (this.ok && this.url.endsWith('/api/atlas') && !window.releaseMap)
-                    await new Promise(resolve => { window.releaseMap = resolve })
+                    await new Promise(resolve => {
+                        window.releaseMap = resolve
+                        document.documentElement.dataset.firstMap = 'held'
+                    })
                 return data
             }
         }""")
@@ -1279,7 +1282,7 @@ A[保存] --> B[刷新]
         first = []
         page.on("response", lambda r: first.append(r.status) if r.url == self.root + "/api/atlas" else None)
         page.goto(self.root + "/#req/R17")
-        page.wait_for_function("typeof window.releaseMap === 'function'")
+        expect(page.locator("html")).to_have_attribute("data-first-map", "held", timeout=5500)
         self.assertEqual(first, [200])
         self.hidden(True)
         product = self.fixture.product

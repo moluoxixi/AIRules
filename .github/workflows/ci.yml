@@ -123,6 +123,7 @@ jobs:
           bundles/matt/__test__/matt-role.test.ts
           bundles/memory-superpowers/__test__/role.test.ts
           bundles/lite-workflow/__test__/role.test.ts
+          bundles/lite-workflow/__test__/role-workflow.test.ts
 
       - name: Test Trellis Dashboard and extension regressions
         if: ${{ !cancelled() }}

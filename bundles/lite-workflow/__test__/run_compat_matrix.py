@@ -2,7 +2,7 @@
 """Run the additive requirement-flow compatibility gate and retain evidence.
 
 This runner never installs dependencies, retries tests, or edits source files.
-Existing suites keep role.test.ts's platform-specific deadlines.
+Existing suites keep the platform-specific deadlines in role-regressions.ts.
 Prepare pnpm/Playwright online first.
 RF_COMPAT_REPO_ROOT allows a review overlay to test an unchanged source checkout.
 Exit zero covers applicable checks only. A missing or off-baseline Codex CLI
@@ -33,17 +33,28 @@ REPO = Path(os.environ.get("RF_COMPAT_REPO_ROOT", Path(__file__).resolve().paren
 REVIEWED_BASE = "3ec69092fb4b25b11a9c49db07e74b25d0f22fd6"
 ORIGINAL = REPO / "bundles/lite-workflow/__test__"
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-VITEST_FILES = [
+READER_FILES = [
     "role.test.ts", "reader-search.test.ts", "reader-metadata.test.ts",
     "reader-links.test.ts", "reader-anchors.test.ts", "reader-records.test.ts",
 ]
-PYTHON_SUITES = [
+WORKFLOW_FILES = ["role-workflow.test.ts"]
+VITEST_FILES = READER_FILES + WORKFLOW_FILES
+READER_SUITES = [
     ("test_evidence.py", 29), ("test_panorama.py", 17), ("test_second_projects.py", 6),
-    ("test_project.py", 26), ("test_feature_scan.py", 21), ("test_reader.py", 101), ("test_ponytail.py", 33),
-    ("test_workflow_conflicts.py", 32),
-    ("test_atlas.py", 111), ("test_codex_host.py", 71), ("test_lifecycle.py", 110),
-    ("test_lw_connect.py", 37), ("test_lw_dispatch.py", 13), ("test_recovery.py", 44),
+    ("test_feature_scan.py", 21), ("test_reader.py", 101), ("test_ponytail.py", 33),
+    ("test_workflow_conflicts.py", 32), ("test_atlas.py", 111), ("test_codex_host.py", 71),
+    ("test_lw_connect.py", 37),
 ]
+WORKFLOW_SUITES = [
+    ("test_lifecycle.py", 93), ("test_archive.py", 17), ("test_lw_dispatch.py", 13),
+    ("test_project.py", 26), ("test_recovery.py", 44),
+]
+PYTHON_SUITES = READER_SUITES + WORKFLOW_SUITES
+GROUPS = {
+    "full": (VITEST_FILES, 322, PYTHON_SUITES),
+    "reader": (READER_FILES, 317, READER_SUITES),
+    "workflow": (WORKFLOW_FILES, 5, WORKFLOW_SUITES),
+}
 BROWSER_ATLAS_MINIMUM = 32
 CODEX_BASELINE = "0.177.3"
 WINDOWS_PATHS = "test_evidence.EvidenceTest.test_partly_anchored_windows_paths_are_rejected_before_execution"
@@ -459,7 +470,7 @@ class Run:
             "format": 1, "status": "running", "started_at": now(),
             "scope": ("python-runtime" if args.python_only else
                       "offline-netns" if args.offline_netns else
-                      "offline-netns-child" if args.netns_child else "full"),
+                      "offline-netns-child" if args.netns_child else getattr(args, "group", "full")),
             "reviewed_base": REVIEWED_BASE, "source_root": str(REPO),
             "harness_root": str(HERE), "platform": platform.platform(),
             "python": platform.python_version(), "python_executable": sys.executable,
@@ -655,20 +666,26 @@ class Run:
         if self.args.netns_child:
             self.runtime_additions()
             return
+        # Each Windows group runs its own files on a separate host. Neither
+        # stage can make up for a missing test, skip or timeout in the other.
+        group = getattr(self.args, "group", "full")
+        files, minimum, suites = GROUPS[group]
         if not self.args.python_only:
             self.stage(
                 "existing_vitest",
                 [self.node, REPO / "node_modules/vitest/vitest.mjs", "run",
-                 "--configLoader", "runner",
-                 *[str(ORIGINAL / name) for name in VITEST_FILES]],
-                180, kind="vitest", minimum=321, minimum_files=6,
+                 "--configLoader", "runner", "--maxWorkers=1",
+                 *[str(ORIGINAL / name) for name in files]],
+                180, kind="vitest", minimum=minimum, minimum_files=len(files),
             )
         # Successful Vitest wrappers suppress Python stderr. Execute their Python
         # suites directly to retain exact skip identities and enforce the same
         # strict compatibility gate and platform deadlines from role.test.ts.
-        for name, minimum in PYTHON_SUITES:
+        for name, minimum in suites:
             self.python_suite(ORIGINAL, name, minimum, existing=True)
-        self.python_suite(HERE, "test_compat_runner.py", 24)
+        if group == "workflow":
+            return
+        self.python_suite(HERE, "test_compat_runner.py", 25)
         self.python_suite(HERE, "test_reader_compat.py", 8)
         self.python_suite(HERE, "test_core_without_node.py", 9)
         if not self.args.python_only:
@@ -808,6 +825,8 @@ def main():
     parser.add_argument("--expected-node", required=True)
     parser.add_argument("--expected-python", required=True)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--group", choices=GROUPS, default="full",
+                      help="Run all checks, or one of the two complementary Windows CI groups.")
     mode.add_argument("--python-only", action="store_true")
     mode.add_argument("--offline-netns", action="store_true")
     mode.add_argument("--netns-child", action="store_true", help=argparse.SUPPRESS)
