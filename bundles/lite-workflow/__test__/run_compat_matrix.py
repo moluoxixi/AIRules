@@ -42,7 +42,7 @@ PYTHON_SUITES = [
     ("test_project.py", 26), ("test_feature_scan.py", 21), ("test_reader.py", 101), ("test_ponytail.py", 33),
     ("test_workflow_conflicts.py", 32),
     ("test_atlas.py", 111), ("test_codex_host.py", 71), ("test_lifecycle.py", 110),
-    ("test_lw_connect.py", 37), ("test_lw_dispatch.py", 13), ("test_recovery.py", 37),
+    ("test_lw_connect.py", 37), ("test_lw_dispatch.py", 13), ("test_recovery.py", 44),
 ]
 BROWSER_ATLAS_MINIMUM = 32
 CODEX_BASELINE = "0.177.3"
@@ -431,6 +431,25 @@ def quality_problems(counts, kind, minimum, minimum_files=0, *, suite=None, envi
     return problems
 
 
+def hosted_git(selected, program_files):
+    """Use the same Git for Windows build without its extra launcher process."""
+    if not selected or not program_files:
+        return selected
+    root = Path(program_files) / "Git"
+    native = root / "mingw64/bin/git.exe"
+    if Path(selected) != root / "cmd/git.exe" or not native.is_file():
+        return selected
+    # Never substitute a custom wrapper. Confirm the native binary uses the
+    # same installation, version and config sources as the runner's launcher.
+    for args in (("version", "--build-options"), ("--exec-path",),
+                 ("config", "--null", "--name-only", "--show-origin", "--list")):
+        a, b = (subprocess.run([exe, *args], capture_output=True, timeout=5)
+                for exe in (selected, str(native)))
+        if a.returncode or b.returncode or a.stdout != b.stdout:
+            return selected
+    return str(native)
+
+
 class Run:
     def __init__(self, args):
         self.args = args
@@ -463,7 +482,11 @@ class Run:
             # The checkout fixtures spawn Git thousands of times. Keep the
             # runner's chosen binaries first on its long search path. Restrict
             # this to child processes and preserve any configured Git wrapper.
-            executables = [shutil.which(name) for name in ("git.exe", "node.exe")]
+            git = shutil.which("git.exe")
+            if os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
+                git = hosted_git(git, os.environ.get("ProgramFiles"))
+            self.summary["git_executable"] = git
+            executables = [git, shutil.which("node.exe")]
             folders = [str(Path(exe).parent) for exe in executables if exe and os.path.isabs(exe)]
             self.environment["PATH"] = os.pathsep.join([*folders, self.environment["PATH"]])
         self.node = None
@@ -645,7 +668,7 @@ class Run:
         # strict compatibility gate and platform deadlines from role.test.ts.
         for name, minimum in PYTHON_SUITES:
             self.python_suite(ORIGINAL, name, minimum, existing=True)
-        self.python_suite(HERE, "test_compat_runner.py", 23)
+        self.python_suite(HERE, "test_compat_runner.py", 24)
         self.python_suite(HERE, "test_reader_compat.py", 8)
         self.python_suite(HERE, "test_core_without_node.py", 9)
         if not self.args.python_only:

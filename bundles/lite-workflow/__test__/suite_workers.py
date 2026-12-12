@@ -129,7 +129,7 @@ def isolated(tests, module, *, first=()):
         return tests
     # On Windows durable replacements and per-file inspection dominate these
     # fixtures. Bound concurrency without omitting writes, fsync or assertions.
-    limits = {"test_lifecycle": (4, 10), "test_atlas": (3, 6), "test_recovery": (1, 4),
+    limits = {"test_lifecycle": (4, 10), "test_atlas": (3, 6), "test_recovery": (2, 4),
               "test_project": (2, 3), "test_feature_scan": (2, 3), "test_reader": (2, 2),
               "browser_atlas": (2, 2)}
     posix, windows = limits[module.rsplit(".", 1)[-1]]

@@ -9,6 +9,7 @@ import unittest
 
 
 fixtures = run_path(str(Path(__file__).with_name("test_lifecycle.py")))
+check_repair_orders = fixtures["check_repair_orders"]
 PASS, DUAL, CASE = (fixtures[name] for name in ("PASS", "DUAL", "CASE"))
 assertions = run_path(str(fixtures["SCRIPT"].with_name("atlas_assertion.py")))
 check_assertion = assertions["check_assertion"]
@@ -337,6 +338,27 @@ class RecoveryTest(unittest.TestCase):
         pending = f.dispatch("T1", stage, action="receipt", data=report)
         f.receive(pending)
         self.assertEqual(f.dispatch("T1", stage, action="ack")["effect"], "advance")
+
+    def test_changed_dependency_after_interrupted_repair(self):
+        check_repair_orders(self, takeover=False, stopped=True, swap=True)
+
+    def test_changed_dependency_after_completed_handover(self):
+        check_repair_orders(self, takeover=True, stopped=False, swap=True)
+
+    def test_changed_dependency_after_interrupted_handover(self):
+        check_repair_orders(self, takeover=True, stopped=True, swap=True)
+
+    def test_unchanged_dependency_after_interrupted_handover(self):
+        check_repair_orders(self, takeover=True, stopped=True, swap=False)
+
+    def test_previous_draft_stays_invalid_after_interruption_and_dependency_change(self):
+        check_repair_orders(self, takeover=True, stopped=True, swap=True, old_draft=True)
+
+    def test_previous_draft_stays_invalid_after_interruption_without_dependency_change(self):
+        check_repair_orders(self, takeover=True, stopped=True, swap=False, old_draft=True)
+
+    def test_previous_draft_stays_invalid_after_completion_without_dependency_change(self):
+        check_repair_orders(self, takeover=True, stopped=False, swap=False, old_draft=True)
 
     def test_cases_must_match_actual_designer_and_both_receipts(self):
         f = self.f
@@ -1203,7 +1225,11 @@ class RecoveryTest(unittest.TestCase):
 
 def load_tests(loader, tests, pattern):
     from suite_workers import isolated
-    return isolated(tests, __name__)
+    return isolated(tests, __name__, first=(
+        RecoveryTest.test_changed_dependency_after_completed_handover,
+        RecoveryTest.test_changed_dependency_after_interrupted_handover,
+        RecoveryTest.test_previous_draft_stays_invalid_after_interruption_and_dependency_change,
+    ))
 
 
 if __name__ == "__main__":

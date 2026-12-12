@@ -20,6 +20,28 @@ import run_compat_matrix as matrix
 from suite_workers import ProjectSuite
 
 
+class GitLauncherTest(unittest.TestCase):
+    def test_hosted_windows_uses_only_the_matching_installation(self):
+        with tempfile.TemporaryDirectory() as base, mock.patch.object(subprocess, "run") as run:
+            root = Path(base) / "Git"
+            default = str(root / "cmd/git.exe")
+            native = root / "mingw64/bin/git.exe"
+            self.assertEqual(matrix.hosted_git(default, base), default)
+            native.parent.mkdir(parents=True)
+            native.touch()
+            custom = str(root / "custom/git.exe")
+            self.assertEqual(matrix.hosted_git(custom, base), custom)
+            run.assert_not_called()
+            ok = subprocess.CompletedProcess([], 0, b"same")
+            run.return_value = ok
+            self.assertEqual(matrix.hosted_git(default, base), str(native))
+            self.assertEqual([c.args[0][0] for c in run.call_args_list], [default, str(native)] * 3)
+            for mismatch in (subprocess.CompletedProcess([], 1, b"same"),
+                             subprocess.CompletedProcess([], 0, b"different")):
+                run.side_effect = [ok, ok, ok, ok, ok, mismatch]
+                self.assertEqual(matrix.hosted_git(default, base), default)
+
+
 class WindowsLauncherProbeTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -449,7 +471,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
                                if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"))
                 declared_total += declared
                 self.assertEqual(call.kwargs["minimum"], declared)
-        self.assertEqual(declared_total, 723)
+        self.assertEqual(declared_total, 731)
 
     def test_offline_child_keeps_both_browser_suites_and_runtime_check(self):
         self.runner.args.python_only = False
@@ -478,7 +500,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
                     self.runner.python, "-B", "-c", matrix.READER_DIAGNOSTIC_RUNNER,
                     matrix.ORIGINAL, "test_reader.py",
                 ])
-                for name, minimum in (("test_compat_runner", 23),
+                for name, minimum in (("test_compat_runner", 24),
                                       ("test_reader_compat", 8), ("test_core_without_node", 9)):
                     self.assertEqual(calls[name].args[2], 60)
                     self.assertEqual(calls[name].kwargs, {

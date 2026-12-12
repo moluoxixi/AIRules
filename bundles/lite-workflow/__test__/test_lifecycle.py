@@ -2340,39 +2340,13 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
 
     def test_changed_dependency_settles_loaded_repair_once_in_either_creation_order(self):
-        for takeover in (False, True):
-            for early in (False, True):
-                for stopped in (False, True):
-                    with self.subTest(takeover=takeover, early=early, stopped=stopped):
-                        case = LifecycleTest()
-                        try:
-                            case.setUp()
-                            case.check_loaded_repair(takeover, early, stopped)
-                        finally:
-                            case.doCleanups()
+        check_repair_orders(self, takeover=False, stopped=False, swap=True)
 
     def test_unchanged_dependency_settles_loaded_continuation_in_either_creation_order(self):
-        for early in (False, True):
-            for stopped in (False, True):
-                with self.subTest(early=early, stopped=stopped):
-                    case = LifecycleTest()
-                    try:
-                        case.setUp()
-                        case.check_loaded_repair(True, early, stopped, swap=False)
-                    finally:
-                        case.doCleanups()
+        check_repair_orders(self, takeover=True, stopped=False, swap=False)
 
     def test_previous_draft_cannot_become_valid_when_the_successor_writes_its_claimed_bytes(self):
-        for swap in (False, True):
-            for early in (False, True):
-                for stopped in (False, True):
-                    with self.subTest(swap=swap, early=early, stopped=stopped):
-                        case = LifecycleTest()
-                        try:
-                            case.setUp()
-                            case.check_loaded_repair(True, early, stopped, swap=swap, old_draft=True)
-                        finally:
-                            case.doCleanups()
+        check_repair_orders(self, takeover=True, stopped=False, swap=True, old_draft=True)
 
     def loaded_repair_prefix(self):
         self.use_prefix(LifecycleTest.prerequisite_prefix)
@@ -4193,6 +4167,19 @@ class LifecycleTest(unittest.TestCase):
         self.cmd("draft", "T1", "--revision", 0, data=self.target)
         self.reject("draft", "T1", "--revision", 0, data={**self.target, "detail": "不同草案"})
         self.cmd("check")
+
+
+def check_repair_orders(owner, *, takeover, stopped, swap, old_draft=False):
+    # Keep both creation orders together. Each repair, handover or interrupted
+    # recovery has its own test identity and its own pair of temporary projects.
+    for early in (False, True):
+        with owner.subTest(early=early, takeover=takeover, stopped=stopped, swap=swap, old_draft=old_draft):
+            case = LifecycleTest()
+            try:
+                case.setUp()
+                case.check_loaded_repair(takeover, early, stopped, swap=swap, old_draft=old_draft)
+            finally:
+                case.doCleanups()
 
 
 def load_tests(loader, tests, pattern):
