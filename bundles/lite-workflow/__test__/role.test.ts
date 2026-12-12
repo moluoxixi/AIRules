@@ -175,7 +175,7 @@ function snapshot(root: string): Record<string, string> {
   return files
 }
 
-it('loads roles from the projected --home even when the default bundle has another version', async () => {
+it.concurrent('loads roles from the projected --home even when the default bundle has another version', async () => {
   const sandbox = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'airules-lw-home-')))
   try {
     const userHome = path.join(sandbox, 'user')
@@ -236,7 +236,7 @@ it('loads roles from the projected --home even when the default bundle has anoth
   }
 }, 60_000)
 
-it('projects the LW entry and existing Codex skills without changing project documentation or instructions', async () => {
+it.concurrent('projects the LW entry and existing Codex skills without changing project documentation or instructions', async () => {
   const sandbox = mkdtempSync(path.join(os.tmpdir(), 'airules-flow-role-'))
   try {
     const userHome = path.join(sandbox, 'user')
@@ -444,12 +444,12 @@ async function runRegression(name: string) {
   }
 }
 
-// Keep lifecycle's durable writes isolated. Pair the two reader suites, then
-// run the smaller, independent projects in bounded waves. The sequential cases
-// separate waves without changing the outer or per-process deadline.
+// The two projections above have distinct homes. Run the small, independent
+// subprocesses alongside them, and let all that work finish before the two
+// readers. Keep lifecycle's durable writes in a separate wave.
+it.concurrent.each(['test_codex_host.py', 'test_evidence.py', 'test_panorama.py', 'test_ponytail.py', 'test_lw_connect.py'])(regressionName, runRegression, regressionTimeout)
+it.sequential.each(['test_second_projects.py'])(regressionName, runRegression, regressionTimeout)
 it.concurrent.each(['test_atlas.py', 'test_reader.py'])(regressionName, runRegression, regressionTimeout)
 it.sequential.each(['test_lifecycle.py'])(regressionName, runRegression, regressionTimeout)
 it.concurrent.each(['test_project.py', 'test_feature_scan.py', 'test_recovery.py'])(regressionName, runRegression, regressionTimeout)
-it.sequential.each(['test_second_projects.py'])(regressionName, runRegression, regressionTimeout)
-it.concurrent.each(['test_evidence.py', 'test_codex_host.py', 'test_panorama.py', 'test_ponytail.py', 'test_lw_connect.py'])(regressionName, runRegression, regressionTimeout)
 it.sequential.each(['test_workflow_conflicts.py', 'test_lw_dispatch.py'])(regressionName, runRegression, regressionTimeout)

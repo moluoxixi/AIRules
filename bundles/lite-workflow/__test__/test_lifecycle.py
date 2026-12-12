@@ -1211,7 +1211,7 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(latest["tasks"][0]["rounds"][-1], old)
 
     def deferred_prefix(self, same_release):
-        self.start()
+        self.use_prefix(LifecycleTest.start)
         self.add("T0", req="R17" if same_release else None)
         if not same_release:
             self.cmd("draft", "T0", "--revision", 0, data=self.target)
@@ -4186,9 +4186,13 @@ def load_tests(loader, tests, pattern):
     from suite_workers import isolated
     return isolated(tests, __name__, first=(
         LifecycleTest.test_changed_dependency_settles_loaded_repair_once_in_either_creation_order,
-        LifecycleTest.test_previous_draft_cannot_become_valid_when_the_successor_writes_its_claimed_bytes,
         LifecycleTest.test_split_repair_after_changed_prerequisite,
         LifecycleTest.test_same_scope_partial_deferral_requires_task_attribution_before_merging,
+        LifecycleTest.test_reopened_delivery_must_prove_the_new_and_original_versions_of_shared_code,
+        LifecycleTest.test_formally_released_dependencies_keep_their_original_target_during_later_delivery,
+        LifecycleTest.test_reopened_delivery_cannot_replace_an_unrelated_prerequisite_on_the_same_path,
+        LifecycleTest.test_shared_rules_need_every_applicable_endpoint_or_explicit_deferral,
+        LifecycleTest.test_failed_stage_stops_at_actual_blocker_and_old_handbook_remains_readable,
     ))
 
 

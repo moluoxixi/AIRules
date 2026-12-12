@@ -1274,10 +1274,13 @@ A[保存] --> B[刷新]
                 return data
             }
         }""")
-        with page.expect_response("**/api/atlas") as first:
-            page.goto(self.root + "/#req/R17")
-        self.assertEqual(first.value.status, 200)
+        # Observe the real response even when it arrives during navigation.
+        # The race starts only once the entire first JSON body is in hand.
+        first = []
+        page.on("response", lambda r: first.append(r.status) if r.url == self.root + "/api/atlas" else None)
+        page.goto(self.root + "/#req/R17")
         page.wait_for_function("typeof window.releaseMap === 'function'")
+        self.assertEqual(first, [200])
         self.hidden(True)
         product = self.fixture.product
         old = product.read_bytes()

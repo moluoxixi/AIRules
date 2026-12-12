@@ -437,7 +437,7 @@ def hosted_git(selected, program_files):
         return selected
     root = Path(program_files) / "Git"
     native = root / "mingw64/bin/git.exe"
-    if Path(selected) != root / "cmd/git.exe" or not native.is_file():
+    if Path(selected) not in (root / "cmd/git.exe", root / "bin/git.exe") or not native.is_file():
         return selected
     # Never substitute a custom wrapper. Confirm the native binary uses the
     # same installation, version and config sources as the runner's launcher.

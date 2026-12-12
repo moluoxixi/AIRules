@@ -36,10 +36,13 @@ class GitLauncherTest(unittest.TestCase):
             run.return_value = ok
             self.assertEqual(matrix.hosted_git(default, base), str(native))
             self.assertEqual([c.args[0][0] for c in run.call_args_list], [default, str(native)] * 3)
+            launcher = str(root / "bin/git.exe")
+            self.assertEqual(matrix.hosted_git(launcher, base), str(native))
             for mismatch in (subprocess.CompletedProcess([], 1, b"same"),
                              subprocess.CompletedProcess([], 0, b"different")):
-                run.side_effect = [ok, ok, ok, ok, ok, mismatch]
-                self.assertEqual(matrix.hosted_git(default, base), default)
+                for selected in (default, launcher):
+                    run.side_effect = [ok, ok, ok, ok, ok, mismatch]
+                    self.assertEqual(matrix.hosted_git(selected, base), selected)
 
 
 class WindowsLauncherProbeTest(unittest.TestCase):

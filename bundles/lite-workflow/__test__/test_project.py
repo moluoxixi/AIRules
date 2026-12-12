@@ -386,12 +386,16 @@ os.fsync = interrupted_fsync
 class ResumeGateTests(unittest.TestCase):
     """D3-06, D3-08, D3-13, F-04. Only this fixture substitutes native host records."""
 
+    @classmethod
+    def setUpClass(cls):
+        cls.fixtures = run_path(str(Path(__file__).with_name("test_lifecycle.py")))
+        cls.fixtures["LifecycleTest"].prepare_fixtures(cls)
+
     def setUp(self):
-        self.fixtures = run_path(str(Path(__file__).with_name("test_lifecycle.py")))
         self.f = self.fixtures["LifecycleTest"]()
         self.addCleanup(self.f.doCleanups)
         self.f.setUp()
-        self.f.start()
+        self.f.use_prefix(type(self.f).start)
 
     def deliver(self, *, failed_acceptance=False):
         f = self.f

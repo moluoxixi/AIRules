@@ -261,7 +261,12 @@ class ReaderBrowserCompatibility(ChromiumEnvironment):
             expect(page.locator(region).get_by_role('link', name=active, exact=True)).to_be_visible()
             expect(page.locator(region).get_by_role('link', name='已归档 · ' + archived, exact=True)).to_be_visible()
         expect(page.locator('body')).not_to_contain_text('多个入口')
-        page.locator('#article').get_by_role('link', name=active, exact=True).click()
+        # Match the frame's own document. The parent title can appear before
+        # the versioned card has been fetched, especially on a busy host.
+        with page.expect_response(lambda r: r.request.resource_type == 'document'
+                                  and urlsplit(r.url).path.endswith('/active/current/handbook.html')) as opening:
+            page.locator('#article').get_by_role('link', name=active, exact=True).click()
+        self.assertEqual(opening.value.status, 200)
         frame = page.frame_locator('iframe.original-task-frame')
         expect(frame.locator('h1')).to_have_text(active)
         expect(page.locator('#document-kind')).to_be_hidden()
