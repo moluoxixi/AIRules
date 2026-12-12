@@ -1429,8 +1429,31 @@ A[保存] --> B[刷新]
     def test_offline_and_reselect(self):
         page = self.page
         self.view("overview", "业务地图")
+        # A loopback-only Linux namespace can start with navigator.onLine
+        # already false. Exercise a real failed read in that state first.
+        if not page.evaluate("navigator.onLine"):
+            self.context.set_offline(True)
+            page.get_by_role("link", name="任务中心", exact=True).click()
+            expect(page.locator("main")).to_contain_text("资料已暂停显示")
+            expect(page.locator("body")).not_to_contain_text("门店申请")
+            self.context.set_offline(False)
+            page.locator("[data-retry]").click()
+            expect(page.locator(".title h1")).to_have_text("任务中心")
+            self.view("overview", "业务地图")
+
+        # Establish the renderer's online starting state for the transition.
+        # Keep OS routes and request blocking intact. Chromium must issue
+        # the offline event itself when the context loses connectivity.
+        client = self.context.new_cdp_session(page)
+        client.send("Network.overrideNetworkState", {
+            "offline": False, "latency": 1, "downloadThroughput": 10000000,
+            "uploadThroughput": 10000000, "connectionType": "wifi",
+        })
+        self.assertTrue(page.evaluate("navigator.onLine"))
         self.context.set_offline(True)
         expect(page.locator("main")).to_contain_text("资料已暂停显示")
+        expect(page.locator("main")).to_contain_text("网络连接已中断")
+        self.assertFalse(page.evaluate("navigator.onLine"))
         expect(page.locator("body")).not_to_contain_text("门店申请")
         self.context.set_offline(False)
         page.locator("[data-retry]").click()
@@ -1447,5 +1470,11 @@ A[保存] --> B[刷新]
         self.assertEqual(page.evaluate("[localStorage.length,sessionStorage.length]"), [0, 0])
 
 
+def load_tests(loader, tests, pattern):
+    from suite_workers import isolated
+    return isolated(tests, __name__)
+
+
 if __name__ == "__main__":
-    unittest.main()
+    # Use a stable module path in both the parent and spawned Chromium workers.
+    unittest.main(module="browser_atlas")

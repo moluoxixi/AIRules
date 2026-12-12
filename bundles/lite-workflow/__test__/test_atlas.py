@@ -3086,8 +3086,12 @@ class AtlasSourceScope08Test(unittest.TestCase):
                 doc = self.file(name + "/choice.json", '{}' if name == "map" else '{"product":"rules"}')
 
                 def git(*args, data=None):
-                    return subprocess.run(["git", "-C", str(doc.parent), "-c", "core.hooksPath=" + os.devnull,
-                                           *args], input=data, text=True, capture_output=True, check=True).stdout.strip()
+                    # Text-mode stdin on Windows expands LF inside Git's index
+                    # protocol. Keep both the blob and path records byte-exact.
+                    output = subprocess.run(["git", "-C", str(doc.parent), "-c", "core.hooksPath=" + os.devnull,
+                                             *args], input=data.encode("utf-8") if data is not None else None,
+                                            capture_output=True, check=True).stdout
+                    return output.decode("utf-8").strip()
 
                 git("init", "-q")
                 git("add", "--", doc.name)
@@ -3099,10 +3103,12 @@ class AtlasSourceScope08Test(unittest.TestCase):
                 guide = parsed if name == "map" else {}
                 model = atlas.Atlas(self.root, source, guide, watched)
                 self.response(model)
-                git("update-index", "--index-info",
-                    data=f"0 {'0' * len(original)}\t{doc.name}\n100644 {original} 2\t{doc.name}\n"
-                         f"100644 {other} 3\t{doc.name}\n")
-                self.assertTrue(git("ls-files", "-u"))
+                git("update-index", "-z", "--index-info",
+                    data=f"0 {'0' * len(original)}\t{doc.name}\x00"
+                         f"100644 {original} 2\t{doc.name}\x00"
+                         f"100644 {other} 3\t{doc.name}\x00")
+                self.assertEqual(git("ls-files", "-u").splitlines(),
+                                 [f"100644 {original} 2\t{doc.name}", f"100644 {other} 3\t{doc.name}"])
                 with self.assertRaises(reader.ReaderError):
                     atlas.Atlas(self.root, source, guide, watched)
                 for query in ("", "reselect=" + model.version):

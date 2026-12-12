@@ -3870,5 +3870,10 @@ class ReaderExampleTest(unittest.TestCase):
             self.assertFalse(list(project.rglob("model.json")))
 
 
+def load_tests(loader, tests, pattern):
+    from suite_workers import isolated
+    return isolated(tests, __name__)
+
+
 if __name__ == "__main__":
     unittest.main()

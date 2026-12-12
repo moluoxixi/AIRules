@@ -430,15 +430,12 @@ async function runRegression(name: string) {
   }
 }
 
-// Vitest runs consecutive concurrent cases together. Keep a sequential case
-// between pairs to cap this worker at two Python suites and run lifecycle alone.
-// Pair the reader with short host checks to limit contention during fixture cleanup.
-it.concurrent.each(['test_atlas.py', 'test_feature_scan.py'])(regressionName, runRegression, regressionTimeout)
+// Keep lifecycle's durable writes isolated. Pair the two reader suites, then
+// run the smaller, independent projects in bounded waves. The sequential cases
+// separate waves without changing the outer or per-process deadline.
+it.concurrent.each(['test_atlas.py', 'test_reader.py'])(regressionName, runRegression, regressionTimeout)
 it.sequential.each(['test_lifecycle.py'])(regressionName, runRegression, regressionTimeout)
-it.concurrent.each(['test_lw_connect.py', 'test_panorama.py'])(regressionName, runRegression, regressionTimeout)
-it.sequential.each(['test_lw_dispatch.py'])(regressionName, runRegression, regressionTimeout)
-it.concurrent.each(['test_project.py', 'test_evidence.py'])(regressionName, runRegression, regressionTimeout)
+it.concurrent.each(['test_project.py', 'test_feature_scan.py', 'test_recovery.py'])(regressionName, runRegression, regressionTimeout)
 it.sequential.each(['test_second_projects.py'])(regressionName, runRegression, regressionTimeout)
-it.concurrent.each(['test_reader.py', 'test_codex_host.py'])(regressionName, runRegression, regressionTimeout)
-it.sequential.each(['test_workflow_conflicts.py'])(regressionName, runRegression, regressionTimeout)
-it.concurrent.each(['test_ponytail.py', 'test_recovery.py'])(regressionName, runRegression, regressionTimeout)
+it.concurrent.each(['test_evidence.py', 'test_codex_host.py', 'test_panorama.py', 'test_ponytail.py', 'test_lw_connect.py'])(regressionName, runRegression, regressionTimeout)
+it.sequential.each(['test_workflow_conflicts.py', 'test_lw_dispatch.py'])(regressionName, runRegression, regressionTimeout)

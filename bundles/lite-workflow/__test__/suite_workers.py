@@ -1,9 +1,11 @@
 """Run independent temporary-project cases concurrently under the same outer deadline."""
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from io import StringIO
+import json
 from multiprocessing import get_context
 import os
 import sys
+import time
 import unittest
 
 
@@ -15,10 +17,39 @@ def cases(suite):
             yield item
 
 
+def init_worker(index):
+    global cursor
+    cursor = index
+
+
+class ClaimedCases(unittest.TestSuite):
+    """A worker keeps its class fixtures alive while claiming the next free case."""
+    _cleanup = False
+
+    def __iter__(self):
+        while True:
+            with cursor.get_lock():
+                index = cursor.value
+                if index >= len(self._tests):
+                    return
+                cursor.value += 1
+            yield self._tests[index]
+
+
 class RecordedResult(unittest.TextTestResult):
     def startTest(self, test):
         self.started.append(test.id())
+        self.begin = time.perf_counter()
+        if test.id().startswith("test_reader."):
+            self.stream.writeln("RF_TEST_START " + json.dumps(test.id()))
         super().startTest(test)
+
+    def stopTest(self, test):
+        super().stopTest(test)
+        if test.id().startswith("test_reader."):
+            seconds = round(time.perf_counter() - self.begin, 6)
+            self.stream.writeln("RF_TEST_TIMING " + json.dumps({"id": test.id(), "seconds": seconds}))
+            print(f"RF_READER_TEST {test.id()} seconds={seconds:.6f}", flush=True)
 
     def startTestRun(self):
         self.started = []
@@ -26,11 +57,11 @@ class RecordedResult(unittest.TextTestResult):
 
 
 def run_batch(names):
-    suite = unittest.defaultTestLoader.loadTestsFromNames(names)
+    suite = ClaimedCases(cases(unittest.defaultTestLoader.loadTestsFromNames(names)))
     stream = StringIO()
     result = unittest.TextTestRunner(stream=stream, verbosity=2, resultclass=RecordedResult).run(suite)
-    if result.started != names or result.testsRun != len(names):
-        raise RuntimeError("Worker did not execute the requested cases exactly once:\n" + stream.getvalue())
+    if result.testsRun != len(result.started):
+        raise RuntimeError("Worker count mismatch:\n" + stream.getvalue())
     # Never return test instances, open files, mocks or exception frames across
     # processes. Keep the actual result, including failures of individual subtests.
     details = {field: [(getattr(test, "test_case", test).id(), reason)
@@ -53,19 +84,27 @@ class ProjectSuite(unittest.TestSuite):
         if len(entries) != len(by_id):
             raise ValueError("Duplicate test identities")
         ids = list(by_id)
-        groups = [ids[i::self.workers] for i in range(self.workers)]
+        remaining = set(ids)
         # Spawn even on POSIX: the wrapper may already have a watchdog thread.
         # Each process owns its own class fixtures and temporary directories.
-        with ProcessPoolExecutor(max_workers=self.workers, mp_context=get_context("spawn")) as pool:
-            for group, (output, started, details, unexpected) in zip(groups, pool.map(run_batch, groups)):
-                if group != started:
-                    raise RuntimeError("Worker reported different tests")
+        ctx = get_context("spawn")
+        index = ctx.Value("i", 0)
+        with ProcessPoolExecutor(max_workers=self.workers, mp_context=ctx,
+                                 initializer=init_worker, initargs=(index,)) as pool:
+            for future in as_completed([pool.submit(run_batch, ids) for _ in range(self.workers)]):
+                output, started, details, unexpected = future.result()
+                for name in started:
+                    if name not in remaining:
+                        raise RuntimeError("Duplicate or unexpected test: " + name)
+                    remaining.remove(name)
                 result.stream.write(output)
                 result.stream.flush()
                 result.testsRun += len(started)
                 for field, issues in details.items():
                     getattr(result, field).extend((by_id[name], reason) for name, reason in issues)
                 result.unexpectedSuccesses.extend(by_id[name] for name in unexpected)
+        if remaining:
+            raise RuntimeError("Workers omitted tests: " + repr(sorted(remaining)))
         return result
 
 
@@ -75,7 +114,8 @@ def isolated(tests, module):
     # On Windows durable replacements and per-file inspection dominate these
     # fixtures. Bound concurrency without omitting writes, fsync or assertions.
     limits = {"test_lifecycle": (4, 10), "test_atlas": (3, 6), "test_recovery": (1, 4),
-              "test_project": (2, 3), "test_feature_scan": (2, 3)}
+              "test_project": (2, 3), "test_feature_scan": (2, 3), "test_reader": (2, 3),
+              "browser_atlas": (2, 2)}
     posix, windows = limits[module.rsplit(".", 1)[-1]]
     workers = windows if os.name == "nt" else posix
     if workers <= 1 or tests.countTestCases() <= workers:
