@@ -113,16 +113,17 @@ class LifecycleTest(unittest.TestCase):
             return build(self, *args)
         key = (build, args)
         if key not in self.prefixes:
-            case = type(self)()
-            try:
-                case.setUp()
-                result = build(case, *args)
-                files = tuple((p.relative_to(case.root), p.read_bytes()) for p in case.root.rglob("*") if p.is_file())
-                state = (case.target, case.params, case.auth, case.threads, case.events,
-                         case.deliveries, case.n, case.round, result)
-                self.prefixes[key] = files, state
-            finally:
-                case.doCleanups()
+            from suite_workers import seeds
+            if seeds is None:
+                self.prefixes[key] = self.build_prefix(build, args)
+            else:
+                # Concurrent builders may finish in either order. Only a
+                # complete snapshot can win, never a partially written file.
+                identity = (build.__qualname__, args)
+                snapshot = seeds.get(identity)
+                if snapshot is None:
+                    snapshot = seeds.setdefault(identity, self.build_prefix(build, args))
+                self.prefixes[key] = snapshot
         files, state = self.prefixes[key]
         for name, data in files:
             path = self.root / name
@@ -131,6 +132,18 @@ class LifecycleTest(unittest.TestCase):
         (self.target, self.params, self.auth, self.threads, self.events,
          self.deliveries, self.n, self.round, result) = deepcopy(state)
         return result
+
+    def build_prefix(self, build, args):
+        case = type(self)()
+        try:
+            case.setUp()
+            result = build(case, *args)
+            files = tuple((p.relative_to(case.root), p.read_bytes()) for p in case.root.rglob("*") if p.is_file())
+            state = (case.target, case.params, case.auth, case.threads, case.events,
+                     case.deliveries, case.n, case.round, result)
+            return files, state
+        finally:
+            case.doCleanups()
 
     def file(self, name, text):
         (self.root / name).write_text(text, encoding="utf8")
@@ -4184,7 +4197,12 @@ class LifecycleTest(unittest.TestCase):
 
 def load_tests(loader, tests, pattern):
     from suite_workers import isolated
-    return isolated(tests, __name__)
+    return isolated(tests, __name__, first=(
+        LifecycleTest.test_changed_dependency_settles_loaded_repair_once_in_either_creation_order,
+        LifecycleTest.test_previous_draft_cannot_become_valid_when_the_successor_writes_its_claimed_bytes,
+        LifecycleTest.test_split_repair_after_changed_prerequisite,
+        LifecycleTest.test_same_scope_partial_deferral_requires_task_attribution_before_merging,
+    ))
 
 
 if __name__ == "__main__":

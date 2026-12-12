@@ -3872,7 +3872,9 @@ class ReaderExampleTest(unittest.TestCase):
 
 def load_tests(loader, tests, pattern):
     from suite_workers import isolated
-    return isolated(tests, __name__)
+    return isolated(tests, __name__, first=(
+        ReaderServerTest.test_task_capacity_is_one_warning_and_both_http_routes_keep_413_until_a_slot_is_freed,
+    ))
 
 
 if __name__ == "__main__":

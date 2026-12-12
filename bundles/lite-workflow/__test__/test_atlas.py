@@ -3313,7 +3313,12 @@ class AtlasSourceScope07Test(unittest.TestCase):
 
 def load_tests(loader, tests, pattern):
     from suite_workers import isolated
-    return isolated(tests, __name__)
+    return isolated(tests, __name__, first=(
+        AtlasTest.test_filename_source_id_survives_preview_save_and_remap_only_in_source_declarations,
+        AtlasSourceScope08Test.test_unmerged_selected_index_invalidates_loaded_map_even_with_original_bytes,
+        AtlasTest.test_map_only_commit_rechecks_original_and_uses_live_snapshot,
+        AtlasSourceScope07Test.test_nested_repository_rechecks_ignore_before_reading_an_original,
+    ))
 
 
 if __name__ == "__main__":

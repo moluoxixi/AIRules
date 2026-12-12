@@ -1,5 +1,6 @@
 """Run independent temporary-project cases concurrently under the same outer deadline."""
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from contextlib import ExitStack
 from io import StringIO
 import json
 from multiprocessing import get_context
@@ -17,9 +18,13 @@ def cases(suite):
             yield item
 
 
-def init_worker(index):
-    global cursor
+seeds = None
+
+
+def init_worker(index, fixtures):
+    global cursor, seeds
     cursor = index
+    seeds = fixtures
 
 
 class ClaimedCases(unittest.TestSuite):
@@ -71,9 +76,10 @@ def run_batch(names):
 
 
 class ProjectSuite(unittest.TestSuite):
-    def __init__(self, tests, workers):
+    def __init__(self, tests, workers, first=()):
         super().__init__(tests)
         self.workers = workers
+        self.first = {method.__name__ for method in first}
 
     def run(self, result, debug=False):
         # IDE selection and single-case debugging keep the ordinary runner.
@@ -84,13 +90,23 @@ class ProjectSuite(unittest.TestSuite):
         if len(entries) != len(by_id):
             raise ValueError("Duplicate test identities")
         ids = list(by_id)
+        # Start long scenarios while other workers can pick up small cases.
+        # Only order changes. The same identities must all report back once.
+        ids.sort(key=lambda name: name.rsplit(".", 1)[-1] not in self.first)
         remaining = set(ids)
         # Spawn even on POSIX: the wrapper may already have a watchdog thread.
         # Each process owns its own class fixtures and temporary directories.
         ctx = get_context("spawn")
         index = ctx.Value("i", 0)
-        with ProcessPoolExecutor(max_workers=self.workers, mp_context=ctx,
-                                 initializer=init_worker, initargs=(index,)) as pool:
+        with ExitStack() as stack:
+            fixtures = None
+            if ids and all(name.startswith("test_lifecycle.LifecycleTest.") for name in ids):
+                # Share only serialized snapshots of the named, deterministic
+                # prerequisites. All test commands still run in separate roots.
+                manager = stack.enter_context(ctx.Manager())
+                fixtures = manager.dict()
+            pool = stack.enter_context(ProcessPoolExecutor(
+                max_workers=self.workers, mp_context=ctx, initializer=init_worker, initargs=(index, fixtures)))
             for future in as_completed([pool.submit(run_batch, ids) for _ in range(self.workers)]):
                 output, started, details, unexpected = future.result()
                 for name in started:
@@ -108,16 +124,16 @@ class ProjectSuite(unittest.TestSuite):
         return result
 
 
-def isolated(tests, module):
+def isolated(tests, module, *, first=()):
     if module == "__main__" or not sys.executable:
         return tests
     # On Windows durable replacements and per-file inspection dominate these
     # fixtures. Bound concurrency without omitting writes, fsync or assertions.
     limits = {"test_lifecycle": (4, 10), "test_atlas": (3, 6), "test_recovery": (1, 4),
-              "test_project": (2, 3), "test_feature_scan": (2, 3), "test_reader": (2, 3),
+              "test_project": (2, 3), "test_feature_scan": (2, 3), "test_reader": (2, 2),
               "browser_atlas": (2, 2)}
     posix, windows = limits[module.rsplit(".", 1)[-1]]
     workers = windows if os.name == "nt" else posix
     if workers <= 1 or tests.countTestCases() <= workers:
         return tests
-    return ProjectSuite(tests, workers)
+    return ProjectSuite(tests, workers, first)

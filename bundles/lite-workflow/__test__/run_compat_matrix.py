@@ -459,6 +459,13 @@ class Run:
                                 PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1",
                                 PYTHONIOENCODING="utf-8", NO_COLOR="1")
         self.environment.pop("FORCE_COLOR", None)
+        if os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true":
+            # The checkout fixtures spawn Git thousands of times. Keep the
+            # runner's chosen binaries first on its long search path. Restrict
+            # this to child processes and preserve any configured Git wrapper.
+            executables = [shutil.which(name) for name in ("git.exe", "node.exe")]
+            folders = [str(Path(exe).parent) for exe in executables if exe and os.path.isabs(exe)]
+            self.environment["PATH"] = os.pathsep.join([*folders, self.environment["PATH"]])
         self.node = None
 
     def save(self):

@@ -1,4 +1,5 @@
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -206,6 +207,19 @@ it('loads roles from the projected --home even when the default bundle has anoth
     const first = resolve()
     expect(first.status, first.stderr).toBe(0)
     expect(JSON.parse(first.stdout)).toMatchObject(expected)
+    // A fresh checkout must be byte-identical across hosts. For a previous
+    // Windows copy the instructions still use LF, but its digest binds the
+    // actual installed bytes, not a normalized substitute.
+    expect(expected.role_toml).not.toContain('\r')
+    const windowsCopy = expected.role_toml.replaceAll('\n', '\r\n')
+    writeFileSync(role, windowsCopy)
+    const legacy = resolve()
+    expect(legacy.status, legacy.stderr).toBe(0)
+    expect(JSON.parse(legacy.stdout)).toMatchObject({
+      ...expected,
+      sha256: createHash('sha256').update(windowsCopy).digest('hex'),
+    })
+    writeFileSync(role, expected.role_toml)
     const other = path.join(userHome, '.moluoxixi', 'roles', bundle)
     cpSync(path.join(homeDir, 'roles', bundle), other, { recursive: true })
     const otherManifest = path.join(other, 'role.yaml')

@@ -857,7 +857,11 @@ class FeatureScanTest(unittest.TestCase):
 
 def load_tests(loader, tests, pattern):
     from suite_workers import isolated
-    return isolated(tests, __name__)
+    return isolated(tests, __name__, first=(
+        FeatureScanTest.test_file_directory_merge_tracks_the_relocated_index_source_in_both_directions,
+        FeatureScanTest.test_rebase_uses_the_file_blob_and_tree_even_with_a_tilde_in_the_commit_title,
+        FeatureScanTest.test_unmerged_files_are_gaps_only_in_the_requested_scope,
+    ))
 
 
 if __name__ == "__main__":
