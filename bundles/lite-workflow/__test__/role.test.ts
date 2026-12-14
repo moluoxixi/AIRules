@@ -434,7 +434,8 @@ it('installs all LW assets per project and binds each role to that installation'
   const userHome = path.join(sandbox, 'user')
   const home = path.join(userHome, '.moluoxixi')
   const upstream = path.join(sandbox, 'remote')
-  const [first, second] = ['first project', '第二项目'].map(name => path.join(sandbox, name))
+  // Exercise both adapters and repeat updates under a non-ASCII Windows path.
+  const [first, second] = ['第一项目 demo', 'second project'].map(name => path.join(sandbox, name))
   const options = { repoRoot: repo, home, userHome, host: 'codex', role: bundle, project: first, skipVendors: false, verify: true }
   const fetch = vi.spyOn(vendorSync, 'ensureVendorRepo').mockImplementation((scratch, vendor) => {
     const clone = path.join(scratch, vendor.cloneDir)
@@ -515,6 +516,13 @@ it('installs all LW assets per project and binds each role to that installation'
     expect(roleMd).toContain('你是 LW 产品经理')
     expect(readFileSync(path.join(first, '.claude/commands/lw-experience.md'), 'utf8')).toContain('disable-model-invocation: true')
     expect(readdirSync(path.join(first, '.claude/skills')).sort()).toEqual(skills)
+    const review = 'skills/backend-review/SKILL.md'
+    const originalReview = readFileSync(path.join(source, review), 'utf8')
+    expect(readFileSync(path.join(first, '.agents', review), 'utf8')).toBe(originalReview)
+    const claudeReview = readFileSync(path.join(first, '.claude', review), 'utf8')
+    expect(claudeReview.replaceAll('\r\n', '\n')).toBe(
+      originalReview.replaceAll('\r\n', '\n').replace('\n---\n', '\ndisable-model-invocation: true\n---\n'),
+    )
     await uninstallProject(claude)
     expect(existsSync(path.join(first, '.claude'))).toBe(false)
     expect(await verifyHosts(options)).toEqual(['codex'])

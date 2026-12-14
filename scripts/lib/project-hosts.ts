@@ -8,6 +8,7 @@ import { parse, stringify } from 'yaml'
 import { renderCommandFiles } from './command-projection.js'
 import { HOST_CONFIGS, resolveHostDeclarationPath } from './hosts.js'
 import { readRoleContract } from './role-contract.js'
+import { copyStagedAsset } from './vendor-staging.js'
 
 export interface ProjectHost {
   id: string
@@ -162,7 +163,7 @@ export function stageHost(host: ProjectHost, root: string, next: string, sources
   projectTargets(host, assets)
   for (const { name, source } of skills) {
     const destination = path.join(next, host.skills, name)
-    fs.cpSync(source, destination, { recursive: true, dereference: true })
+    copyStagedAsset(source, destination, true)
     if (name === sources.initializer) {
       const directory = path.join(destination, 'scripts')
       fs.mkdirSync(directory, { recursive: true })

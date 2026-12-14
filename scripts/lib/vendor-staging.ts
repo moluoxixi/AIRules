@@ -491,7 +491,7 @@ export function buildStagingPlan(
   }
 }
 
-function copyStagedAsset(source: string, target: string, dereference: boolean): void {
+export function copyStagedAsset(source: string, target: string, dereference: boolean): void {
   // Node 22 on Windows can write a different path for non-ASCII names
   // (nodejs/node#61878). Accept every entry to use the Unicode-safe walk
   // instead of the native recursive copy, including for nested filenames.
