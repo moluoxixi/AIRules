@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LW · 双工作台开发核验</title>
+<link rel="stylesheet" href="/verify/check.css">
+<script type="module" src="/verify/check.js"></script>
+</head>
+<body>
+<header><div class="heading"><strong>LW <span>/</span> 双工作台核验</strong><small>仅供开发 · 星禾示例数据 · 无真实接口</small></div>
+<div class="controls">
+  <label>对照页面<select id="page" aria-label="对照页面">
+    <option value="1">01 项目全景</option><option value="2">02 需求中心</option><option value="3">03 需求详情</option>
+    <option value="4">04 业务规则</option><option value="5">05 归档预览</option><option value="6">需求首页原图</option>
+    <option value="7">需求阅读路径</option><option value="8">项目阅读路径</option>
+  </select></label>
+  <label id="scenario-label">R17 示例<select id="scenario" aria-label="R17 演示进度">
+    <option value="0">首轮失败</option><option value="1">修复待复验</option>
+    <option value="2">复验通过</option><option value="3">复核通过</option>
+  </select></label>
+  <div class="segment"><button data-mode="desktop">电脑</button><button data-mode="phone">手机</button></div>
+  <label><input type="checkbox" id="sync" checked>同步滚动</label>
+  <select id="scale" aria-label="显示比例"><option value="fit">适应窗口</option><option value="1">原寸 100%</option><option value="1.5">放大 150%</option></select>
+  <button id="reset">复位</button>
+</div></header>
+<div class="notice" id="notice"></div>
+<main>
+  <section><div class="caption"><div><b>原稿</b><span id="source"></span></div><a id="raw" target="_blank" rel="noopener">查看原件 ↗</a></div>
+  <div class="pane" id="left"><div class="sheet"><img id="art" alt="对照原稿"></div></div></section>
+  <section><div class="caption"><div><b>可操作页面</b><span id="target"></span></div><a id="live" target="_blank" rel="noopener">单独打开 ↗</a></div>
+  <div class="pane" id="right"><div class="sheet" id="device"><iframe title="星禾工作台交互预览" name="lw-verify" src="about:blank"></iframe></div></div></section>
+</main>
+<footer><span id="note"></span><span id="position"></span></footer>
+</body>
+</html>
