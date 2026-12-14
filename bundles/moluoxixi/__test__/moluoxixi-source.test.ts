@@ -202,7 +202,6 @@ describe('moluoxixi finalized role assets', () => {
       {
         name: '@moluoxixi/airules-moluoxixi-cli',
         path: 'packages/cli',
-        install: { kind: 'npm-global', version: 'latest' },
       },
     ])
     expect(manifest.installation.role_vendor).toEqual({

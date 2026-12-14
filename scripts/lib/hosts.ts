@@ -14,7 +14,7 @@ export const HOST_CONFIGS: HostConfig[] = declaration.hosts
 export const HOST_IDS: string[] = HOST_CONFIGS.map(host => host.id)
 
 /** 从源码或 npm 包自身读取声明，不依赖 CLI 的工作目录。 */
-function resolveHostDeclarationPath(): string {
+export function resolveHostDeclarationPath(): string {
   const moduleDirectory = path.dirname(fileURLToPath(import.meta.url))
   const candidates = [
     path.resolve(moduleDirectory, '..', '..', 'hosts', 'hosts.yaml'),
@@ -170,14 +170,10 @@ function readMcpProjection(value: unknown, location: string): McpProjection {
     'default_top_level',
     'server_defaults',
     'server_overrides',
-    'server_command_format',
   ])
   const format = record.format
   if (format !== 'json' && format !== 'toml')
     throw new Error(`${location}.format must be "json" or "toml"`)
-  const serverCommandFormat = record.server_command_format
-  if (serverCommandFormat !== undefined && serverCommandFormat !== 'command-and-args' && serverCommandFormat !== 'command-array')
-    throw new Error(`${location}.server_command_format must be "command-and-args" or "command-array"`)
   const overrides = optionalRecord(record.server_overrides, `${location}.server_overrides`)
   return {
     homeRelPath: record.home_rel_path === undefined ? undefined : requireRelativePath(record.home_rel_path, `${location}.home_rel_path`),
@@ -193,7 +189,6 @@ function readMcpProjection(value: unknown, location: string): McpProjection {
       : Object.fromEntries(
           Object.entries(overrides).map(([name, override]) => [name, requireRecord(override, `${location}.server_overrides.${name}`)]),
         ),
-    serverCommandFormat,
   }
 }
 

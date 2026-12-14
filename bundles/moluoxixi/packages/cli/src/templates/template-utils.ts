@@ -1,6 +1,5 @@
 /**
  * Shared utilities for platform template modules.
- * Eliminates boilerplate across qoder/, codebuddy/, droid/, cursor/, gemini/, kiro/ index.ts files.
  */
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -59,7 +58,7 @@ export function createTemplateReader(importMetaUrl: string): TemplateReader {
       }));
   }
 
-  /** Read all .json agent files from a subdirectory (Kiro) */
+  /** Read all .json agent files from a subdirectory */
   function listJsonAgents(dir = "agents"): AgentTemplate[] {
     return listFiles(dir)
       .filter((f) => f.endsWith(".json"))

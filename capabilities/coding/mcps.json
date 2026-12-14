@@ -2,28 +2,17 @@
   "mcps": {
     "codegraph": {
       "mcp": {
-        "command": "codegraph",
+        "command": "npx",
         "args": [
+          "-y",
+          "@colbymchenry/codegraph",
           "serve",
           "--mcp",
           "--path",
           "${workspaceFolder}"
         ]
       },
-      "setup": [
-        {
-          "command": "npm",
-          "args": ["install", "--global", "@colbymchenry/codegraph"],
-          "skipIfCommandAvailable": "codegraph",
-          "description": "安装 codegraph CLI 工具"
-        },
-        {
-          "command": "codegraph",
-          "args": ["install", "--yes"],
-          "windowsCommandShim": true,
-          "description": "初始化 codegraph 环境"
-        }
-      ],
+      "setup": [],
       "description": "代码知识图谱服务器，提供代码结构和依赖关系分析"
     },
     "context7": {

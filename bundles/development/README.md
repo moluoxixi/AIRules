@@ -44,8 +44,8 @@ provides:
 
 ```bash
 npm install --global moluoxixi-ai-rules
-airules install development --host all
-airules verify development --host all
+airules install development --project . --host all
+airules verify development --project . --host all
 ```
 
 安装共享 MCP 时会执行其前置工具 setup。`development` 没有专属项目 CLI，也无需 `init-project`。需要项目工作流时安装相应子套装。

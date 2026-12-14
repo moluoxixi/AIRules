@@ -46,12 +46,6 @@ import {
   workflowMdTemplate,
 } from "../templates/moluoxixi/index.js";
 import { agentsMdContent } from "../templates/markdown/index.js";
-import {
-  COPILOT_INSTRUCTIONS_BLOCK_END,
-  COPILOT_INSTRUCTIONS_BLOCK_START,
-  COPILOT_INSTRUCTIONS_PATH,
-  getCopilotInstructions,
-} from "../templates/copilot/index.js";
 
 import {
   ALL_MANAGED_DIRS,
@@ -60,7 +54,6 @@ import {
 } from "../configurators/index.js";
 import { replacePythonCommandLiterals } from "../configurators/shared.js";
 import { preserveCodexAgentModelKeys } from "../configurators/codex.js";
-import { printZcodeSetupHint } from "../configurators/zcode.js";
 import { ensureGitattributes } from "../configurators/workflow.js";
 import { pruneOrphanManifestKeys } from "../utils/manifest-prune.js";
 import {
@@ -245,16 +238,6 @@ function buildAgentsMdTemplate(cwd: string): string {
   );
 }
 
-function buildCopilotInstructionsTemplate(cwd: string): string {
-  return buildManagedBlockTemplate(
-    cwd,
-    COPILOT_INSTRUCTIONS_PATH,
-    getCopilotInstructions(),
-    COPILOT_INSTRUCTIONS_BLOCK_START,
-    COPILOT_INSTRUCTIONS_BLOCK_END,
-  );
-}
-
 function isKnownUntrackedTemplate(
   relativePath: string,
   existingContent: string,
@@ -269,35 +252,6 @@ function isKnownUntrackedTemplate(
   }
 
   return LEGACY_UNTRACKED_AGENTS_MD_BLOCK_HASHES.has(computeHash(managedBlock));
-}
-
-function isSafeUntrackedCopilotInstructionsMerge(
-  relativePath: string,
-  existingContent: string,
-  newContent: string,
-): boolean {
-  if (relativePath !== COPILOT_INSTRUCTIONS_PATH) {
-    return false;
-  }
-
-  if (
-    getManagedBlock(
-      existingContent,
-      COPILOT_INSTRUCTIONS_BLOCK_START,
-      COPILOT_INSTRUCTIONS_BLOCK_END,
-    )
-  ) {
-    return false;
-  }
-
-  return (
-    mergeManagedBlockContent(
-      existingContent,
-      getCopilotInstructions(),
-      COPILOT_INSTRUCTIONS_BLOCK_START,
-      COPILOT_INSTRUCTIONS_BLOCK_END,
-    ) === newContent
-  );
 }
 
 /**
@@ -663,7 +617,6 @@ export function applyConfigSectionsAdded(
  *
  * Detection: Moluoxixi-tracked hashes contain `.agents/skills/` entries
  * but `.codex/` does not exist. This avoids misclassifying repos that
- * have `.agents/skills/` from other tools (Kimi CLI, Amp, etc.).
  *
  * Returns true if upgrade is needed. Does NOT perform the upgrade —
  * caller should run configurePlatform("codex") after backup/confirm.
@@ -912,12 +865,6 @@ async function collectTemplateFiles(
       for (const [filePath, content] of platformFiles) {
         files.set(filePath, content);
       }
-      if (platformId === "copilot") {
-        files.set(
-          COPILOT_INSTRUCTIONS_PATH,
-          buildCopilotInstructionsTemplate(cwd),
-        );
-      }
     }
   }
 
@@ -1018,13 +965,7 @@ function analyzeChanges(
         if (
           (storedHash && storedHash === currentHash) ||
           (!storedHash &&
-            isKnownUntrackedTemplate(relativePath, existingContent)) ||
-          (!storedHash &&
-            isSafeUntrackedCopilotInstructionsMerge(
-              relativePath,
-              existingContent,
-              newContent,
-            ))
+            isKnownUntrackedTemplate(relativePath, existingContent))
         ) {
           // Either the tracked hash matches, or this is a known pristine template
           // from before the path was hash-tracked. Safe to auto-update.
@@ -1062,7 +1003,6 @@ function analyzeChanges(
  * `changedFiles`, and is never seen by this function.
  *
  * That also leaves the mixed-ownership paths — `AGENTS.md`,
- * `.github/copilot-instructions.md`, `.moluoxixi/config.yaml` — free to differ
  * from their recorded hash, which for them is the correct state: once the
  * repository has appended its own content they are no longer `unchanged`.
  */
@@ -1276,8 +1216,6 @@ const BACKUP_EXCLUDE_PATTERNS = [
   // spawns for parallel sessions. Backing them up on every update would
   // snapshot the entire nested working tree. Confirmed conventions:
   //   Claude Code: .claude/worktrees/
-  //   Cursor CLI:  .cursor/worktrees/
-  //   Gemini CLI:  .gemini/worktrees/
   // Matches any platform using the same convention (future-proof).
   "/worktrees/",
   "/worktree/",
@@ -1437,9 +1375,7 @@ function collectAllFiles(dirPath: string, cwd = process.cwd()): string[] {
  * of a rename-dir merge when both source and target exist: if the target
  * already holds canonical current-version bytes, the source (however it got
  * there) must not be allowed to overwrite it with older/differently-flavored
- * content (#447 — a legacy `.pi/skills/` copy rendered with the Pi-specific
  * resolver must not clobber the shared, neutral `.agents/skills/` content
- * Codex/Gemini already wrote).
  */
 function dirMatchesCurrentTemplates(
   cwd: string,
@@ -1541,7 +1477,6 @@ function isFileSafeToReplace(
 /**
  * Whether the manifest records any file under `dirRelativePath` — i.e. whether
  * Moluoxixi actually created this directory. Used to gate rename-dir migrations:
- * a directory Moluoxixi never wrote (e.g. a user's own `.windsurf/` editor
  * config that merely shares a path with a retired Moluoxixi platform dir) must
  * not be auto-moved.
  */
@@ -1640,7 +1575,6 @@ export function classifyMigrations(
       } else {
         // Target absent and the source has no manifest record: this is very
         // likely a user-owned directory that merely shares a path with a
-        // retired Moluoxixi platform dir (e.g. a real `.windsurf/` editor
         // config). Skipping avoids silently moving the user's data out from
         // under their editor — even under --force, since skip never executes.
         result.skip.push(item);
@@ -1884,8 +1818,6 @@ export async function executeMigrations(
       const newPrefix = item.to.endsWith("/") ? item.to : item.to + "/";
 
       // Target already exists and already holds canonical, current-version
-      // content (e.g. Codex/Gemini already wrote the shared `.agents/skills/`
-      // root before Pi's legacy `.pi/skills/` copy gets retired). Renaming
       // the source in would clobber good content with older/differently-
       // flavored bytes, so just drop the now-redundant source instead (#447).
       if (
@@ -2169,7 +2101,6 @@ export async function update(options: UpdateOptions): Promise<void> {
 
   // Load template hashes for modification detection
   let hashes = loadHashes(cwd);
-  const zcodeConfigured = getConfiguredPlatforms(cwd).has("zcode");
   const isFirstHashTracking = Object.keys(hashes).length === 0;
 
   // Handle unknown version - skip regular migrations but safe-file-delete still runs
@@ -2463,7 +2394,6 @@ export async function update(options: UpdateOptions): Promise<void> {
         );
       }
     }
-    if (zcodeConfigured) printZcodeSetupHint();
     return;
   }
 
@@ -2874,14 +2804,13 @@ export async function update(options: UpdateOptions): Promise<void> {
         console.log("");
         console.log(
           chalk.gray(
-            "Use AI to help: Ask Claude/Cursor to read the task and fix your custom files.",
+            "Use AI to help: Ask Claude/Codex to read the task and fix your custom files.",
           ),
         );
       }
     }
   }
 
-  if (zcodeConfigured) printZcodeSetupHint();
 
   // Display breaking change warnings at the very end (so they don't scroll off screen)
   if (cliVsProject > 0 && projectVersion !== "unknown") {

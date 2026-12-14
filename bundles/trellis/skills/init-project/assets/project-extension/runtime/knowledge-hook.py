@@ -50,7 +50,7 @@ def _find_root(start: Path) -> Optional[Path]:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--platform", required=True)
+    parser.add_argument("--platform", required=True, choices=("codex", "claude"))
     parser.add_argument("--event", choices=("prompt", "session"), default="prompt")
     parser.add_argument("--airules-trellis-knowledge-hook", action="store_true")
     return parser
@@ -68,21 +68,7 @@ def main() -> int:
     context = load_context(root)
     if not context:
         return 0
-    if args.platform == "kiro":
-        print(context)
-        return 0
-    if args.platform == "cursor":
-        print(json.dumps({"additional_context": context}, ensure_ascii=False))
-        return 0
-    if args.platform == "snow":
-        print(json.dumps({
-            "additionalContext": context,
-            "display": "Trellis knowledge context refreshed",
-        }, ensure_ascii=False))
-        return 0
-    event = "SessionStart" if args.event == "session" else (
-        "BeforeAgent" if args.platform == "gemini" else "UserPromptSubmit"
-    )
+    event = "SessionStart" if args.event == "session" else "UserPromptSubmit"
     print(json.dumps({
         "hookSpecificOutput": {
             "hookEventName": event,

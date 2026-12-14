@@ -25,7 +25,7 @@ python3 <技能目录>/scripts/workflow_conflicts.py \
 
 ## 检查范围
 
-- 根目录 README，以及项目内的 `AGENTS.md`、`CLAUDE.md`、`GEMINI.md`、`copilot-instructions.md` 等指令文件。
+- 根目录 README，以及项目内的 `AGENTS.md` 和 `CLAUDE.md` 指令文件。
 - Codex 项目配置：`.codex/hooks.json` 和 `.codex/config.toml`。
 - 项目级 Skills：`.agents/skills/`、`.codex/skills/`、`.claude/skills/`、`.github/skills/`，以及旧角色目录中的 skills。
 - 项目级 Agents：`.agents/agents/`、`.codex/agents/`、`.claude/agents/`、`.trellis/agents/`、`.moluoxixi/agents/`。

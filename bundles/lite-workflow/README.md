@@ -60,10 +60,13 @@ airules install lite-workflow --project . --host codex
 airules verify lite-workflow --project . --host codex
 ```
 
+Claude Code 可将上面两条命令的 `--host codex` 换成 `--host claude`。同时安装两端可选 `--host all`。Claude Code 提供项目技能、角色、手动命令和只读核对，正式接入、审批和独立审核凭据仍由 Codex 桌面会话核实。
+
 `.` 指当前目录，也可以换成已有项目的完整路径。只选择这个项目的工作根，避免选多个项目共用的上层目录。安装和更新从远程读取套装与指定版本的共享技能，临时源码在完成后清理。缺少 `--project` 会停止。打开项目中的新 Codex 会话，即可使用 `$lite-workflow`、`$requirement-flow` 和 `$requirement-task`。
 
 | 项目内的位置 | 内容 |
 |---|---|
+| `.claude/skills/`、`.claude/commands/`、`.claude/agents/` | Claude Code 的 17 个技能、1 个手动命令和 8 个角色 |
 | `.agents/skills/` | 17 个技能及只在明确调用时执行的 `lw-experience` |
 | `.codex/agents/` | 8 个角色的 TOML 文件 |
 | `.airules/lite-workflow.json` | 套装版本、受管文件摘要和安装时新建的目录 |

@@ -15,17 +15,7 @@ When the user wants to change `moluoxixi-research`, `moluoxixi-implement`, or `m
 | Platform | Path |
 | --- | --- |
 | Claude Code | `.claude/agents/moluoxixi-*.md` |
-| Cursor | `.cursor/agents/moluoxixi-*.md` |
-| OpenCode | `.opencode/agents/moluoxixi-*.md` |
 | Codex | `.codex/agents/moluoxixi-*.toml` |
-| Kiro | `.kiro/agents/moluoxixi-*.json` |
-| Gemini CLI | `.gemini/agents/moluoxixi-*.md` |
-| Qoder | `.qoder/agents/moluoxixi-*.md` |
-| CodeBuddy | `.codebuddy/agents/moluoxixi-*.md` |
-| Factory Droid | `.factory/droids/moluoxixi-*.md` |
-| Pi Agent | `.pi/agents/moluoxixi-*.md` |
-| Reasonix | `.reasonix/skills/moluoxixi-*/SKILL.md` (subagent frontmatter) |
-| ZCode | `.zcode/agents/moluoxixi-*.md` |
 
 Use the actual paths in the user project as authoritative.
 

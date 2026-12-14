@@ -68,10 +68,6 @@ export function parseArgv(argv: readonly string[]): Argv {
 const VALID_PLATFORMS: readonly string[] = [
   "claude",
   "codex",
-  "grok",
-  "opencode",
-  "pi",
-  "zcode",
   "all",
 ];
 
@@ -453,7 +449,7 @@ function cmdExtract(argv: Argv): void {
 }
 
 function cmdHelp(): void {
-  console.log(`moluoxixi mem — list/search Claude/Codex/Grok/OpenCode/Pi/ZCode sessions
+  console.log(`moluoxixi mem — list/search Claude/Codex sessions
 
 commands:
   list                          list sessions (default if no command)
@@ -465,7 +461,7 @@ commands:
                                 use this to discover which --cwd to pass to search
 
 flags:
-  --platform claude|codex|grok|opencode|pi|zcode|all   default all
+  --platform claude|codex|all   default all
   --since YYYY-MM-DD                     inclusive lower bound
   --until YYYY-MM-DD                     inclusive upper bound
   --global                               include all projects (default: cwd-scoped)
@@ -474,11 +470,11 @@ flags:
   --grep KW                              extract / context: filter turns by keyword (multi-token AND)
   --phase brainstorm|implement|all       extract: slice by Moluoxixi brainstorm windows
                                          (default all; brainstorm = [task.py create, task.py start);
-                                         Claude/Codex/Grok/Pi/ZCode supported; OpenCode warns + returns all)
+                                         Claude and Codex)
   --turns N                              context: number of hit turns to return (default 3)
   --around N                             context: turns of surrounding context per hit (default 1)
   --max-chars N                          context: total char budget (default 6000, ~1500 tokens)
-  --include-children                     search / context: merge OpenCode sub-agent sessions into parent
+  --include-children                     search / context: merge linked sub-agent sessions into parent
   --json                                 emit JSON
   --help, -h                             show this help
 

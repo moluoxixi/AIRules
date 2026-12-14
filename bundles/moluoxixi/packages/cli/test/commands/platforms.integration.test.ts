@@ -55,10 +55,10 @@ describe("moluoxixi platforms (#396)", () => {
 
   it("--json reports configured platforms with id, displayName, configDir", () => {
     fs.mkdirSync(path.join(tmpDir, ".claude"), { recursive: true });
-    fs.mkdirSync(path.join(tmpDir, ".cursor"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, ".codex"), { recursive: true });
     writeTrackedPlatforms(tmpDir, [
       ".claude/commands/moluoxixi/continue.md",
-      ".cursor/commands/moluoxixi-continue.md",
+      ".codex/hooks.json",
     ]);
 
     const result = runCli(tmpDir, ["platforms", "--json"]);
@@ -68,7 +68,7 @@ describe("moluoxixi platforms (#396)", () => {
       platforms: { id: string; displayName: string; configDir: string }[];
     };
     const ids = parsed.platforms.map((p) => p.id).sort();
-    expect(ids).toEqual(["claude-code", "cursor"]);
+    expect(ids).toEqual(["claude-code", "codex"]);
 
     const claude = parsed.platforms.find((p) => p.id === "claude-code");
     expect(claude).toEqual({

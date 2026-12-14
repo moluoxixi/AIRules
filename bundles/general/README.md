@@ -6,8 +6,8 @@
 
 ```bash
 npm install --global moluoxixi-ai-rules
-airules install general --host all
-airules verify general --host all
+airules install general --project . --host all
+airules verify general --project . --host all
 ```
 
 安装后可在宿主中直接使用以下能力：

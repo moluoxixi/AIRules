@@ -171,7 +171,6 @@ export function resolvePlaceholders(
 /**
  * Resolve placeholders for files written under `.agents/skills/` (the shared
  * Agent Skills directory consumed by multiple platforms via the upstream
- * `.agents/skills/` workspace alias — Codex, Gemini CLI 0.40+, etc.).
  *
  * Identical to {@link resolvePlaceholders} except that {@link CMD_REF} is
  * rendered in a platform-neutral form (`` `name` (Moluoxixi command) ``)
@@ -180,7 +179,6 @@ export function resolvePlaceholders(
  * from `common/skills/`, so
  * neutralizing it makes the rendered SKILL.md files byte-identical regardless
  * of which Moluoxixi configurator wrote them — eliminating the
- * "last-writer-wins" collision when both Codex and Gemini target
  * `.agents/skills/`.
  *
  * `{{CLI_FLAG}}`, `{{EXECUTOR_AI}}`, `{{USER_ACTION_LABEL}}`, conditionals,
@@ -257,7 +255,6 @@ const SKILL_DESCRIPTIONS: Record<string, string> = {
 
 /**
  * Wrap resolved template content with YAML frontmatter for skill format.
- * Used by platforms that use SKILL.md (Codex, Kiro, Qoder, etc.).
  */
 export function wrapWithSkillFrontmatter(
   name: string,
@@ -299,48 +296,12 @@ export function wrapWithCommandFrontmatter(
   }
   // JSON.stringify produces a double-quoted YAML scalar, which is safe even
   // when the description contains a colon (an unquoted plain scalar cannot
-  // contain ": " — some parsers reject it outright, e.g. Trae CLI's SlashCommand
   // schema; others silently truncate at the second colon).
   return `---\nname: ${name}\ndescription: ${JSON.stringify(
     description,
   )}\n---\n\n${content}`;
 }
 
-/**
- * Argument-hint values for commands that accept positional args.
- * Used by OMP platform's YAML frontmatter.
- */
-const COMMAND_ARGUMENT_HINTS: Record<string, string> = {
-  "finish-work": "[task-name]",
-};
-
-/**
- * Wrap resolved command content with OMP-style YAML frontmatter.
- * OMP uses `description` (required) + optional `argument-hint`.
- * The leading `# Title` heading from the source template is stripped
- * because OMP's frontmatter replaces its role.
- */
-export function wrapWithOmpFrontmatter(name: string, content: string): string {
-  const baseName = name.replace(/^moluoxixi-/, "");
-  const description = COMMAND_DESCRIPTIONS[baseName];
-  if (!description) {
-    throw new Error(
-      `Missing command description for "${baseName}". Add it to COMMAND_DESCRIPTIONS in shared.ts.`,
-    );
-  }
-  // Strip leading H1 + blank line from template body
-  const body = content.replace(/^# [^\n]+\n\n/, "");
-  const hint = COMMAND_ARGUMENT_HINTS[baseName];
-  // JSON.stringify produces a double-quoted YAML scalar, safe even when the
-  // description contains a colon (see wrapWithCommandFrontmatter).
-  const quotedDescription = JSON.stringify(description);
-  const frontmatter = hint
-    ? `---\ndescription: ${quotedDescription}\nargument-hint: ${JSON.stringify(
-        hint,
-      )}\n---`
-    : `---\ndescription: ${quotedDescription}\n---`;
-  return `${frontmatter}\n\n${body}`;
-}
 
 // ---------------------------------------------------------------------------
 // Shared configurator helpers
@@ -376,16 +337,11 @@ export interface ResolvedSkillFile {
  * Filter command templates based on platform capabilities.
  *
  * `start.md` is stripped only on platforms that are BOTH `agentCapable` AND
- * `hasHooks` — those platforms (Claude Code, Cursor, Kiro, Gemini, Qoder,
- * CodeBuddy, Copilot, Droid, Pi) have a SessionStart-style hook that
  * auto-injects the workflow overview, so a user-facing `start` would be
  * redundant.
  *
- * `agentCapable && !hasHooks` platforms (Codex, ZCode, OpenCode, Reasonix, Grok)
  * have no such hook (or use an out-of-band plugin), so they need the
  * user-invocable `moluoxixi-start` skill / `start.md` command as fallback.
- * Snow is class-1 (`hasHooks: true`) with auto inject + project agents.
- * Agent-less platforms (Kilo, Antigravity, Devin) also keep `start` since
  * they rely entirely on user-triggered workflows.
  */
 function filterCommands(
@@ -400,7 +356,6 @@ function filterCommands(
 
 /**
  * Resolve ALL templates as skills with moluoxixi- prefix.
- * Used by skill-only platforms (Kiro, Qoder, Codex) where everything is a skill.
  *
  * `start` is filtered out on agent-capable platforms — the session-start hook
  * injects the workflow overview instead.
@@ -450,7 +405,6 @@ export function resolveSkills(ctx: TemplateContext): ResolvedTemplate[] {
  * Same as {@link resolveSkills} but uses {@link resolvePlaceholdersNeutral}
  * so the rendered SKILL.md files are byte-identical across any two platforms
  * that target `.agents/skills/`. Use this for shared `.agents/skills/`
- * writes (Gemini); platform-private skill roots should keep
  * {@link resolveSkills}.
  */
 export function resolveSkillsNeutral(ctx: TemplateContext): ResolvedTemplate[] {
@@ -604,7 +558,6 @@ export function collectBothTemplates(
 
 // ---------------------------------------------------------------------------
 // Pull-based sub-agent prelude (for class-2 platforms whose hook can't
-// inject sub-agent prompts: gemini, qoder, codex, copilot)
 //
 // Only implement & check need task-level context (task artifacts + jsonl specs).
 // research is orthogonal: it searches the spec tree and doesn't depend on an
@@ -730,79 +683,6 @@ export function applyPullBasedPreludeMarkdown(
       content: injectPullBasedPreludeMarkdown(a.content, t),
     };
   });
-}
-
-function mapLegacyToolToCopilot(tool: string): string[] {
-  switch (tool) {
-    case "Read":
-      return ["read"];
-    case "Write":
-    case "Edit":
-      return ["edit"];
-    case "Glob":
-    case "Grep":
-      return ["search"];
-    case "Bash":
-      return ["execute"];
-    // Generic MCP wildcard — used by moluoxixi-research to opt into "any MCP
-    // tool the user has configured" without locking the source template to a
-    // specific provider. Claude Code parses wildcards as glob-match-at-runtime
-    // (no silent agent-registration skip if nothing matches), so this is the
-    // safe default; explicit `mcp__exa__*` names would silent-skip the agent
-    // when the Exa MCP server is absent (#302).
-    case "mcp__*":
-      return ["web", "exa/*", "chrome-devtools/*"];
-    case "mcp__exa__web_search_exa":
-    case "mcp__exa__get_code_context_exa":
-      return ["web", "exa/*"];
-    case "mcp__chrome-devtools__*":
-      return ["chrome-devtools/*"];
-    case "Skill":
-      return [];
-    default:
-      return [];
-  }
-}
-
-function normalizeCopilotMarkdownAgentFrontmatter(content: string): string {
-  const sections = splitMarkdownFrontmatter(content);
-  if (!sections) {
-    return content;
-  }
-
-  const frontmatter = sections.frontmatter.split(/\r?\n/);
-  const body = sections.body;
-  const normalized: string[] = [];
-
-  for (const line of frontmatter) {
-    if (!line.startsWith("tools:")) {
-      normalized.push(line);
-      continue;
-    }
-
-    const legacyTools = line
-      .slice("tools:".length)
-      .split(",")
-      .map((token) => token.trim())
-      .filter((token) => token.length > 0);
-    const tools = [...new Set(legacyTools.flatMap(mapLegacyToolToCopilot))];
-
-    normalized.push("tools:");
-    for (const tool of tools) {
-      normalized.push(`  - ${tool}`);
-    }
-  }
-
-  return `---\n${normalized.join("\n")}\n---\n${body}`;
-}
-
-export function normalizeCopilotMarkdownAgents(
-  agents: readonly AgentContent[],
-): AgentContent[] {
-  return agents.map((agent) => ({
-    ...agent,
-    content: normalizeCopilotMarkdownAgentFrontmatter(agent.content),
-  }));
 }
 
 export function applyPullBasedPreludeToml(

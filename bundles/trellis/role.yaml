@@ -8,6 +8,7 @@ extends_roles: [development]
 provides:
   capabilities: []
 installation:
+  project: {agents: [], commands: []}
   assets:
     skills: skills
     mcp: mcp
@@ -15,9 +16,6 @@ installation:
   role_vendor:
     name: trellis
     source: https://github.com/moluoxixi/AIRules.git
-    setup:
-      - command: npm
-        args: [install, --global, '@mindfoldhq/trellis@latest']
     projections:
       - kind: role-assets
         source_dir: bundles/trellis

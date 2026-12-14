@@ -9,7 +9,10 @@ import { projectHostById } from '../install.js'
 
 const temporaryRoots: string[] = []
 
+// Exercise the general Skill fallback independently of the native adapter.
+const nativeCommands = findHostConfig('claude')!.commands
 afterEach(() => {
+  findHostConfig('claude')!.commands = nativeCommands
   vi.restoreAllMocks()
   for (const root of temporaryRoots.splice(0))
     fs.rmSync(root, { recursive: true, force: true })
@@ -84,10 +87,11 @@ describe('command projection update regressions', () => {
   })
 
   it.each(['vendor', 'canonical'] as const)('preserves user additions before a fallback command is replaced by an ordinary %s skill', (source) => {
-    const f = fixture('qoderwork')
+    const f = fixture('claude')
+    delete f.config.commands
     const command = f.command()
     fs.mkdirSync(path.join(f.moluoHome, 'vendor', 'skills'), { recursive: true })
-    projectHostById('qoderwork', f.userHome, f.moluoHome)
+    projectHostById('claude', f.userHome, f.moluoHome)
     const privateSkill = path.join(f.hostHome, 'skills', 'review')
     const entry = path.join(privateSkill, 'SKILL.md')
     const before = fs.readFileSync(entry, 'utf8')
@@ -98,7 +102,7 @@ describe('command projection update regressions', () => {
       : path.join(f.userHome, '.agents', 'skills')
     write(path.join(ordinaryRoot, 'review', 'SKILL.md'), 'New ordinary skill.\n')
 
-    expect(() => projectHostById('qoderwork', f.userHome, f.moluoHome)).toThrow()
+    expect(() => projectHostById('claude', f.userHome, f.moluoHome)).toThrow()
     expect(fs.lstatSync(privateSkill).isSymbolicLink()).toBe(false)
     expect(fs.readFileSync(personal, 'utf8')).toBe('Keep my personal notes.\n')
     expect(fs.readFileSync(entry, 'utf8')).toBe(before)
@@ -106,14 +110,15 @@ describe('command projection update regressions', () => {
   })
 
   it('allows an ordinary skill to replace a fully owned fallback command', () => {
-    const f = fixture('qoderwork')
+    const f = fixture('claude')
+    delete f.config.commands
     const command = f.command()
     fs.mkdirSync(path.join(f.moluoHome, 'vendor', 'skills'), { recursive: true })
-    projectHostById('qoderwork', f.userHome, f.moluoHome)
+    projectHostById('claude', f.userHome, f.moluoHome)
     fs.rmSync(command)
     const skill = write(path.join(f.moluoHome, 'vendor', 'skills', 'review', 'SKILL.md'), 'New ordinary skill.\n')
 
-    expect(projectHostById('qoderwork', f.userHome, f.moluoHome)).toEqual({ success: true })
+    expect(projectHostById('claude', f.userHome, f.moluoHome)).toEqual({ success: true })
     const privateSkill = path.join(f.hostHome, 'skills', 'review')
     expect(fs.lstatSync(privateSkill).isSymbolicLink()).toBe(true)
     expect(fs.realpathSync(path.join(privateSkill, 'SKILL.md'))).toBe(fs.realpathSync(skill))

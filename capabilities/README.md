@@ -1,4 +1,4 @@
-# 全局能力目录
+# 共享能力目录
 
 `capabilities/` 集中维护跨套装复用的供应商声明、skills 和 MCP 配置。每个能力目录同时容纳资产与安装声明；套装在 `bundles/<role>/role.yaml` 中选择能力。
 
@@ -87,7 +87,7 @@ provides:
 
 `bundles/<role>/role.yaml` 把共享能力放在 `provides`，把套装自身的安装设置放在 `installation`。套装自有的 `init-project`、hooks、agents、packages 等仍放在 `bundles/<role>/`，由 `role-assets` 全量远程同步。旧包若仍带有 `constants/skills.ts`，安装器会在没有 `role.yaml` 时兼容读取它；v2 声明不会执行这些旧模块。
 
-声明 `installation.project` 的套装只支持 Codex，安装时必须指定 `--project`。`distribution.required_skill_files` 必须覆盖全部选中技能。只有入口文件时列出 `SKILL.md`。`project.commands` 和 `project.agents` 分别列出手动命令及角色名。共享技能与命令都复制到项目的 `.agents/skills/`，角色放在 `.codex/agents/`。该模式不允许用户级包、MCP 和 setup 动作。
+七个套装均在 `installation.project` 声明项目安装，执行时必须指定 `--project`。支持 `codex` 和 `claude`。声明 `distribution.required_skill_files` 时需覆盖全部选中技能。`project.agents` 和 `project.commands` 列出角色与手动命令，空列表表示没有该类资产。项目安装拒绝全局 setup。MCP 由各套装的清单合并生成，复用相同配置，同名冲突时停止并保留原文件。
 
 共享能力的上游仓库、固定 commit 和投影路径统一以 `capability.yaml` 的 `vendors` 为准；套装通过 `provides.capabilities` 与 `extends_roles` 引用这些声明。
 
@@ -168,7 +168,7 @@ installation:
 
 ## 安装验证
 
-先执行 `npm run build`。`npm test` 中的 `role-install.e2e.test.mjs` 从空 AIRules home 开始，通过临时 `git://` 远端实际下载供应商，保留完整菱形继承声明，并执行真实 CLI 与 npm setup。用例覆盖重复 skills、MCP 和 setup 去重、父套装私有资产隔离、重复安装、冲突拒绝，以及 setup 失败后保留旧资产和宿主配置。宿主包含 Claude、Codex 和 OpenCode；用户目录、Git 配置与 npm prefix 均隔离。
+先执行 `npm run build`。`npm test` 中的 `role-install.e2e.test.mjs` 从空 AIRules home 开始，通过临时 `git://` 远端实际下载供应商，保留完整菱形继承声明，并执行真实 CLI 与 npm setup。用例覆盖重复 skills、MCP 和 setup 去重、父套装私有资产隔离、重复安装、冲突拒绝，以及 setup 失败后保留旧资产和宿主配置。宿主包含 Claude Code 和 Codex；用户目录、Git 配置与 npm prefix 均隔离。
 
 `npm run verify:packed-airules` 把 npm tarball 安装到独立消费项目，再用打包后的 CLI 执行同一组安装用例。CI 在 Linux、Windows 和 macOS 上运行这些检查。
 

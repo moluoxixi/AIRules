@@ -9,11 +9,7 @@
 
 export type MemSourceKind =
   | "claude"
-  | "codex"
-  | "grok"
-  | "opencode"
-  | "pi"
-  | "zcode";
+  | "codex";
 export type MemSourceFilter = MemSourceKind | "all";
 export type MemPhase = "brainstorm" | "implement" | "all";
 export type DialogueRole = "user" | "assistant";
@@ -55,7 +51,7 @@ export interface MemSessionInfo {
   created?: string;
   updated?: string;
   filePath: string;
-  /** OpenCode only: parent session id (sub-agent chain). */
+  /** Optional parent session id (sub-agent chain). */
   parent_id?: string;
 }
 
@@ -89,7 +85,7 @@ export interface MemSearchMatch {
   /** Weighted-density relevance score. */
   score: number;
   hit: SearchHit;
-  /** Sub-agent descendants merged into this match (OpenCode `--include-children`). */
+  /** Sub-agent descendants merged into this match. */
   descendantsMerged: number;
 }
 
@@ -179,7 +175,7 @@ export interface ListMemSessionsOptions {
 export interface SearchMemSessionsOptions {
   keyword: string;
   filter?: MemFilter;
-  /** Merge OpenCode sub-agent descendants into their parent before searching. */
+  /** Merge linked sub-agent descendants into their parent before searching. */
   includeChildren?: boolean;
 }
 

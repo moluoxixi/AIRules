@@ -2,9 +2,8 @@
  * Homedir guard for destructive commands (init, uninstall).
  *
  * Running `moluoxixi init` / `moluoxixi uninstall` in `$HOME` is catastrophic:
- * platforms like Claude Code, Codex, OpenCode all store global runtime data
  * (`.claude/projects/<sanitized-cwd>/*.jsonl` chat history, `.codex/sessions/`,
- * `.opencode/` caches, etc.) directly in the user's home directory. If
+ * and local caches) directly in the user's home directory. If
  * moluoxixi manages the same `.{platform}/` config dirs and the hash manifest
  * picks up runtime data, uninstall would later unlink it.
  *
@@ -52,7 +51,7 @@ export function homedirGuardMessage(
 ): string {
   return (
     `✗ Refusing to run \`moluoxixi ${commandName}\` in your home directory.\n\n` +
-    `Moluoxixi manages platform config dirs like .claude/, .codex/, .opencode/, which\n` +
+    `Moluoxixi manages platform config dirs like .claude/ and .codex/, which\n` +
     `in your home directory also contain runtime data from those CLIs (chat history,\n` +
     `session JSONLs, caches). Running here can wipe that data.\n\n` +
     `Run moluoxixi from your project directory instead. If you really want to run in\n` +

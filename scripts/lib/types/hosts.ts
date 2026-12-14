@@ -10,8 +10,6 @@ export interface McpProjection {
   /** 应用于每个 MCP server、但不覆盖角色显式字段的宿主默认值。 */
   serverDefaults?: Record<string, unknown>
   serverOverrides?: Record<string, Record<string, unknown>>
-  /** 将中性的 command + args 转成宿主要求的 command 数组。 */
-  serverCommandFormat?: 'command-and-args' | 'command-array'
 }
 
 /** Commands stay host-local so native command hosts do not also discover fallback skills. */

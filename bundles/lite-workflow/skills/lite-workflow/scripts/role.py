@@ -36,9 +36,10 @@ def definition(project, name):
     skill = Path(__file__).resolve().parents[1]
     root = skill.parents[1]
     files = None
-    if root.name == ".agents" and skill.parent.name == "skills":
+    claude = root.name == ".claude"
+    if root.name in (".agents", ".claude") and skill.parent.name == "skills":
         files = project_receipt(root.parent, project, skill)
-        root = root.parent / ".codex"
+        root = root.parent / (".claude" if claude else ".codex")
     elif root.name != "lite-workflow" or not (root / "role.yaml").is_file():
         # Host links resolve to <AIRules --home>/vendor/skills/lite-workflow.
         if root.name != "vendor" or skill.parent.name != "skills":
@@ -51,13 +52,19 @@ def definition(project, name):
             if (skill / asset).read_bytes() != (source / asset).read_bytes():
                 raise ValueError("LW 入口与套装版本不一致，请核对安装来源")
 
-    role = root / "agents" / (name + ".toml")
+    role = root / "agents" / (name + (".md" if claude else ".toml"))
     if role.resolve() != role or not role.is_file():
         raise ValueError("角色文件超出套装范围")
     data = role.read_bytes()
-    if files is not None and files.get(".codex/agents/" + role.name) != sha256(data).hexdigest():
+    if files is not None and files.get(role.relative_to(root.parent).as_posix()) != sha256(data).hexdigest():
         raise ValueError("LW 角色与项目安装清单不一致")
     text = data.decode("utf-8").replace("\r\n", "\n")
+    if claude:
+        header, separator, instructions = text.partition("\n---\n")
+        if not header.startswith(f"---\nname: {name}\ndescription:") or not separator or not instructions.strip():
+            raise ValueError("LW 角色名称或指令格式不符")
+        return {"name": name, "source": str(role), "sha256": sha256(data).hexdigest(),
+                "project_file_matches": True, "role_markdown": text}
     header, _, instructions = text.partition('\ndeveloper_instructions = """')
     if (not header.startswith(f'name = "{name}"\ndescription = "')
             or not instructions.rstrip().endswith('"""')

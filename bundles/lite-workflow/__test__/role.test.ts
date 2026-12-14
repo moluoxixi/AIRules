@@ -198,7 +198,7 @@ it.concurrent('checks compatibility of legacy projections for the LW entry and C
     expect(roles.map(item => item.role)).toEqual([bundle])
     const manifestPath = roles[0].manifestPath
     const manifest = await loadVendorManifest(manifestPath)
-    expect(manifest.hosts).toEqual(['codex'])
+    expect(manifest.hosts).toEqual(['codex', 'claude'])
     expect(manifest.packages).toEqual([])
     expect(Object.keys(manifest.vendors)).toEqual(['requirement-flow-role', ...Object.keys(external)])
     await stageShared(homeDir, manifest)
@@ -494,6 +494,30 @@ it('installs all LW assets per project and binds each role to that installation'
       })
     }
     expect(invoke(second, 'lw-pm').status).toBe(2)
+    const claude = { ...options, host: 'claude-code' }
+    await syncToHosts(claude)
+    expect(await verifyHosts(claude)).toEqual(['claude'])
+    const claudeEntry = path.join(first, '.claude/skills/lite-workflow/scripts')
+    const claudeRun = (script: string, ...args: string[]) => spawnSync(py.command, [
+      ...py.prefix,
+      '-B',
+      path.join(claudeEntry, script),
+      '--project',
+      first,
+      ...args,
+    ], { encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } })
+    const inspection = claudeRun('connect.py', 'inspect', '--root', first)
+    expect(inspection.status, inspection.stderr).toBe(0)
+    expect(JSON.parse(inspection.stdout)).toMatchObject({ host: 'claude', roles: manifest.project!.agents, verified_approvals: false })
+    expect(claudeRun('connect.py', 'apply', '--root', first).status).toBe(2)
+    const roleMd = readFileSync(path.join(first, '.claude/agents/lw-pm.md'), 'utf8')
+    expect(JSON.parse(claudeRun('role.py', 'lw-pm').stdout).role_markdown).toBe(roleMd)
+    expect(roleMd).toContain('你是 LW 产品经理')
+    expect(readFileSync(path.join(first, '.claude/commands/lw-experience.md'), 'utf8')).toContain('disable-model-invocation: true')
+    expect(readdirSync(path.join(first, '.claude/skills')).sort()).toEqual(skills)
+    await uninstallProject(claude)
+    expect(existsSync(path.join(first, '.claude'))).toBe(false)
+    expect(await verifyHosts(options)).toEqual(['codex'])
     const pm = path.join(first, '.codex/agents/lw-pm.toml')
     const original = readFileSync(pm)
     appendFileSync(pm, '\n# local change')

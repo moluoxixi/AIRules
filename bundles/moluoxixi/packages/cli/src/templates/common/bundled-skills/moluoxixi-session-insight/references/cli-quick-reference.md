@@ -16,7 +16,7 @@ Full flag reference for the five subcommands. Pin this as the authoritative sour
 
 | Flag                                          | Subcommands       | Meaning                                                                                                                                                    |
 | --------------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--platform claude\|codex\|opencode\|pi\|all` | all               | Default `all`. OpenCode sessions are read from the local SQLite store.                                                                                 |
+| `--platform claude\|codex\|all` | all | Filter by platform. |
 | `--since YYYY-MM-DD`                          | list / search     | Inclusive lower date bound.                                                                                                                                |
 | `--until YYYY-MM-DD`                          | list / search     | Inclusive upper date bound.                                                                                                                                |
 | `--global`                                    | list / search     | Include sessions from every project on this machine. Default is the current project `cwd`.                                                                 |
@@ -27,7 +27,6 @@ Full flag reference for the five subcommands. Pin this as the authoritative sour
 | `--turns N`                                   | context           | Number of hit turns to return. Default `3`.                                                                                                                |
 | `--around N`                                  | context           | Surrounding turns to include per hit. Default `1`.                                                                                                         |
 | `--max-chars N`                               | context           | Total character budget. Default `6000` (~1500 tokens).                                                                                                     |
-| `--include-children`                          | search / context  | Merge OpenCode sub-agent sessions into their parent session.                                                                                               |
 | `--json`                                      | all               | Emit machine-parseable JSON instead of human-readable output.                                                                                              |
 
 ## Common one-liners
@@ -55,9 +54,8 @@ moluoxixi mem projects
 
 ## Caveats
 
-- **OpenCode sessions are read-only.** The adapter snapshots and parses the local WAL-mode SQLite store; unreadable or unsupported databases produce a structured warning and an empty result rather than modifying the store.
 - **`--phase` slicing depends on `task.py create` / `task.py start` invocations appearing in the recorded bash calls of the session.** Sessions where the user ran `task.py` from a different terminal — outside the recorded AI loop — will not have phase boundaries. `--phase all` is the safe fallback.
-- **`mem` indexes local platform session stores directly.** If the user has cleared their Claude / Codex / OpenCode / Pi session storage, `mem` cannot recover what is no longer on disk.
+See the project platform file map for Claude Code and Codex.
 - **`mem` is read-only.** No remote sync and no edits to platform stores. Any write you do based on `mem` findings is your own follow-up call into the editing tools available to you.
 
 ## When you need more than this reference

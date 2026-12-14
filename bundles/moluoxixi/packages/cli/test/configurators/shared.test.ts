@@ -6,7 +6,6 @@ import {
   resolvePlaceholders,
   resolvePlaceholdersNeutral,
   resolveSkillsNeutral,
-  wrapWithOmpFrontmatter,
 } from "../../src/configurators/shared.js";
 import { AI_TOOLS } from "../../src/types/ai-tools.js";
 import type { TemplateContext } from "../../src/types/ai-tools.js";
@@ -191,14 +190,6 @@ describe("resolvePlaceholders", () => {
       expect(result).toBe("Run $check after coding");
     });
 
-    it("resolves with /moluoxixi- prefix (Cursor)", () => {
-      const result = resolvePlaceholders(
-        "Use {{CMD_REF:finish-work}} when done",
-        cursorCtx,
-      );
-      expect(result).toBe("Use /moluoxixi-finish-work when done");
-    });
-
     it("handles multiple CMD_REF in one template", () => {
       const input =
         "{{CMD_REF:start}} then {{CMD_REF:brainstorm}} then {{CMD_REF:check}}";
@@ -352,13 +343,6 @@ describe("resolvePlaceholders", () => {
         expect(result).not.toContain("Hook injection active");
         expect(result).toContain("No hooks, manual injection");
         expect(result).not.toContain("No agents");
-      });
-
-      it("Cursor (no agent, no hooks): inline only", () => {
-        const result = resolvePlaceholders(template, cursorCtx);
-        expect(result).not.toContain("Agents available");
-        expect(result).not.toContain("Hook injection");
-        expect(result).toContain("No agents, do it inline");
       });
     });
   });
@@ -518,13 +502,13 @@ describe("resolvePlaceholdersNeutral", () => {
 // ---------------------------------------------------------------------------
 
 describe("resolveSkillsNeutral / resolveAllAsSkillsNeutral", () => {
-  it("resolveSkillsNeutral produces byte-identical output for Codex and Gemini", () => {
+  it("resolveSkillsNeutral produces byte-identical output for Codex and Claude Code", () => {
     const codexSkills = resolveSkillsNeutral(AI_TOOLS.codex.templateContext);
-    const geminiSkills = resolveSkillsNeutral(AI_TOOLS.gemini.templateContext);
-    expect(codexSkills.length).toBe(geminiSkills.length);
+    const claudeSkills = resolveSkillsNeutral(AI_TOOLS["claude-code"].templateContext);
+    expect(codexSkills.length).toBe(claudeSkills.length);
     for (let i = 0; i < codexSkills.length; i++) {
-      expect(codexSkills[i].name).toBe(geminiSkills[i].name);
-      expect(codexSkills[i].content).toBe(geminiSkills[i].content);
+      expect(codexSkills[i].name).toBe(claudeSkills[i].name);
+      expect(codexSkills[i].content).toBe(claudeSkills[i].content);
     }
   });
 
@@ -573,46 +557,3 @@ describe("resolveSkillsNeutral / resolveAllAsSkillsNeutral", () => {
 });
 
 // ---------------------------------------------------------------------------
-// wrapWithOmpFrontmatter — OMP command YAML frontmatter
-// ---------------------------------------------------------------------------
-
-describe("wrapWithOmpFrontmatter", () => {
-  it("wraps continue command with description-only frontmatter", () => {
-    const content =
-      "# Continue Current Task\n\nResume work on the current task.";
-    const result = wrapWithOmpFrontmatter("continue", content);
-    expect(result).toMatch(/^---\ndescription: .+\n---\n\n/);
-    expect(result).not.toContain("# Continue Current Task");
-    expect(result).toContain("Resume work on the current task.");
-    expect(result).not.toContain("argument-hint");
-  });
-
-  it("wraps finish-work command with description + argument-hint", () => {
-    const content = "# Finish Work\n\nWrap up the current session.";
-    const result = wrapWithOmpFrontmatter("finish-work", content);
-    expect(result).toMatch(
-      /^---\ndescription: .+\nargument-hint: "\[task-name\]"\n---\n\n/,
-    );
-    expect(result).not.toContain("# Finish Work");
-    expect(result).toContain("Wrap up the current session.");
-  });
-
-  it("strips moluoxixi- prefix before looking up description", () => {
-    const content = "# Continue Current Task\n\nBody text.";
-    const result = wrapWithOmpFrontmatter("moluoxixi-continue", content);
-    expect(result).toMatch(/^---\ndescription: /);
-    expect(result).toContain("Body text.");
-  });
-
-  it("throws on unknown command name", () => {
-    expect(() => wrapWithOmpFrontmatter("nonexistent", "body")).toThrow(
-      /Missing command description/,
-    );
-  });
-
-  it("preserves body content after H1 removal", () => {
-    const content = "# Title\n\nLine 1\n\nLine 2\n\n## Section\n\nMore text.";
-    const result = wrapWithOmpFrontmatter("continue", content);
-    expect(result).toContain("Line 1\n\nLine 2\n\n## Section\n\nMore text.");
-  });
-});

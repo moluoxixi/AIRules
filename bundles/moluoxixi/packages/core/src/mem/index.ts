@@ -1,6 +1,6 @@
 /**
  * Public surface for `@moluoxixi/airules-moluoxixi-core/mem` — reusable retrieval and
- * dialogue-context extraction over persisted Claude Code / Codex / OpenCode
+ * dialogue-context extraction over persisted Claude Code / Codex
  * sessions.
  *
  * This subpackage is intentionally NOT re-exported from the root

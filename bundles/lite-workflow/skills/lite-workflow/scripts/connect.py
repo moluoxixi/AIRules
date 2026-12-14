@@ -679,6 +679,17 @@ def main():
     parser.add_argument("--owner", help="发起只读请审的 lw-pm 会话")
     parser.add_argument("--reviewer", help="实际 lw-pm-review 审核会话")
     args = parser.parse_args()
+    if Path(__file__).resolve().parents[3].name == ".claude":
+        if args.action != "inspect":
+            parser.error("Claude Code 无法使用 Codex 桌面接入与回执核验，未写入配置。")
+        role = run_path(str(Path(__file__).with_name("role.py")))
+        project = args.project.resolve(strict=True)
+        if any(root.resolve(strict=True) != project for root in args.root):
+            parser.error("请在对应的 Claude Code 项目内核查角色。")
+        checked = [role["definition"](project, name)["name"] for name in role["ROLES"]]
+        console["print_json"]({"host": "claude", "project": str(project), "roles": checked,
+                               "verified_approvals": False, "note": "仅核对项目角色。正式审批需要 Codex 桌面会话。"})
+        return 0
     if args.action == "verify" and len(args.root) != 1:
         parser.error("在新会话中逐个核验工作根。")
     if args.action != "verify" and (args.owner or args.reviewer):

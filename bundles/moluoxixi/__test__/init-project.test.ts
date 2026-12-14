@@ -1,10 +1,11 @@
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { rebuildVendorAssets } from '../../../scripts/lib/vendor-staging.js'
+import { installProjectFixture } from '../../../scripts/lib/__test__/fixtures/project.js'
 
 const roleRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const skillRoot = path.join(roleRoot, 'skills', 'init-project')
@@ -37,21 +38,31 @@ function walkFiles(root: string): string[] {
 }
 
 describe('init-project skill', () => {
-  it.each(['bundle-source', 'installed-cache'])('resolves the role CLI from %s without a global installation', (layout) => {
+  it.each(['bundle-source', 'project-cache'])('resolves the role CLI from %s without a global installation', (layout) => {
     const root = temporaryDirectory('airules-cli-layout-')
     const source = layout === 'bundle-source'
       ? path.join(root, 'bundles', 'moluoxixi', 'skills', 'init-project')
-      : path.join(root, 'home', 'vendor', 'skills', 'init-project')
+      : path.join(root, 'project', '.agents', 'skills', 'init-project')
     const packageRoot = layout === 'bundle-source'
       ? path.join(root, 'bundles', 'moluoxixi')
-      : path.join(root, 'home', 'roles', 'moluoxixi')
+      : path.join(root, 'project', '.airules/moluoxixi/runtime')
     const cli = path.join(packageRoot, 'packages', 'cli', 'dist', 'cli', 'index.js')
     const project = path.join(root, 'project')
     fs.mkdirSync(path.dirname(source), { recursive: true })
     fs.cpSync(skillRoot, source, { recursive: true })
+    fs.copyFileSync(path.resolve('hosts/project.json'), path.join(source, 'scripts/airules-hosts.json'))
     fs.mkdirSync(path.dirname(cli), { recursive: true })
     fs.writeFileSync(cli, 'process.stdout.write("local-cli-resolved\\n"); process.exit(23)\n')
-    fs.mkdirSync(project)
+    fs.mkdirSync(project, { recursive: true })
+    if (layout === 'bundle-source') {
+      fs.writeFileSync(path.join(packageRoot, 'role.yaml'), 'test')
+    }
+    else {
+      const files = { '.airules/moluoxixi.packages/cli/package.json': 'demo' }
+      const hash = createHash('sha256').update(JSON.stringify(Object.entries(files))).digest('hex')
+      fs.writeFileSync(path.join(project, '.airules/moluoxixi.json'), JSON.stringify({ files }))
+      fs.renameSync(path.join(packageRoot, 'packages'), path.join(packageRoot, hash))
+    }
 
     const result = spawnSync(process.execPath, [
       path.join(source, 'scripts', 'run-role-cli.mjs'),
@@ -75,8 +86,6 @@ describe('init-project skill', () => {
       'agents/openai.yaml',
       'assets/project-extension/AGENTS.md',
       'assets/project-extension/bootstrap-prd.md',
-      'assets/project-extension/hosts/opencode/moluoxixi-knowledge.js',
-      'assets/project-extension/hosts/pi/moluoxixi-knowledge.ts',
       'assets/project-extension/knowledge/gitignore.txt',
       'assets/project-extension/knowledge/index.md',
       'assets/project-extension/knowledge/relations.json',
@@ -100,7 +109,7 @@ describe('init-project skill', () => {
     expect(skillBody).toContain('.moluoxixi/airules-init-manifest.json')
     expect(skillBody).toContain('moluoxixi-spec-bootstrap')
     expect(skillBody).toContain('archive --no-commit 00-bootstrap-guidelines')
-    expect(skillBody).toContain('命令不存在或执行失败时，报告错误并停止')
+    expect(skillBody).toContain('失败时报告错误并停止')
     expect(skillBody).not.toMatch(/npx|npm install --global/iu)
   })
 
@@ -113,26 +122,18 @@ describe('init-project skill', () => {
       recursive: true,
       filter: source => !['.sync', 'node_modules', 'dist'].includes(path.basename(source)),
     })
-    const manifestPath = path.join(root, 'manifest.mjs')
-    fs.writeFileSync(manifestPath, `export const vendors = ${JSON.stringify([{
-      name: 'moluoxixi',
-      official: true,
-      source: 'https://github.com/moluoxixi/AIRules.git',
-      projections: [{ kind: 'role-assets', sourceDir: 'bundles/moluoxixi' }],
-    }])}\n`)
-
-    const inventory = await rebuildVendorAssets({ homeDir, role: 'moluoxixi', manifestPath })
-    const stagedSkill = path.join(homeDir, 'vendor', 'skills', 'init-project')
-    const installedRole = path.join(homeDir, 'roles', 'moluoxixi')
+    const inventory = await installProjectFixture(homeDir, 'moluoxixi', true)
+    const stagedSkill = path.join(inventory.project, '.agents/skills', 'init-project')
+    const installedRole = path.join(inventory.project, '.airules')
 
     expect(inventory.skills).toEqual(['init-project'])
-    expect(walkFiles(stagedSkill)).toEqual(walkFiles(skillRoot))
+    expect(walkFiles(stagedSkill)).toEqual([...walkFiles(skillRoot), 'scripts/airules-hosts.json'].sort())
     expect(fs.existsSync(path.join(stagedSkill, 'scripts', 'install-extension.mjs'))).toBe(true)
     expect(fs.existsSync(path.join(stagedSkill, 'scripts', 'localize-bootstrap.mjs'))).toBe(true)
     expect(fs.existsSync(path.join(stagedSkill, 'assets', 'project-extension', 'skill', 'SKILL.md'))).toBe(true)
-    expect(fs.existsSync(path.join(installedRole, 'packages', 'core', 'package.json'))).toBe(true)
-    expect(fs.existsSync(path.join(installedRole, 'packages', 'cli', 'bin', 'moluoxixi.js'))).toBe(true)
-    expect(fs.existsSync(path.join(installedRole, 'packages', 'cli', 'src', 'templates'))).toBe(true)
+    expect(fs.existsSync(path.join(installedRole, 'moluoxixi.packages', 'core', 'package.json'))).toBe(true)
+    expect(fs.existsSync(path.join(installedRole, 'moluoxixi.packages', 'cli', 'bin', 'moluoxixi.js'))).toBe(true)
+    expect(fs.existsSync(path.join(installedRole, 'moluoxixi.packages', 'cli', 'src', 'templates'))).toBe(true)
     expect(fs.existsSync(path.join(installedRole, '.sync'))).toBe(false)
   }, 120_000)
 })

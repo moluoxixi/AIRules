@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { it } from 'vitest'
-import { findHostConfig, HOST_IDS, resolveGlobalAgentSkillsPath, resolveHostId, resolveHostPaths } from '../hosts.js'
+import { findHostConfig, HOST_IDS, resolveHostId, resolveHostPaths } from '../hosts.js'
 import {
   cleanupLegacyHostSkillLinks,
   ensureGlobalSkillLink,
@@ -77,84 +77,16 @@ function realLinkPath(linkPath: string) {
 }
 
 it('hosts - 解析默认和自定义宿主路径', () => {
-  const cursor = findHostConfig('cursor')
-  const claude = findHostConfig('claude')
-  const hermes = findHostConfig('hermes')
-  const trae = findHostConfig('trae')
-  const traeCn = findHostConfig('trae-cn')
-  const traeSolo = findHostConfig('trae-solo')
-  const traeSoloCn = findHostConfig('trae-solo-cn')
-  const qoder = findHostConfig('qoder')
-  const qoderwork = findHostConfig('qoderwork')
-  const opencode = findHostConfig('opencode')
-  const missing = findHostConfig('missing-host')
-
-  assert.ok(cursor)
-  assert.ok(claude)
-  assert.ok(hermes)
-  assert.ok(trae)
-  assert.ok(traeCn)
-  assert.ok(traeSolo)
-  assert.ok(traeSoloCn)
-  assert.ok(qoder)
-  assert.ok(qoderwork)
-  assert.ok(opencode)
-  assert.equal(missing, undefined)
-  assert.equal(HOST_IDS.includes('qoder-cli'), false)
-  assert.equal(HOST_IDS.includes('agentsmd'), false)
-  assert.equal(HOST_IDS.includes('cc-switch'), false)
-  assert.equal(HOST_IDS.includes('hermes desktop'), false)
-  assert.equal(resolveHostId('hermes desktop'), 'hermes')
-  assert.equal(normalizePath(resolveGlobalAgentSkillsPath('C:/Users/example')), 'C:/Users/example/.agents/skills')
-
-  const cursorPaths = resolveHostPaths(cursor, 'C:/Users/example')
-  assert.equal(normalizePath(cursorPaths.hostHome), 'C:/Users/example/.cursor')
-  assert.equal(cursorPaths.skillsDirName, 'skills-cursor')
-  assert.equal(cursorPaths.projectSkills, false)
-
-  const claudePaths = resolveHostPaths(claude, 'C:/Users/example')
-  assert.equal(normalizePath(claudePaths.hostHome), 'C:/Users/example/.claude')
-  assert.equal(normalizePath(claudePaths.mcpHome), 'C:/Users/example')
-  assert.equal(claudePaths.skillsDirName, 'skills')
-  assert.equal(claudePaths.mcp?.fileName, '.claude.json')
-  assert.equal(claudePaths.mcp?.requireHostHome, true)
-
-  const codexPaths = resolveHostPaths(findHostConfig('codex')!, 'C:/Users/example')
-  assert.equal(codexPaths.projectSkills, false)
-
-  const hermesPaths = resolveHostPaths(hermes, 'C:/Users/example')
-  assert.equal(normalizePath(hermesPaths.hostHome), 'C:/Users/example/AppData/Local/hermes')
-  assert.equal(hermesPaths.skillsDirName, 'skills')
-  assert.equal(hermesPaths.projectSkills, false)
-  assert.deepEqual(hermesPaths.excludedSkills, [])
-
-  const traePaths = resolveHostPaths(trae, 'C:/Users/example')
-  assert.equal(normalizePath(traePaths.hostHome), 'C:/Users/example/.trae')
-  assert.equal(traePaths.projectSkills, false)
-
-  const traeCnPaths = resolveHostPaths(traeCn, 'C:/Users/example')
-  assert.equal(normalizePath(traeCnPaths.hostHome), 'C:/Users/example/.trae-cn')
-  assert.equal(traeCnPaths.projectSkills, false)
-
-  const traeSoloPaths = resolveHostPaths(traeSolo, 'C:/Users/example')
-  assert.equal(normalizePath(traeSoloPaths.hostHome), 'C:/Users/example/.trae-solo')
-  assert.equal(traeSoloPaths.projectSkills, false)
-
-  const traeSoloCnPaths = resolveHostPaths(traeSoloCn, 'C:/Users/example')
-  assert.equal(normalizePath(traeSoloCnPaths.hostHome), 'C:/Users/example/.trae-solo-cn')
-  assert.equal(traeSoloCnPaths.projectSkills, false)
-
-  const qoderPaths = resolveHostPaths(qoder, 'C:/Users/example')
-  assert.equal(normalizePath(qoderPaths.hostHome), 'C:/Users/example/.qoder')
-  assert.equal(qoderPaths.projectSkills, false)
-
-  const qoderworkPaths = resolveHostPaths(qoderwork, 'C:/Users/example')
-  assert.equal(qoderworkPaths.projectSkills, true)
-
-  const openCodePaths = resolveHostPaths(opencode, 'C:/Users/example')
-  assert.equal(openCodePaths.projectSkills, false)
-  assert.equal(openCodePaths.mcp?.serverCommandFormat, 'command-array')
-  assert.deepEqual(openCodePaths.mcp?.defaultTopLevel, { $schema: 'https://opencode.ai/config.json' })
+  assert.deepEqual(HOST_IDS, ['claude', 'codex'])
+  assert.equal(resolveHostId('claude-code'), 'claude')
+  for (const id of HOST_IDS) {
+    const host = findHostConfig(id)!
+    const user = path.resolve('user')
+    const paths = resolveHostPaths(host, user)
+    assert.equal(paths.hostHome, path.join(user, `.${id}`))
+    assert.equal(paths.projectSkills, id === 'claude')
+    assert.equal(paths.mcp?.format, id === 'claude' ? 'json' : 'toml')
+  }
 })
 
 it('links - 构建按目标路径排序的绝对链接计划', () => {
@@ -352,34 +284,34 @@ it('install - projectHostById 跳过缺失宿主并处理未知宿主错误', ()
   )
 }))
 
-it('install - Hermes 复用 canonical skills 并只清理旧 AIRules 链接', () => withTempDir('airules-hermes-host-', (tmpDir) => {
+it('install - Codex 复用 canonical skills 并只清理旧 AIRules 链接', () => withTempDir('airules-codex-host-', (tmpDir) => {
   const userHome = path.join(tmpDir, 'user')
   const moluoHome = path.join(userHome, '.moluoxixi')
-  const hermesHome = path.join(userHome, 'AppData', 'Local', 'hermes')
+  const codexHome = path.join(userHome, '.codex')
   const vendorSkillsDir = path.join(moluoHome, 'vendor', 'skills')
   const linkType = process.platform === 'win32' ? 'junction' : 'dir'
 
   writeFile(path.join(moluoHome, 'vendor', 'AGENTS.md'), '# AIRules\n\n## 核心规则\n\n- 禁止错误绕行。\n')
-  writeFile(path.join(hermesHome, 'SOUL.md'), '# Soul\n\n身份与人格描述。\n')
+  writeFile(path.join(codexHome, 'AGENTS.md'), '# Soul\n\n身份与人格描述。\n')
   fs.mkdirSync(path.join(vendorSkillsDir, 'api-docs'), { recursive: true })
-  fs.mkdirSync(path.join(hermesHome, 'skills'), { recursive: true })
-  fs.symlinkSync(path.join(vendorSkillsDir, 'api-docs'), path.join(hermesHome, 'skills', 'api-docs'), linkType)
-  fs.symlinkSync(path.join(vendorSkillsDir, 'api-docs'), path.join(hermesHome, 'skills', 'legacy-api-docs'), linkType)
-  writeFile(path.join(hermesHome, 'skills', 'user-skill', 'SKILL.md'), 'user skill\n')
+  fs.mkdirSync(path.join(codexHome, 'skills'), { recursive: true })
+  fs.symlinkSync(path.join(vendorSkillsDir, 'api-docs'), path.join(codexHome, 'skills', 'api-docs'), linkType)
+  fs.symlinkSync(path.join(vendorSkillsDir, 'api-docs'), path.join(codexHome, 'skills', 'legacy-api-docs'), linkType)
+  writeFile(path.join(codexHome, 'skills', 'user-skill', 'SKILL.md'), 'user skill\n')
 
-  const projected = projectHostById('hermes', userHome, moluoHome)
+  const projected = projectHostById('codex', userHome, moluoHome)
 
   assert.equal(projected.success, true)
 
-  const soulPath = path.join(hermesHome, 'SOUL.md')
+  const soulPath = path.join(codexHome, 'AGENTS.md')
   assert.equal(fs.lstatSync(soulPath).isSymbolicLink(), false)
   const soul = fs.readFileSync(soulPath, 'utf8')
   assert.match(soul, /身份与人格描述。/)
   assert.equal(soul, '# Soul\n\n身份与人格描述。\n')
 
-  assert.equal(fs.existsSync(path.join(hermesHome, 'skills', 'api-docs')), false)
-  assert.ok(fs.lstatSync(path.join(hermesHome, 'skills', 'legacy-api-docs')).isSymbolicLink())
-  assert.equal(fs.readFileSync(path.join(hermesHome, 'skills', 'user-skill', 'SKILL.md'), 'utf8'), 'user skill\n')
+  assert.equal(fs.existsSync(path.join(codexHome, 'skills', 'api-docs')), false)
+  assert.ok(fs.lstatSync(path.join(codexHome, 'skills', 'legacy-api-docs')).isSymbolicLink())
+  assert.equal(fs.readFileSync(path.join(codexHome, 'skills', 'user-skill', 'SKILL.md'), 'utf8'), 'user skill\n')
   assert.ok(fs.lstatSync(path.join(userHome, '.agents', 'skills', 'api-docs')).isSymbolicLink())
 }))
 
@@ -924,7 +856,7 @@ export default {
     writeFile(allHostsManifest, `export const hosts = 'all'\nexport const vendors = []\n`)
     assert.deepEqual((await loadVendorManifest(allHostsManifest)).hosts, HOST_IDS)
 
-    for (const reservedHost of ['agentsmd', 'cc-switch', 'hermes desktop']) {
+    for (const reservedHost of ['agentsmd', 'cc-switch', 'unknown desktop']) {
       const reservedManifest = path.join(tmpDir, `${reservedHost.replaceAll(' ', '-')}.mjs`)
       writeFile(reservedManifest, `export const hosts = [${JSON.stringify(reservedHost)}]\nexport const vendors = []\n`)
       await assert.rejects(() => loadVendorManifest(reservedManifest), /unknown host/i)

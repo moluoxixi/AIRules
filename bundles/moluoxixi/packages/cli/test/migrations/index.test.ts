@@ -35,10 +35,8 @@ describe("getAllMigrationVersions", () => {
     }
   });
 
-  it("includes known versions from manifests", () => {
-    const versions = getAllMigrationVersions();
-    // The project has manifest files — at least some versions should exist
-    expect(versions.length).toBeGreaterThan(0);
+  it("does not advertise upstream-only known in the standalone package", () => {
+    expect(getAllMigrationVersions()).toEqual([]);
   });
 
   it("returns consistent results across calls (cache works)", () => {
@@ -116,14 +114,8 @@ describe("getMigrationsForVersion", () => {
     expect(migrations).toEqual([]);
   });
 
-  it("returns beta.0 migrations for 0.2.x→0.3.0 stable upgrade", () => {
-    const migrations = getMigrationsForVersion("0.2.15", "0.3.0");
-    // Should include the beta.0 shell→python migrations (all renames, no deletes)
-    expect(migrations.length).toBeGreaterThan(0);
-    const renames = migrations.filter((m) => m.type === "rename");
-    const deletes = migrations.filter((m) => m.type === "delete");
-    expect(renames.length).toBeGreaterThan(0);
-    expect(deletes.length).toBe(0);
+  it("does not advertise upstream-only beta.0 in the standalone package", () => {
+    expect(getMigrationsForVersion("0.2.15", "0.3.0")).toEqual([]);
   });
 });
 
@@ -198,10 +190,8 @@ describe("getMigrationMetadata", () => {
     expect(metadata.migrationGuides).toEqual([]);
   });
 
-  it("returns breaking=true for 0.2.x→0.3.0 upgrade", () => {
-    const metadata = getMigrationMetadata("0.2.15", "0.3.0");
-    expect(metadata.breaking).toBe(true);
-    expect(metadata.recommendMigrate).toBe(true);
+  it("does not advertise upstream-only breaking=true in the standalone package", () => {
+    expect(getMigrationMetadata("0.2.15", "0.3.0").breaking).toEqual(false);
   });
 
   it("migration guides have version and guide fields", () => {

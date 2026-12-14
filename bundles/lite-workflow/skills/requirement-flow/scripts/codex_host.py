@@ -61,6 +61,8 @@ def require(value, reason):
 
 def codex_environment(environment=None):
     """Resolve the caller's CODEX_HOME before changing a child's working directory."""
+    if Path(__file__).resolve().parents[3].name == ".claude":
+        raise ValueError("Claude Code 项目不能使用 Codex 会话核验，正式审批与委派凭据须在 Codex 桌面核验。")
     if environment is None:
         pinned = _environment.get()
         if pinned is not None:

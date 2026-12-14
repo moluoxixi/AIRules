@@ -13,7 +13,6 @@ import {
 
 const ALL_HOOK_FILES = [
   "session-start.py",
-  "inject-shell-session-context.py",
   "inject-workflow-state.py",
   "inject-subagent-context.py",
 ] as const;
@@ -61,29 +60,13 @@ describe("shared-hooks capability table", () => {
     }
   });
 
-  it("inject-subagent-context.py is restricted to platforms with native sub-agent context delivery", () => {
-    // Codex uses SubagentStart.additionalContext; these remaining platforms
-    // are class-2 and load their context from an agent-definition prelude.
-    const class2 = new Set(["copilot", "gemini", "qoder", "trae"]);
-    for (const [platform, hooks] of Object.entries(
-      SHARED_HOOKS_BY_PLATFORM,
-    )) {
-      const has = hooks.includes("inject-subagent-context.py");
-      if (class2.has(platform))
-        expect(
-          has,
-          `${platform} is class-2 pull-based and must not ship inject-subagent-context.py`,
-        ).toBe(false);
-    }
-
-    expect(SHARED_HOOKS_BY_PLATFORM.codex).toContain(
-      "inject-subagent-context.py",
-    );
+  it("delivers native subagent context for both adapters", () => {
+    for (const hooks of Object.values(SHARED_HOOKS_BY_PLATFORM))
+      expect(hooks).toContain("inject-subagent-context.py");
   });
 
-  it("codex + copilot do not take the shared session-start.py (they bundle their own)", () => {
+  it("Codex ships its own session-start.py", () => {
     expect(SHARED_HOOKS_BY_PLATFORM.codex).not.toContain("session-start.py");
-    expect(SHARED_HOOKS_BY_PLATFORM.copilot).not.toContain("session-start.py");
   });
 
   // A shared hook script only does something if the platform's own hook config
@@ -125,63 +108,12 @@ describe("shared-hooks capability table", () => {
         .map(([filePath]) => filePath);
     }
 
-    const SHELL_HOOK: SharedHookName = "inject-shell-session-context.py";
-
-    it("every platform declaring the shell-session hook invokes it from its config", () => {
-      const declaring = Object.entries(SHARED_HOOKS_BY_PLATFORM).filter(
-        ([, hooks]) => hooks.includes(SHELL_HOOK),
-      );
-      // Cursor has shipped this since 0.5.0; an empty list means the filter
-      // above silently stopped matching and every assertion below is vacuous.
-      expect(declaring.length).toBeGreaterThan(0);
-
-      for (const [platform] of declaring) {
-        expect(
-          registrationsOf(platform, SHELL_HOOK),
-          `${platform} declares ${SHELL_HOOK} but no ${platform} config template invokes it — the script would be installed and never run`,
-        ).not.toHaveLength(0);
-      }
-    });
-
-    it("no platform invokes the shell-session hook without declaring it", () => {
-      for (const [platform, hooks] of Object.entries(
-        SHARED_HOOKS_BY_PLATFORM,
-      )) {
-        if (hooks.includes(SHELL_HOOK)) continue;
-        expect(
-          registrationsOf(platform, SHELL_HOOK),
-          `${platform} invokes ${SHELL_HOOK} from its config but does not declare it — the config points at a script that is never installed`,
-        ).toHaveLength(0);
-      }
-    });
-  });
-
-  it("kiro registers session-start, workflow-state, and subagent-context hooks", () => {
-    // Kiro wires per-turn + spawn hooks on both surfaces (CLI agent
-    // userPromptSubmit/agentSpawn + IDE .kiro.hook promptSubmit), so it ships
-    // the same trio as other agent-capable push-based platforms.
-    expect([...SHARED_HOOKS_BY_PLATFORM.kiro].sort()).toEqual(
-      [
-        "inject-subagent-context.py",
-        "inject-workflow-state.py",
-        "session-start.py",
-      ].sort(),
-    );
-  });
-
-  it("zcode registers session-start, workflow-state, subagent-context, and shell-session hooks", () => {
-    // ZCode 3.x ships a workspace hook config (.zcode/config.json) covering
-    // SessionStart + UserPromptSubmit + PreToolUse Agent/Task + PreToolUse
-    // Bash. ZCode is the platform with no verified session env var name at all,
-    // so the PreToolUse Bash ticket is its only route to session identity.
-    expect([...SHARED_HOOKS_BY_PLATFORM.zcode].sort()).toEqual(
-      [
-        "inject-shell-session-context.py",
-        "inject-subagent-context.py",
-        "inject-workflow-state.py",
-        "session-start.py",
-      ].sort(),
-    );
+    for (const [id, hooks] of Object.entries(SHARED_HOOKS_BY_PLATFORM)) {
+      it(`${id} registers all shared hooks`, () => {
+        for (const hook of hooks)
+          expect(registrationsOf(id, hook)).not.toHaveLength(0);
+      });
+    }
   });
 
   it("getSharedHookScriptsForPlatform returns exactly the declared set per platform", () => {

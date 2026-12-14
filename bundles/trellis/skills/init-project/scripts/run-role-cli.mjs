@@ -2,10 +2,10 @@
 
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import { assertProjectRoot, safeTarget } from './core/extension-transaction.mjs'
 import { installExtension, normalizePlatforms, PLATFORM_ORDER } from './install-extension.mjs'
 import { localizeBootstrapTask } from './localize-bootstrap.mjs'
 
@@ -13,9 +13,9 @@ const SKILL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 
 function main() {
   const options = parseArgs(process.argv.slice(2))
-  const projectRoot = resolveProjectRoot(options.project ?? process.cwd())
+  const projectRoot = assertProjectRoot(options.project ?? process.cwd())
   const platforms = normalizePlatforms(options.platforms)
-  const cli = resolveRoleCli()
+  const cli = resolveRoleCli(projectRoot)
   const workflowRootExisted = fs.existsSync(path.join(projectRoot, '.trellis'))
   const bootstrapTaskExisted = fs.existsSync(path.join(projectRoot, '.trellis', 'tasks', '00-bootstrap-guidelines', 'task.json'))
   const cliArgs = [
@@ -92,7 +92,7 @@ function parseArgs(argv) {
       continue
     }
     if (arg.startsWith('--developer=')) {
-      options.passthrough.push('-u', arg.slice('--developer='.length))
+      options.passthrough.push('-u', requireValue([arg.slice('--developer='.length)], 0, '--developer'))
       continue
     }
     if (arg === '--force')
@@ -100,7 +100,11 @@ function parseArgs(argv) {
     const platform = platformFlag(arg)
     if (platform)
       options.platforms.push(platform)
-    else options.passthrough.push(arg)
+    else if (['--yes', '-y', '--force', '--skip-existing'].includes(arg))
+      options.passthrough.push(arg)
+    else if (arg === '--user' || arg === '-u')
+      options.passthrough.push(arg, requireValue(argv, ++index, arg))
+    else throw new Error(`Unsupported initialization option or platform: ${arg}`)
   }
   return options
 }
@@ -108,8 +112,6 @@ function parseArgs(argv) {
 function platformFlag(arg) {
   if (arg === '--claude' || arg === '--claude-code')
     return 'claude'
-  if (arg === '--windsurf')
-    return 'devin'
   const value = arg.startsWith('--') ? arg.slice(2) : ''
   return PLATFORM_ORDER.includes(value) ? value : undefined
 }
@@ -125,53 +127,46 @@ function requireValue(argv, index, option) {
   return value
 }
 
-function resolveProjectRoot(value) {
-  const root = path.resolve(value)
-  const stats = fs.lstatSync(root, { throwIfNoEntry: false })
-  if (!stats?.isDirectory() || stats.isSymbolicLink())
-    throw new Error(`Project root must be a real directory: ${root}`)
-  if (root === path.resolve(os.homedir()) && process.env.TRELLIS_ALLOW_HOMEDIR !== '1')
-    throw new Error('Refusing to initialize the user home directory')
-  return root
-}
-
-function resolveRoleCli() {
+function resolveRoleCli(projectRoot) {
   if (process.env.TRELLIS_ROLE_CLI)
     return classifyEntry(path.resolve(process.env.TRELLIS_ROLE_CLI))
-  if (process.platform !== 'win32')
-    return { entry: 'trellis', kind: 'command' }
-
-  const searchRoots = new Set()
-  for (const entry of String(process.env.PATH ?? '').split(path.delimiter)) {
-    if (entry)
-      searchRoots.add(path.resolve(entry))
+  const name = '@mindfoldhq/trellis'
+  const runtime = '.airules/trellis/runtime'
+  const directory = path.dirname(safeTarget(projectRoot, `${runtime}/.gitignore`))
+  const packageFile = () => safeTarget(projectRoot, `${runtime}/node_modules/${name}/package.json`)
+  if (!fs.lstatSync(packageFile(), { throwIfNoEntry: false })) {
+    fs.mkdirSync(directory, { recursive: true })
+    const ignored = path.join(directory, '.gitignore')
+    if (!fs.existsSync(ignored))
+      fs.writeFileSync(ignored, '*\n', { flag: 'wx' })
+    safeTarget(projectRoot, `${runtime}/.npm-cache/.keep`)
+    const child = spawnSync('npm', [
+      'install',
+      '--prefix',
+      '.',
+      '--cache',
+      '.npm-cache',
+      '--no-save',
+      '--no-package-lock',
+      '--ignore-scripts',
+      '--no-audit',
+      '--no-fund',
+      `${name}@latest`,
+    ], { cwd: directory, stdio: 'inherit', windowsHide: true, shell: process.platform === 'win32' })
+    if (child.error || child.status !== 0)
+      throw child.error ?? new Error(`Project CLI installation failed: ${name}`)
   }
-  if (process.env.APPDATA)
-    searchRoots.add(path.resolve(process.env.APPDATA, 'npm'))
-  if (process.env.npm_config_prefix)
-    searchRoots.add(path.resolve(process.env.npm_config_prefix))
-
-  for (const binRoot of searchRoots) {
-    const packageRoot = path.join(binRoot, 'node_modules', '@mindfoldhq', 'trellis')
-    const packageJson = path.join(packageRoot, 'package.json')
-    if (!fs.statSync(packageJson, { throwIfNoEntry: false })?.isFile())
-      continue
-    let manifest
-    try {
-      manifest = JSON.parse(fs.readFileSync(packageJson, 'utf8'))
-    }
-    catch {
-      continue
-    }
-    const bin = typeof manifest.bin === 'string' ? manifest.bin : manifest.bin?.trellis
-    if (typeof bin !== 'string')
-      continue
-    const entry = path.resolve(packageRoot, bin)
-    const relative = path.relative(packageRoot, entry)
-    if (relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative) && fs.statSync(entry, { throwIfNoEntry: false })?.isFile())
-      return { entry, kind: 'node' }
-  }
-  throw new Error('The installed Trellis CLI is missing; run `airules install trellis` first')
+  const filename = packageFile()
+  if (!fs.lstatSync(filename).isFile())
+    throw new Error(`Invalid project CLI manifest: ${filename}`)
+  const manifest = JSON.parse(fs.readFileSync(filename, 'utf8'))
+  const bin = typeof manifest.bin === 'string' ? manifest.bin : manifest.bin?.trellis
+  if (manifest.name !== name || typeof bin !== 'string' || path.isAbsolute(bin) || bin.split(/[\\/]/u).includes('..'))
+    throw new Error(`Invalid project CLI: ${filename}`)
+  const entry = safeTarget(projectRoot, `${runtime}/node_modules/${name}/${bin}`)
+  if (!fs.lstatSync(entry).isFile())
+    throw new Error(`Invalid project CLI entry: ${entry}`)
+  return { entry, kind: 'node' }
 }
 
 function classifyEntry(entry) {

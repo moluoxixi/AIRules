@@ -1,11 +1,6 @@
-# Supported Platforms
+# Supported platforms
 
-`--platform` accepts these IDs:
-
-`claude`, `cursor`, `opencode`, `codex`, `kilo`, `kiro`, `gemini`,
-`antigravity`, `devin`, `qoder`, `codebuddy`, `copilot`, `droid`, `dsh`, `pi`,
-`reasonix`, `zcode`, `trae`, `omp`, `grok`, `kimi`, and `snow`.
-
-`claude-code` aliases `claude`; `windsurf` aliases `devin`. Every platform gets
-the knowledge Skill and project-instruction fallback. Platforms with stable
-command hooks also receive a separately registered knowledge context hook.
+Use `--platform codex` or `--platform claude` (`claude-code` is an alias).
+Use `--platform all` to target both. The initializer adds the same knowledge
+skill, project instructions and UserPromptSubmit hook in each selected
+platform's project files. Other platforms are rejected before initialization.

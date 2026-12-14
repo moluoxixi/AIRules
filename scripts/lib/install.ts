@@ -598,7 +598,7 @@ export function preflightInstallProjections(
 }
 
 /**
- * 将所有技能投影到宿主软件目录（如 .claude 或 .cursor）。
+ * 将所有技能投影到宿主软件目录（如 .claude）。
  * 链路：vendor/skills → ~/.agents/skills → 宿主/skills
  * ~/.agents 是行业标准共享层，始终存在（不存在则创建）。
  */
@@ -731,27 +731,15 @@ function readHostConfigForMerge(targetFile: string): string {
 
 export function applyMcpServerProjection(
   servers: Record<string, unknown>,
-  mcp: Pick<McpProjection, 'serverCommandFormat' | 'serverDefaults' | 'serverOverrides'>,
+  mcp: Pick<McpProjection, 'serverDefaults' | 'serverOverrides'>,
 ): Record<string, unknown> {
-  const { serverCommandFormat, serverDefaults, serverOverrides } = mcp
-  if (!serverDefaults && !serverOverrides && serverCommandFormat !== 'command-array')
+  const { serverDefaults, serverOverrides } = mcp
+  if (!serverDefaults && !serverOverrides)
     return servers
   return Object.fromEntries(Object.entries(servers).map(([name, value]) => {
     const base = typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}
     const projected = { ...serverDefaults, ...base, ...serverOverrides?.[name] }
-    if (serverCommandFormat !== 'command-array')
-      return [name, projected]
-    if (typeof projected.url === 'string')
-      return [name, { ...projected, type: 'remote' }]
-    if (typeof projected.command !== 'string')
-      return [name, projected]
-
-    const { args, command, env, ...rest } = projected
-    const commandArguments = Array.isArray(args) ? args.map(argument => String(argument)) : []
-    const environment = typeof env === 'object' && env !== null && !Array.isArray(env)
-      ? { environment: env }
-      : {}
-    return [name, { ...rest, command: [command, ...commandArguments], ...environment }]
+    return [name, projected]
   }))
 }
 

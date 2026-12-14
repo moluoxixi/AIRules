@@ -52,7 +52,6 @@ describe('host declarations', () => {
         default_top_level: { inputs: [] },
         server_defaults: { type: 'local', enabled: true },
         server_overrides: { codegraph: { args: ['serve', '--mcp'] } },
-        server_command_format: 'command-array',
       },
     }
     const declaration = loadHostDeclaration(writeDeclaration(stringify(fixture([
@@ -83,7 +82,6 @@ describe('host declarations', () => {
         defaultTopLevel: { inputs: [] },
         serverDefaults: { type: 'local', enabled: true },
         serverOverrides: { codegraph: { args: ['serve', '--mcp'] } },
-        serverCommandFormat: 'command-array',
       },
     })
     expect(resolveHostPaths(declaration.hosts[1]!, path.resolve('user'))).toEqual({
@@ -100,27 +98,14 @@ describe('host declarations', () => {
     expect(HOST_IDS).toEqual([
       'claude',
       'codex',
-      'hermes',
-      'cursor',
-      'qoderwork',
-      'trae',
-      'trae-cn',
-      'trae-solo',
-      'trae-solo-cn',
-      'qoder',
-      'opencode',
     ])
-    expect(resolveHostId('hermes desktop')).toBe('hermes')
-    expect(findHostConfig('hermes desktop')).toBe(findHostConfig('hermes'))
-    expect(HOST_IDS).not.toContain('hermes desktop')
+    expect(resolveHostId('claude-code')).toBe('claude')
+    expect(findHostConfig('claude-code')).toBe(findHostConfig('claude'))
+    expect(HOST_IDS).not.toContain('claude-code')
   })
 
   it.each([
     ['claude', '.claude', 'frontmatter'],
-    ['cursor', '.cursor', 'native'],
-    ['opencode', '.config/opencode', 'native'],
-    ['qoder', '.qoder', 'native'],
-    ['trae-cn', '.trae-cn', 'native'],
   ])('resolves the confirmed native command directory for %s', (id, homeRelPath, invocationPolicy) => {
     const host = findHostConfig(id)!
     const userHome = path.resolve('user')
@@ -140,14 +125,9 @@ describe('host declarations', () => {
     expect(path.join(resolved.hostHome, resolved.commands!.relDir)).toBe(path.join(userHome, '.codex', 'skills'))
   })
 
-  it('does not claim native commands or verified invocation policies for the other built-in hosts', () => {
-    expect(HOST_IDS.filter(id => findHostConfig(id)?.commands?.format === 'markdown'))
-      .toEqual(['claude', 'cursor', 'trae-cn', 'qoder', 'opencode'])
-    for (const id of ['hermes', 'qoderwork', 'trae', 'trae-solo', 'trae-solo-cn']) {
-      const host = findHostConfig(id)!
-      expect(host.commands).toBeUndefined()
-      expect(resolveHostPaths(host, path.resolve('user')).commands).toBeUndefined()
-    }
+  it('offers only the two implemented project platforms', () => {
+    expect(HOST_IDS.filter(id => findHostConfig(id)?.commands?.format === 'markdown')).toEqual(['claude'])
+    expect(HOST_IDS.filter(id => findHostConfig(id)?.commands?.format === 'skill')).toEqual(['codex'])
   })
 
   it.each(['frontmatter', 'unverified'])('accepts a declared Skill fallback with %s policy', (invocationPolicy) => {
@@ -179,7 +159,6 @@ describe('host declarations', () => {
     ['home_rel_path', null, /home_rel_path must be a non-empty string/u],
     ['project_skill', false, /unknown field "project_skill"/u],
     ['mcp', { format: 'xml' }, /format must be "json" or "toml"/u],
-    ['mcp', { format: 'json', server_command_format: 'shell' }, /server_command_format must be/u],
     ['mcp', { format: 'json', rel_dir: '.', file_name: 'mcp.json', servers_key: 'mcpServers', server_overrides: { codegraph: [] } }, /server_overrides.codegraph must be a mapping/u],
     ['commands', null, /commands must be a mapping/u],
     ['commands', [], /commands must be a mapping/u],

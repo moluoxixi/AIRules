@@ -18,7 +18,7 @@
 
 ## 整理方法
 
-1. 优先读取仓库已有的 `AGENTS.md`、`CLAUDE.md`、Cursor/Copilot 规则、
+1. 优先读取仓库已有的 `AGENTS.md`、`CLAUDE.md`、
    `CONTRIBUTING.md`、`.editorconfig` 等约定文档。
 2. 使用 `trellis-spec-bootstrap` 分析代码，并为每种模式寻找 2-3 个真实示例。
 3. 记录代码当前采用的做法和已知技术债，不写尚未落地的理想方案。

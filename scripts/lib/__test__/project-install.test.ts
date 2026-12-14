@@ -73,7 +73,7 @@ it('rejects ambiguous or global destinations before fetching a project bundle', 
     await expect(syncToHosts({ ...options, project: directory })).rejects.toThrow(/user or host/u)
   await expect(syncToHosts({ ...options, project: path.join(base, 'missing') })).rejects.toThrow(/does not exist/u)
   await expect(syncToHosts({ ...options, skipVendors: true })).rejects.toThrow(/--skip-vendors/u)
-  await expect(syncToHosts({ ...options, host: 'cursor' })).rejects.toThrow(/does not support/u)
+  await expect(syncToHosts({ ...options, host: 'claude' })).rejects.toThrow(/does not support/u)
   await expect(syncToHosts({ ...options, project: '' })).rejects.toThrow(/--project/u)
   expect(fs.readdirSync(project)).toEqual([])
   expect(download).not.toHaveBeenCalled()
@@ -93,7 +93,7 @@ it('keeps setup actions, invalid names and duplicate targets out of project bund
   const { options, bootstrap, contract, download } = fixture(ctx)
   const { installation } = contract
   for (const invalid of [
-    { hosts: ['codex', 'cursor'] },
+    { hosts: ['codex', 'unsupported'] },
     { project: { agents: ['writer', 'writer'], commands: [] } },
     { project: { agents: ['../escape'], commands: [] } },
     { project: { agents: [], commands: ['note'] } },
@@ -101,7 +101,7 @@ it('keeps setup actions, invalid names and duplicate targets out of project bund
     { role_vendor: { ...installation.role_vendor, setup: [{ command: 'install' }] } },
   ]) {
     write(bootstrap, stringify({ ...contract, installation: { ...installation, ...invalid } }))
-    await expect(syncToHosts(options)).rejects.toThrow(/project|role name|setup/iu)
+    await expect(syncToHosts(options)).rejects.toThrow(/project|role name|setup|unknown host/iu)
   }
   expect(download).not.toHaveBeenCalled()
 })
@@ -251,4 +251,130 @@ it('restores the previous tree if removing newly empty parents fails', async (ct
   await verifyHosts(options)
   await uninstallProject(options)
   expect(fs.readdirSync(project)).toEqual([])
+})
+
+function dual(ctx: TestContext) {
+  const f = fixture(ctx)
+  f.contract.installation.hosts.push('claude')
+  f.publish()
+  write(path.join(f.source, 'agents/writer.toml'), 'name = "writer"\ndescription = "Write notes"\ndeveloper_instructions = "Stay concise."\n')
+  const upstream = path.join(f.source, 'mcp/mcp.json')
+  const toml = path.join(f.project, '.codex/config.toml')
+  const json = path.join(f.project, '.mcp.json')
+  const servers = {
+    docs: { type: 'http', url: 'https://example.invalid/mcp', headers: { 'X-Project': 'demo' } },
+    local: { command: 'node', args: ['--path', '$' + '{workspaceFolder}'] },
+  }
+  write(upstream, JSON.stringify({ mcpServers: servers }))
+  return { ...f, servers, upstream, toml, json }
+}
+
+it('adds a platform, retains unrelated settings, then uninstalls each independently offline', async (ctx) => {
+  const { options, project, toml, json, receipt, download } = dual(ctx)
+  const original = '# user table\n[custom]\nlabel="留存"'
+  write(toml, original)
+  const settings = { keep: true, mcpServers: { mine: { command: 'user', env: { PERSONAL: 'private' } } } }
+  write(json, JSON.stringify(settings))
+  await syncToHosts({ ...options, host: 'codex' })
+  expect(fs.readFileSync(json, 'utf8')).toBe(JSON.stringify(settings))
+  expect(fs.readFileSync(toml, 'utf8')).toContain('http_headers')
+  const claude = { ...options, host: 'claude-code' }
+  await expect(verifyHosts(claude)).rejects.toThrow(/Missing project installation/u)
+  await syncToHosts(claude)
+  expect(await verifyHosts(options)).toEqual(['claude', 'codex'])
+  const managed = fs.readFileSync(toml, 'utf8')
+  await syncToHosts(options)
+  expect(fs.readFileSync(toml, 'utf8')).toBe(managed)
+  const value = JSON.parse(fs.readFileSync(json, 'utf8'))
+  expect(value.mcpServers.local).toEqual({ type: 'stdio', command: 'node', args: ['--path', project] })
+  expect(value.mcpServers.docs.headers).toEqual({ 'X-Project': 'demo' })
+  expect(fs.readFileSync(receipt, 'utf8')).not.toContain('private')
+  download.mockClear()
+  await uninstallProject(claude)
+  expect(JSON.parse(fs.readFileSync(json, 'utf8'))).toEqual(settings)
+  expect(fs.readFileSync(toml, 'utf8')).toBe(managed)
+  expect(fs.existsSync(path.join(project, '.claude'))).toBe(false)
+  await uninstallProject(options)
+  expect(fs.readFileSync(toml, 'utf8')).toBe(original)
+  expect(download).not.toHaveBeenCalled()
+})
+
+it('preserves same-name conflicts, unmanaged identical servers and manual config edits', async (ctx) => {
+  const { options, json, toml, project, servers } = dual(ctx)
+  const other = { mcpServers: { docs: { command: 'custom' } } }
+  write(json, JSON.stringify(other))
+  await expect(syncToHosts(options)).rejects.toThrow(/conflict.*\.mcp.json#docs/u)
+  expect(fs.readdirSync(project)).toEqual(['.mcp.json'])
+  expect(JSON.parse(fs.readFileSync(json, 'utf8'))).toEqual(other)
+  const borrowed = { mcpServers: { docs: servers.docs } }
+  write(json, JSON.stringify(borrowed))
+  await syncToHosts(options)
+  const original = fs.readFileSync(toml, 'utf8')
+  write(toml, original.replace('"node"', '"custom"'))
+  for (const action of [syncToHosts, verifyHosts, uninstallProject])
+    await expect(action(options)).rejects.toThrow(/modified/u)
+  write(toml, original)
+  await uninstallProject(options)
+  expect(JSON.parse(fs.readFileSync(json, 'utf8'))).toEqual(borrowed)
+  expect(fs.readdirSync(project)).toEqual(['.mcp.json'])
+})
+
+it('upgrades an original Codex receipt while preserving shared and unrelated project files', async (ctx) => {
+  const { options, project, receipt, skill, contract, publish } = fixture(ctx)
+  const local = path.join(project, '.airules/settings.json')
+  write(local, '{"format":1,"theme":"dark"}')
+  await syncToHosts(options)
+  const { format, role, version, files, created } = JSON.parse(fs.readFileSync(receipt, 'utf8'))
+  write(receipt, JSON.stringify({ format, role, version, files, created }))
+  const peer = path.join(project, '.airules/previous.json')
+  write(peer, JSON.stringify({ format, role: 'previous', version, files, created }))
+  contract.role_version = '2.0'
+  publish()
+  await syncToHosts(options)
+  await verifyHosts(options)
+  await uninstallProject(options)
+  expect(fs.readFileSync(path.join(skill, 'SKILL.md'), 'utf8')).toBe('first')
+  expect(fs.readFileSync(local, 'utf8')).toBe('{"format":1,"theme":"dark"}')
+})
+
+it('shares identical assets between two roles and protects their last reference', async (ctx) => {
+  const { options, source, project, toml, json, contract, download } = dual(ctx)
+  const second = { ...options, role: 'another' }
+  const other = structuredClone(contract)
+  other.role_id = second.role
+  other.installation.role_vendor.projections[0].source_dir = 'bundles/another'
+  write(path.join(options.repoRoot, 'bundles/another/role.yaml'), stringify(other))
+  const clone = download.getMockImplementation()!
+  download.mockImplementation((scratch, vendor) => {
+    const dir = clone(scratch, vendor)
+    fs.cpSync(source, path.join(dir, 'bundles/another'), { recursive: true })
+    write(path.join(dir, 'bundles/another/role.yaml'), stringify(other))
+    return dir
+  })
+  await syncToHosts(options)
+  await syncToHosts(second)
+  const before = [toml, json].map(file => fs.readFileSync(file))
+  await uninstallProject(options)
+  expect([toml, json].map(file => fs.readFileSync(file))).toEqual(before)
+  expect(await verifyHosts(second)).toEqual(['claude', 'codex'])
+  await uninstallProject(second)
+  expect(fs.readdirSync(project)).toEqual([])
+})
+
+it('rolls both configs and every managed file back on a late failure', async (ctx) => {
+  const { options, toml, json, receipt, project } = dual(ctx)
+  write(toml, '# keep me')
+  write(json, '{"keep":true}')
+  const rename = fs.renameSync
+  const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    if (to === receipt) {
+      spy.mockRestore()
+      throw new Error('late failure')
+    }
+    rename(from, to)
+  })
+  await expect(syncToHosts(options)).rejects.toThrow('late failure')
+  expect(fs.readdirSync(project).sort()).toEqual(['.codex', '.mcp.json'])
+  expect(fs.readFileSync(json, 'utf8')).toBe('{"keep":true}')
+  expect(fs.readFileSync(toml, 'utf8')).toBe('# keep me')
 })

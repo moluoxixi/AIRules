@@ -8,7 +8,7 @@ export function assertProjectRoot(value) {
   const stats = fs.lstatSync(root, { throwIfNoEntry: false })
   if (!stats?.isDirectory() || stats.isSymbolicLink())
     throw new Error(`Project root must be a real directory: ${root}`)
-  if (root === path.resolve(os.homedir()) && process.env.TRELLIS_ALLOW_HOMEDIR !== '1')
+  if ([fs.realpathSync(os.homedir()), path.parse(root).root].includes(fs.realpathSync(root)))
     throw new Error('Refusing to initialize the user home directory')
   return root
 }

@@ -4,18 +4,32 @@
 
 AIRules 为 AI 宿主分发带版本的能力套装。一个 bundle 按需组合共享 skills、commands、MCP servers、套装 CLI、项目工作流、agents、hooks 和运行时资产。
 
-源码目录由 `roles/` 更名为 `bundles/`：这里的一项是一套可安装的能力套装，内部 Agent 再按职责分工。为兼容现有清单和工具，`role.yaml`、`role_id`、`extends_roles`、`role-assets` 及 CLI 参数继续使用原名称；用户级套装的缓存仍位于 `~/.moluoxixi/roles/<name>`。
+## 项目安装
 
-已有安装请先运行 `npm install --global moluoxixi-ai-rules@latest` 更新安装器，再按下文对应套装的当前名称执行安装或同步命令。新版优先读取 `bundles/`，同时兼容固定旧版本中的 `roles/`；旧安装器无法识别新的源码布局。
+当前只支持 **Codex** 和 **Claude Code**。七个套装都必须指定已有项目目录。全局只需安装 AIRules 安装器。此版需要配套的远程分发源，使用前检查 `airules --help` 中是否有 `--project`。
 
-按套装选择安装范围。
+```bash
+airules install development --project . --host codex
+airules verify development --project . --host codex
+airules uninstall development --project . --host codex
+```
 
-- `airules install <role> --project <dir>` 将项目级套装安装在指定的已有项目内。LW 0.19.0 候选版必须指定项目目录。
+`--host claude` 或 `--host claude-code` 选 Claude Code。安装时省略 `--host` 或指定 `all` 会选择两端。可在同一项目追加另一端。只校验或卸载一端时显式指定该端。卸载时省略宿主会移除本套装已装的全部平台。
 
-- `airules install <role>` 安装用户级资产：拉取固定版本的 vendor、组合 capabilities、把 skills 投影到 `~/.agents/skills`、按宿主分发 commands、合并宿主 MCP 配置，并安装套装声明的 CLI package。
-- `init-project` 安装项目级资产：调用套装原生 CLI，在当前仓库生成 `.moluoxixi/` 或 `.trellis/`，再补装 AIRules 的知识库和中文兼容扩展。
+| 资产 | Codex | Claude Code |
+| --- | --- | --- |
+| 技能 | `.agents/skills/` | `.claude/skills/` |
+| 手动命令 | `.agents/skills/<name>/` | `.claude/commands/` |
+| 角色 | `.codex/agents/*.toml` | `.claude/agents/*.md` |
+| MCP | `.codex/config.toml` | `.mcp.json` |
+| 项目规则 | `AGENTS.md` | `CLAUDE.md` |
+| 工作流钩子 | `.codex/hooks.json` | `.claude/settings.json` |
 
-AIRules 安装器负责用户级 package setup、资产分发和受管 skills/commands/MCP 校验，但不调度 agents。计划、执行与协作由宿主按所选能力安排，部分套装另提供项目工作流。
+规则和钩子由套装的项目初始化步骤按需生成。Trellis 和 Moluoxixi 的原生初始化器会生成通用 `AGENTS.md`。只选 Claude Code 时，AIRules 把规则扩展写入 `CLAUDE.md`，不会创建 `.codex/`。
+
+按照宿主提示信任项目并启用 MCP。项目配置只登记连接方式。外部服务、运行依赖与数据目录各有自己的生命周期。配置可能包含本机绝对路径，提交项目文件前先检查。
+
+`.airules/<role>.json` 记录受管文件和配置摘要。重复安装用于更新，已有同名冲突或本地改动会中止操作。卸载保留共用资产、个人配置和独立初始化生成的任务、知识、工作流与运行缓存。
 
 ## `lite-workflow`
 
@@ -30,7 +44,7 @@ airules install lite-workflow --project . --host codex
 airules verify lite-workflow --project . --host codex
 ```
 
-项目的 `.agents/skills/` 包含 17 个技能和手动入口 `lw-experience`，`.codex/agents/` 包含 8 个角色，`.airules/lite-workflow.json` 记录安装文件。再次运行安装命令即可更新。要移除当前副本，运行 `airules uninstall lite-workflow --project .`。项目资料和用户配置都会保留。
+LW 共用 17 个技能、8 个角色和 1 个手动命令。Claude Code 提供项目技能、角色、手动命令与只读核对。正式接入、人工审批和独立审核凭据仍须由 Codex 桌面会话核实。
 
 ### 功能
 
@@ -52,8 +66,8 @@ airules verify lite-workflow --project . --host codex
 
 ```bash
 npm install --global moluoxixi-ai-rules
-airules install general --host all
-airules verify general --host all
+airules install general --project . --host all
+airules verify general --project . --host all
 ```
 
 ### 功能
@@ -92,8 +106,8 @@ Hindsight MCP 默认连接 `http://localhost:8888/mcp/`。官方控制台默认�
 
 ```bash
 npm install --global moluoxixi-ai-rules
-airules install development --host all
-airules verify development --host all
+airules install development --project . --host all
+airules verify development --project . --host all
 ```
 
 ### 功能
@@ -125,22 +139,12 @@ general
 
 ```bash
 npm install --global moluoxixi-ai-rules
-airules install moluoxixi --host all
-airules verify moluoxixi --host all
+airules install moluoxixi --project . --host all
+airules verify moluoxixi --project . --host all
 ```
 
-`airules install moluoxixi` 会自动安装 Moluoxixi core 和全局 CLI，可用两个命令名：
+安装器在项目的 `.airules/moluoxixi.packages/` 保留一份套装自带的运行源码。首次使用 `init-project` 时，需要 Node.js、npm 和网络连接。初始化器把 CLI 构建到 `.airules/moluoxixi/runtime/`。
 
-```bash
-moluoxixi --version
-ml --version
-```
-
-只有在不安装完整套装、或需要单独修复 CLI 时，才需要直接安装套装包：
-
-```bash
-npm install --global @moluoxixi/airules-moluoxixi-cli
-```
 
 ### 功能
 
@@ -148,12 +152,12 @@ npm install --global @moluoxixi/airules-moluoxixi-cli
 
 | 层级 | 资产 | 作用 |
 | --- | --- | --- |
-| 用户级套装资产 | Moluoxixi core、`moluoxixi`/`ml` CLI、`init-project` | 提供原生项目初始化、更新、任务、memory、workflow 和 channel 命令 |
+| 项目套装资产 | Moluoxixi core、`moluoxixi`/`ml` CLI、`init-project` | 提供原生项目初始化、更新、任务、memory、workflow 和 channel 命令 |
 | 公共 capability | 从 `development` 继承共享工具能力 | 组合通用 skills、效率 skills、前端 skills 和 MCP servers |
 | 原生项目资产 | `.moluoxixi/workflow.md`、`tasks/`、`spec/`、`scripts/`、`agents/`、宿主配置 | 保存工作流状态、任务工件、项目规范和 agent 定义 |
 | AIRules 项目扩展 | `.moluoxixi/knowledge/`、知识 runtime、宿主 knowledge hook、`moluoxixi-knowledge` | 检测 source 变化，维护可追踪的项目知识库 |
 
-共享 skills 以 `~/.agents/skills` 为 canonical 目录。能够直接发现该目录的宿主不会再复制一份；需要私有 skill 目录的宿主由 AIRules 建立受管投影。
+两个宿主共用项目中的工作流和知识资料，技能、指令文件与钩子按所选宿主分别生成。
 
 #### Skills
 
@@ -161,7 +165,7 @@ npm install --global @moluoxixi/airules-moluoxixi-cli
 
 | 来源 | Skill | 做什么 |
 | --- | --- | --- |
-| 套装入口 | `init-project` | 调用已安装的 Moluoxixi CLI 初始化当前项目，再安装知识库、宿主 hooks 和中文任务约定 |
+| 套装入口 | `init-project` | 使用项目内的 Moluoxixi CLI 初始化当前项目，再安装知识库、宿主 hooks 和中文任务约定 |
 | 项目工作流 | `moluoxixi-start` | 读取开发者、Git、当前任务和项目规范，判断新需求应直接修改还是进入任务流程 |
 | 项目工作流 | `moluoxixi-brainstorm` | 在实现前澄清需求、取舍和 MVP，形成 PRD、设计与实施计划 |
 | 项目工作流 | `moluoxixi-before-dev` | 开发前读取当前任务工件和相关 `.moluoxixi/spec/` 规范 |
@@ -255,8 +259,8 @@ SubagentStart
 
 ```bash
 npm install --global moluoxixi-ai-rules
-airules install matt --host all
-airules verify matt --host all
+airules install matt --project . --host all
+airules verify matt --project . --host all
 ```
 
 ### 功能
@@ -327,12 +331,12 @@ airules verify matt --host all
 
 ```bash
 npm install --global moluoxixi-ai-rules
-airules install trellis --host all
-airules verify trellis --host all
+airules install trellis --project . --host all
+airules verify trellis --project . --host all
 trellis --version
 ```
 
-`airules install trellis` 会安装 Trellis CLI 和用户级能力，但不会自动修改任何项目；项目级工作流由下一步的 `init-project` 创建。
+运行 `init-project` 时，初始化器在项目的 `.airules/trellis/runtime/` 准备 Trellis CLI，然后写入原生工作流和扩展。
 
 ### 本地任务看板
 
@@ -352,7 +356,7 @@ node .trellis/scripts/airules-dashboard.mjs
 
 | 层级 | 资产 | 作用 |
 | --- | --- | --- |
-| 用户级套装资产 | Trellis CLI、`init-project` | 提供原生 `init/update/upgrade/uninstall/mem/workflow/platforms/channel` 命令 |
+| 项目套装资产 | Trellis CLI、`init-project` | 提供原生 `init/update/upgrade/uninstall/mem/workflow/platforms/channel` 命令 |
 | 公共 capability | 从 `development` 继承共享工具能力 | 与其它开发套装相同的基础 skills 和 MCP servers |
 | 原生项目资产 | `.trellis/workflow.md`、`tasks/`、`spec/`、`scripts/`、`agents/`、宿主配置 | 保存 Plan/Execute/Finish 状态、任务工件、规范和 agent 定义 |
 | AIRules 项目扩展 | `.trellis/knowledge/`、知识 runtime、宿主 hook、`trellis-knowledge` | 自动发现 source 变化并维护双向可追踪知识关系 |
@@ -435,7 +439,7 @@ Plan 阶段创建并确认 PRD，复杂任务补齐 design/implement 后 `task.p
 
 ### 安装
 
-实验性套装，支持 Codex、Claude Code、Cursor。套装进入远程分发源后，使用 `airules install memory-superpowers --host codex` 安装，并通过 `airules verify memory-superpowers --host codex` 校验。需要 uv、Git 和 Python 3.12；首次初始化需要联网下载固定版本依赖。完整命令与宿主参数见[使用说明](bundles/memory-superpowers/README.md)。
+使用 `airules install memory-superpowers --project . --host codex` 安装，再执行 `airules verify memory-superpowers --project . --host codex`。Claude Code 将 `codex` 换成 `claude`。初始化需要 uv、Git、Python 3.12 和网络。详见[使用说明](bundles/memory-superpowers/README.md)。
 
 ### 功能
 
@@ -447,63 +451,14 @@ Plan 阶段创建并确认 PRD，复杂任务补齐 design/implement 后 `task.p
 
 ## 公共分发机制
 
-共享 skills、commands、MCP 清单和供应商声明按能力集中在 `capabilities/<能力>/`，例如 `capabilities/common/skills/`。每个能力目录是纯数据目录，包含 `capability.yaml`、所需资产和文档；套装在 v2 `role.yaml` 的 `provides.capabilities` 中选择 capability，把自身安装设置放在 `installation`。运行时加载器位于 `scripts/lib/capabilities.ts`，负责按声明顺序组合 vendor，合并兼容投影、去重完全相同的 projection，并拒绝来源或目标冲突。目录结构与完整映射见 [capabilities/README.md](capabilities/README.md)。
+共享技能、命令和 MCP 清单位于 [capabilities](capabilities/README.md)。每个套装在 `bundles/<role>/role.yaml` 中选择公共能力并声明自己的入口。继承只组合能力，安装范围由选中的套装决定。安装器拉取远程套装与固定版本的供应商资源，不把本机工作区、同步镜像或项目数据作为分发源。
 
-v2 套装通过 `extends_roles` 组合多个父模板的共享能力，再加入自身能力。遍历遵循父套装声明顺序，重复祖先和 capability 只处理一次；同名 skill 或 MCP 只有来源和有效配置一致时才去重，冲突、缺失父套装与循环继承会报错。继承只读取 `provides.capabilities`，私有资产、role vendor、宿主和 CLI packages 使用所选套装的 `installation`。校验通过后才执行 setup 和提交受管资产；外部 setup 的环境变化以及不同名称 skill 的语义重复仍需人工判断。v1 与旧模块继续兼容单继承。规则见 [套装继承](capabilities/README.md#套装继承)。
-
-宿主目录、别名、skills 投影开关、commands 投影方式和 MCP 格式统一声明在 [hosts/hosts.yaml](hosts/hosts.yaml)。`scripts/lib/hosts.ts` 负责加载、校验和路径解析，声明类型放在 `scripts/lib/types/`。新增宿主只需更新 YAML；字段与维护说明见 [hosts/README.md](hosts/README.md)。
-
-分发链路为：
-
-```mermaid
-flowchart TD
-  A["用户运行 airules install"] --> B["组合套装与 capabilities"]
-  B --> C["拉取固定版本的 vendor"]
-  C --> D["暂存、校验与 setup"]
-  D --> S["普通 skills"]
-  D --> Q["vendor/commands"]
-  D --> M["MCP 清单"]
-  S --> G["共享 ~/.agents/skills"]
-  G --> H["宿主 skill 投影"]
-  Q --> N{"已确认支持原生命令？"}
-  N -->|是| NC["宿主 commands"]
-  N -->|否| FS["宿主私有 Skill"]
-  M --> MC["合并宿主 MCP 配置"]
-  H --> V["校验受管资产"]
-  NC --> V
-  FS --> V
-  MC --> V
-```
-
-当前安装套装的受管 shared layer 会替换上一套装 不再需要的受管链接，因此多个套装共用同一个用户级环境。用户已有的同名 MCP 配置优先保留。`airules verify` 检查受管 skills、commands、宿主 links 和 MCP server 名称，不检查项目初始化器生成的 agents/hooks；后者应通过套装工作流自身的检查完成。
+[平台配置](hosts/README.md)限定可用的宿主。适配层把同一份技能、手动命令、角色和 MCP 定义生成到各自的项目目录。工作流套装在用户发起初始化时才写项目规则和钩子。单纯安装 LW 不会改写规则或项目配置。
 
 ### Commands
 
-套装的 command 源默认放在 `bundles/<role>/commands/`；v2 `role.yaml` 可通过 `installation.assets.commands` 改为套装内的其他相对路径。支持单文件和带资源的目录两种形式，名称来自文件名或目录名：
+同一条手动命令会在 Claude Code 生成 `.claude/commands/<name>.md`，在 Codex 生成禁止自动调用的 `.agents/skills/<name>/SKILL.md`。命令资源随项目安装，卸载会校验已登记的内容。
 
-```text
-bundles/example/commands/review.md
-bundles/example/commands/release/COMMAND.md
-bundles/example/commands/release/references/checklist.md
-```
-
-名称总长度为 1–64 个字符，只使用小写字母、数字和单个分隔短横线，不能以短横线开头或结尾；frontmatter 中的 `name` 如有填写，必须与路径名称一致。不同子目录中的同名命令会报冲突；命令包中的 `SKILL.md` 保留给生成的回退入口，不可作为源文件。
-
-共享 capability 可在 `capability.yaml` 中声明以下投影，`source_dir` 相对该 capability 目录：
-
-```yaml
-role_projections:
-  - kind: commands
-    source_dir: commands
-```
-
-安装器将源文件独立暂存到 `vendor/commands`。Claude、Cursor、OpenCode、Qoder 和 TRAE CN 输出原生 command；Codex 输出到 `~/.codex/skills/<name>/`，其余宿主回退到各自的私有 skills 目录。command 及其回退 Skill 均不进入共享 `~/.agents/skills`。完整路径见[宿主映射](hosts/README.md#commands-投影)。
-
-源文件可写 YAML frontmatter；`description` 缺失或仅含空白时自动补默认说明，已有非空说明保留。回退 Skill 的 `SKILL.md` 使用路径名称，并设置 `disable-model-invocation: true`、`user-invocable: true`；`agents/openai.yaml` 另设 `policy.allow_implicit_invocation: false`。后者是 Codex 的策略字段，不能保证其他宿主识别。Claude 原生命令也设置 `disable-model-invocation: true`。尚未确认手动调用限制的宿主会收到警告；生成这些字段不等于宿主已强制禁止隐式调用。普通 skills 保持原来的调用策略。
-
-带资源的命令在正文中用 `{{COMMAND_DIR}}` 引用自己的文件，例如 `{{COMMAND_DIR}}/references/checklist.md`。安装时，原生命令替换为 `<宿主目录>/.airules-command-assets/<name>`，回退 Skill 替换为自身目录。`$ARGUMENTS` 原样保留，是否展开取决于宿主；回退 Skill 不保证自动替换参数。
-
-同步只更新或清理 AIRules 自己生成且未被修改的 command 文件；同名非受管文件或用户修改过的文件会保留并报错。`verify` 验证生成文件和资源，不执行命令，也不代表已在宿主聊天中完成调用验收。
 
 ## 开发
 

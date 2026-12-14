@@ -31,11 +31,19 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=['init', 'bm', 'source'])
     parser.add_argument('--project', required=True)
-    parser.add_argument('--host', choices=['codex', 'claude', 'cursor'], default='codex')
+    parser.add_argument('--host', choices=['codex', 'claude'], default='codex')
     parser.add_argument('--config')
     opts, args = parser.parse_known_args()
+    layout_file = Path(__file__).with_name('airules-hosts.json')
+    if not layout_file.exists():
+        layout_file = Path(__file__).resolve().parents[5] / 'hosts/project.json'
+    layout = json.loads(layout_file.read_text())[opts.host]
     root = Path(opts.project).resolve(strict=True)
-    if root == Path.home() or not root.is_dir():
+    for key in ('instructions', 'skills', 'mcp'):
+        location = root / layout[key]
+        if location.resolve() != location or not location.is_relative_to(root) or location == root:
+            raise ValueError('Invalid project platform path')
+    if root in (Path.home().resolve(), Path(root.anchor)) or not root.is_dir():
         raise ValueError('Select a project directory, not HOME')
     config = Path(opts.config) if opts.config else root / '.moluoxixi/config.yaml'
     if not config.exists() and not opts.config:
@@ -46,6 +54,10 @@ def main():
     if not memory.is_relative_to(root) or memory == root:
         raise ValueError('memory_path must be a directory inside this project')
     state = root / '.airules/memory-superpowers'
+    protected = [state, root / '.gitignore', root / layout['instructions'],
+                 root / layout['mcp']]
+    if any(p.resolve() != p for p in protected):
+        raise ValueError('Project output path is redirected')
     identity = 'airules-' + hashlib.sha256(str(root).encode()).hexdigest()[:16]
     env = dict(os.environ, BASIC_MEMORY_CONFIG_DIR=str(state / 'basic-memory'), BASIC_MEMORY_HOME=str(state / 'unused-default'), BASIC_MEMORY_CLOUD_MODE='false')
     bm = [sys.executable, '-c', 'from basic_memory.cli.main import app; app()']
@@ -95,34 +107,33 @@ def main():
         if not repo.exists():
             run(['git', 'clone', '--no-checkout', '--filter=blob:none', url, str(repo)])
         run(['git', '-C', str(repo), 'checkout', '--detach', commit])
-        names = ['memory-notes', 'memory-search'] if name == 'basic-memory' else [p.name for p in (repo / 'skills').iterdir() if (p / 'SKILL.md').exists()]
-        if name == 'basic-memory':
-            names = ['memory-notes', 'memory-metadata-search']
+        names = (['memory-notes', 'memory-metadata-search'] if name == 'basic-memory'
+                 else [p.name for p in (repo / 'skills').iterdir() if (p / 'SKILL.md').exists()])
+        base = layout['skills']
         for skill in names:
-            # Native universal project discovery, plus host-specific discovery.
-            bases = ['.agents/skills'] + (['.claude/skills'] if opts.host == 'claude' else ['.cursor/skills'] if opts.host == 'cursor' else [])
-            for base in bases:
-                target = root / base / skill
-                global_skill = Path.home() / '.agents/skills' / skill
-                namespace_skill = Path.home() / '.agents/skills' / name / skill
-                if global_skill.exists() or namespace_skill.exists() or target.exists():
-                    continue
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.symlink_to(repo / 'skills' / skill, target_is_directory=True)
-                append_once(root / '.gitignore', '/' + str(target.relative_to(root)))
+            target = root / base / skill
+            source = repo / 'skills' / skill
+            if target.parent.resolve() != target.parent or not source.resolve().is_relative_to(repo):
+                raise ValueError('Project skill path is redirected')
+            if target.is_symlink() and target.resolve() == source.resolve():
+                continue
+            if target.exists() or target.is_symlink():
+                raise ValueError(f'Existing project skill preserved: {target}')
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.symlink_to(source, target_is_directory=True)
+            append_once(root / '.gitignore', '/' + str(target.relative_to(root)))
     policy = Path(__file__).resolve().parents[1] / 'references/policy.md'
     target_policy = state / 'policy.md'
     shutil.copyfile(policy, target_policy)
     shutil.copyfile(policy.parent / 'scenarios.md', state / 'scenarios.md')
     append_once(target_policy, 'Active project configuration: `' + str(config) + '`.')
     instruction = '\n<!-- memory-superpowers -->\nRead `.airules/memory-superpowers/policy.md` before working on tasks in this project.\n<!-- /memory-superpowers -->'
-    for name in ['AGENTS.md'] + (['CLAUDE.md'] if opts.host == 'claude' else []):
-        append_once(root / name, instruction)
+    append_once(root / layout['instructions'], instruction)
     server = {'command': 'uv', 'args': ['run', str(Path(__file__).resolve()), 'bm', '--project', str(root), 'mcp']}
     if opts.config:
         server['args'] += ['--config', str(config.resolve())]
     if opts.host == 'codex':
-        target = root / '.codex/config.toml'
+        target = root / layout['mcp']
         if not target.exists():
             append_once(root / '.gitignore', '/.codex/config.toml')
         old = target.read_text() if target.exists() else ''
@@ -133,7 +144,7 @@ def main():
         if existing is None:
             append_once(target, '[mcp_servers.airules-memory]\ncommand = "uv"\nargs = ' + json.dumps(server['args']))
     else:
-        target = root / ('.mcp.json' if opts.host == 'claude' else '.cursor/mcp.json')
+        target = root / layout['mcp']
         if not target.exists():
             append_once(root / '.gitignore', '/' + str(target.relative_to(root)))
         obj = json.loads(target.read_text()) if target.exists() else {}

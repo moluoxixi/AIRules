@@ -56,7 +56,7 @@ function fixture(host: string | HostConfig = 'codex') {
 }
 
 describe('host-local command projection', () => {
-  it.each(['claude', 'cursor', 'qoder', 'trae-cn', 'opencode'])('uses native commands for %s without shared skill wrappers', (host) => {
+  it.each(['claude'])('uses native commands for %s without shared skill wrappers', (host) => {
     const f = fixture(host)
     const source = f.command('learn')
     expect(f.project()).toBe(1)
@@ -145,7 +145,7 @@ describe('host-local command projection', () => {
   })
 
   it('updates and removes owned commands while preserving unrelated user commands', () => {
-    const f = fixture('opencode')
+    const f = fixture('claude')
     const old = f.command('old')
     const kept = f.command('kept', 'First version.\n')
     f.project()

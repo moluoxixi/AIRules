@@ -13,7 +13,6 @@ import {
   resolveCliFlag,
 } from "../../src/configurators/index.js";
 import { AI_TOOLS, type AITool } from "../../src/types/ai-tools.js";
-import { COPILOT_INSTRUCTIONS_PATH } from "../../src/templates/copilot/index.js";
 
 // =============================================================================
 // Derived Constants
@@ -65,34 +64,34 @@ describe("isManagedPath", () => {
   // Positive: sub-path match (startsWith(d + "/") = true, === d = false)
   it("matches platform config sub-paths", () => {
     expect(isManagedPath(".claude/commands/foo.md")).toBe(true);
-    expect(isManagedPath(".cursor/rules/bar.md")).toBe(true);
-    expect(isManagedPath(".opencode/config.json")).toBe(true);
+    expect(isManagedPath(".cursor/rules/bar.md")).toBe(false);
+    expect(isManagedPath(".opencode/config.json")).toBe(false);
     expect(isManagedPath(".agents/skills/start/SKILL.md")).toBe(true);
     expect(isManagedPath(".codex/agents/check.toml")).toBe(true);
-    expect(isManagedPath(".agent/workflows/start.md")).toBe(true);
-    expect(isManagedPath(".kiro/skills/start/SKILL.md")).toBe(true);
-    expect(isManagedPath(".devin/workflows/moluoxixi-start.md")).toBe(true);
-    expect(isManagedPath(".github/prompts/start.prompt.md")).toBe(true);
-    expect(isManagedPath(".github/copilot/hooks/session-start.py")).toBe(true);
-    expect(isManagedPath(".github/hooks/moluoxixi.json")).toBe(true);
-    expect(isManagedPath(".pi/extensions/moluoxixi/index.ts")).toBe(true);
-    expect(isManagedPath(".pi/prompts/moluoxixi-continue.md")).toBe(true);
-    expect(isManagedPath(".dsh/skills/moluoxixi-start/SKILL.md")).toBe(true);
+    expect(isManagedPath(".agent/workflows/start.md")).toBe(false);
+    expect(isManagedPath(".kiro/skills/start/SKILL.md")).toBe(false);
+    expect(isManagedPath(".devin/workflows/moluoxixi-start.md")).toBe(false);
+    expect(isManagedPath(".github/prompts/start.prompt.md")).toBe(false);
+    expect(isManagedPath(".github/copilot/hooks/session-start.py")).toBe(false);
+    expect(isManagedPath(".github/hooks/moluoxixi.json")).toBe(false);
+    expect(isManagedPath(".pi/extensions/moluoxixi/index.ts")).toBe(false);
+    expect(isManagedPath(".pi/prompts/moluoxixi-continue.md")).toBe(false);
+    expect(isManagedPath(".dsh/skills/moluoxixi-start/SKILL.md")).toBe(false);
   });
 
   // Positive: exact match (startsWith(d + "/") = false, === d = true)
   it("matches exact managed directory names", () => {
     expect(isManagedPath(".claude")).toBe(true);
-    expect(isManagedPath(".cursor")).toBe(true);
-    expect(isManagedPath(".opencode")).toBe(true);
+    expect(isManagedPath(".cursor")).toBe(false);
+    expect(isManagedPath(".opencode")).toBe(false);
     expect(isManagedPath(".agents/skills")).toBe(true);
     expect(isManagedPath(".codex")).toBe(true);
-    expect(isManagedPath(".agent/workflows")).toBe(true);
-    expect(isManagedPath(".kiro/skills")).toBe(true);
-    expect(isManagedPath(".devin/workflows")).toBe(true);
-    expect(isManagedPath(".github/prompts")).toBe(true);
-    expect(isManagedPath(".github/hooks")).toBe(true);
-    expect(isManagedPath(".dsh")).toBe(true);
+    expect(isManagedPath(".agent/workflows")).toBe(false);
+    expect(isManagedPath(".kiro/skills")).toBe(false);
+    expect(isManagedPath(".devin/workflows")).toBe(false);
+    expect(isManagedPath(".github/prompts")).toBe(false);
+    expect(isManagedPath(".github/hooks")).toBe(false);
+    expect(isManagedPath(".dsh")).toBe(false);
     expect(isManagedPath(".moluoxixi")).toBe(true);
   });
 
@@ -144,15 +143,15 @@ describe("isManagedPath", () => {
     expect(isManagedPath(".moluoxixi\\spec\\backend")).toBe(true);
     expect(isManagedPath(".agents\\skills\\start\\SKILL.md")).toBe(true);
     expect(isManagedPath(".codex\\agents\\check.toml")).toBe(true);
-    expect(isManagedPath(".agent\\workflows\\start.md")).toBe(true);
-    expect(isManagedPath(".kiro\\skills\\start\\SKILL.md")).toBe(true);
-    expect(isManagedPath(".devin\\workflows\\moluoxixi-start.md")).toBe(true);
-    expect(isManagedPath(".github\\prompts\\start.prompt.md")).toBe(true);
+    expect(isManagedPath(".agent\\workflows\\start.md")).toBe(false);
+    expect(isManagedPath(".kiro\\skills\\start\\SKILL.md")).toBe(false);
+    expect(isManagedPath(".devin\\workflows\\moluoxixi-start.md")).toBe(false);
+    expect(isManagedPath(".github\\prompts\\start.prompt.md")).toBe(false);
     expect(isManagedPath(".github\\copilot\\hooks\\session-start.py")).toBe(
-      true,
+      false,
     );
-    expect(isManagedPath(".github\\hooks\\moluoxixi.json")).toBe(true);
-    expect(isManagedPath(".pi\\extensions\\moluoxixi\\index.ts")).toBe(true);
+    expect(isManagedPath(".github\\hooks\\moluoxixi.json")).toBe(false);
+    expect(isManagedPath(".pi\\extensions\\moluoxixi\\index.ts")).toBe(false);
   });
 
   // Mixed separators
@@ -178,14 +177,6 @@ describe("isManagedRootDir", () => {
 
   it("matches shared agent skills layer", () => {
     expect(isManagedRootDir(".agents/skills")).toBe(true);
-  });
-
-  it("matches copilot discovery hooks root", () => {
-    expect(isManagedRootDir(".github/hooks")).toBe(true);
-  });
-
-  it("matches copilot prompt root", () => {
-    expect(isManagedRootDir(".github/prompts")).toBe(true);
   });
 
   it("rejects sub-paths (not a root dir)", () => {
@@ -311,25 +302,7 @@ describe("getPlatformsWithPythonHooks", () => {
 describe("collectPlatformTemplates", () => {
   const SKILL_ROOTS: Record<AITool, string> = {
     "claude-code": ".claude/skills",
-    cursor: ".cursor/skills",
-    opencode: ".opencode/skills",
     codex: ".agents/skills",
-    kilo: ".kilocode/skills",
-    kiro: ".kiro/skills",
-    // Gemini CLI 0.40+ reads `.agents/skills/` as a workspace alias.
-    // Moluoxixi writes there (shared with Codex) so a single skill set serves
-    // both platforms — eliminates duplicate-skill warnings (issue #224).
-    gemini: ".agents/skills",
-    antigravity: ".agent/skills",
-    devin: ".devin/skills",
-    qoder: ".qoder/skills",
-    codebuddy: ".codebuddy/skills",
-    copilot: ".github/skills",
-    droid: ".factory/skills",
-    // Pi discovers `.agents/skills/` natively; Moluoxixi writes there (shared
-    // with Codex/Gemini) instead of a private `.pi/skills/` copy (#447).
-    pi: ".agents/skills",
-    zcode: ".zcode/skills",
   };
 
   it("does not throw for any platform", () => {
@@ -406,105 +379,5 @@ describe("collectPlatformTemplates", () => {
         expect(filePath).not.toMatch(/\\/);
       }
     }
-  });
-
-  it("copilot collectTemplates includes both tracked and discovery config files", () => {
-    const result = collectPlatformTemplates("copilot");
-    expect(result).toBeInstanceOf(Map);
-    // Copilot is agent-capable → start.prompt.md is not generated.
-    expect(result?.has(".github/prompts/start.prompt.md")).toBe(false);
-    expect(result?.has(".github/prompts/finish-work.prompt.md")).toBe(true);
-    expect(result?.has(".github/prompts/continue.prompt.md")).toBe(true);
-    expect(result?.has(COPILOT_INSTRUCTIONS_PATH)).toBe(true);
-    expect(result?.has(".github/copilot/hooks.json")).toBe(true);
-    expect(result?.has(".github/hooks/moluoxixi.json")).toBe(true);
-  });
-
-  it("pi collectTemplates includes prompts, agents, extension, and settings", () => {
-    const result = collectPlatformTemplates("pi");
-    expect(result).toBeInstanceOf(Map);
-    expect(result?.has(".pi/prompts/moluoxixi-start.md")).toBe(true);
-    expect(result?.has(".pi/prompts/moluoxixi-finish-work.md")).toBe(true);
-    expect(result?.has(".pi/agents/moluoxixi-implement.md")).toBe(true);
-    expect(result?.has(".pi/extensions/moluoxixi/index.ts")).toBe(true);
-    expect(result?.has(".pi/settings.json")).toBe(true);
-  });
-
-  it("zcode collectTemplates includes only .zcode-owned skills", () => {
-    const result = collectPlatformTemplates("zcode");
-    expect(result).toBeInstanceOf(Map);
-    expect(
-      [...(result?.keys() ?? [])].some((key) =>
-        key.startsWith(".agents/skills/"),
-      ),
-    ).toBe(false);
-    expect(result?.has(".agents/skills/moluoxixi-check/SKILL.md")).toBe(false);
-    expect(result?.has(".agents/skills/moluoxixi-start/SKILL.md")).toBe(false);
-    expect(result?.has(".zcode/skills/moluoxixi-start/SKILL.md")).toBe(false);
-    expect(result?.has(".zcode/skills/moluoxixi-continue/SKILL.md")).toBe(false);
-    expect(result?.has(".zcode/skills/moluoxixi-finish-work/SKILL.md")).toBe(
-      false,
-    );
-    expect(result?.has(".zcode/skills/moluoxixi-before-dev/SKILL.md")).toBe(true);
-    expect(result?.has(".zcode/skills/moluoxixi-check/SKILL.md")).toBe(true);
-    expect(result?.has(".zcode/commands/moluoxixi/start.md")).toBe(false);
-    expect(result?.has(".zcode/agents/moluoxixi-implement.md")).toBe(true);
-    expect(result?.has(".zcode/agents/moluoxixi-check.md")).toBe(true);
-    expect(result?.has(".zcode/agents/moluoxixi-research.md")).toBe(true);
-  });
-
-  it("grok collectTemplates includes flat commands and .grok-owned skills", () => {
-    const result = collectPlatformTemplates("grok");
-    expect(result).toBeInstanceOf(Map);
-    expect(
-      [...(result?.keys() ?? [])].some((key) =>
-        key.startsWith(".agents/skills/"),
-      ),
-    ).toBe(false);
-    expect(result?.has(".grok/commands/moluoxixi-start.md")).toBe(true);
-    expect(result?.has(".grok/commands/moluoxixi-continue.md")).toBe(true);
-    expect(result?.has(".grok/commands/moluoxixi/start.md")).toBe(false);
-    expect(result?.has(".grok/skills/moluoxixi-check/SKILL.md")).toBe(true);
-    expect(result?.has(".grok/skills/moluoxixi-before-dev/SKILL.md")).toBe(true);
-    expect(result?.has(".grok/agents/moluoxixi-implement.md")).toBe(true);
-    expect(result?.has(".grok/agents/moluoxixi-check.md")).toBe(true);
-    expect(result?.has(".grok/agents/moluoxixi-research.md")).toBe(true);
-  });
-
-  it("kimi collectTemplates includes shared skills and .kimi-code skills", () => {
-    const result = collectPlatformTemplates("kimi");
-    expect(result).toBeInstanceOf(Map);
-    // Shared neutral skills
-    expect(result?.has(".agents/skills/moluoxixi-check/SKILL.md")).toBe(true);
-    expect(result?.has(".agents/skills/moluoxixi-before-dev/SKILL.md")).toBe(
-      true,
-    );
-    expect(result?.has(".agents/skills/moluoxixi-meta/SKILL.md")).toBe(true);
-    // Kimi-private entry points + agent prompts
-    expect(result?.has(".kimi-code/skills/moluoxixi-start/SKILL.md")).toBe(true);
-    expect(result?.has(".kimi-code/skills/moluoxixi-continue/SKILL.md")).toBe(
-      true,
-    );
-    expect(
-      result?.has(".kimi-code/skills/moluoxixi-finish-work/SKILL.md"),
-    ).toBe(true);
-    expect(
-      result?.has(".kimi-code/skills/moluoxixi-implement/SKILL.md"),
-    ).toBe(true);
-    expect(result?.has(".kimi-code/skills/moluoxixi-check/SKILL.md")).toBe(true);
-    expect(
-      result?.has(".kimi-code/skills/moluoxixi-research/SKILL.md"),
-    ).toBe(true);
-    // Custom sub-agent definitions
-    expect(result?.has(".kimi-code/agents/moluoxixi-implement.md")).toBe(true);
-    expect(result?.has(".kimi-code/agents/moluoxixi-check.md")).toBe(true);
-    expect(result?.has(".kimi-code/agents/moluoxixi-research.md")).toBe(true);
-    // No project-level hooks/settings for Kimi
-    expect(
-      [...(result?.keys() ?? [])].some((key) =>
-        key.startsWith(".kimi-code/hooks"),
-      ),
-    ).toBe(false);
-    expect(result?.has(".kimi-code/settings.json")).toBe(false);
   });
 });

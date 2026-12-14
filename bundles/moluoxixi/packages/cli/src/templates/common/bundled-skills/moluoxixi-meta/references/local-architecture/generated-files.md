@@ -39,11 +39,7 @@ Different platforms generate different directories. Common categories:
 
 | Category | Example paths | Purpose |
 | --- | --- | --- |
-| hooks | `.claude/hooks/`, `.codex/hooks/`, `.cursor/hooks/` | Inject session context, workflow-state, and sub-agent context. |
-| settings | `.claude/settings.json`, `.codex/hooks.json`, `.qoder/settings.json`, `.trae/hooks.json` | Tell the platform when to run hooks or plugins. |
-| agents | `.claude/agents/`, `.codex/agents/`, `.kiro/agents/`, `.zcode/agents/` | Define agents such as `moluoxixi-research`, `moluoxixi-implement`, and `moluoxixi-check`. |
-| skills | `.claude/skills/`, `.agents/skills/`, `.qoder/skills/`, `.zcode/skills/` | Skills that auto-trigger or can be read by AI. |
-| commands/prompts/workflows | `.cursor/commands/`, `.github/prompts/`, `.devin/workflows/`, `.zcode/commands/` | Explicit user-invoked command or workflow entry points. |
+| hooks | `.claude/hooks/`, `.codex/hooks/` | Inject project context. |
 
 When modifying a platform directory, also confirm whether `.moluoxixi/workflow.md` still describes the same flow.
 

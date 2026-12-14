@@ -33,9 +33,9 @@ function writeFile(filePath: string, content: string) {
 
 it('tool - resolves only selectable hosts and canonicalizes aliases', () => {
   assert.equal(resolveHostTargets('all').includes('agentsmd'), false)
-  assert.deepEqual(resolveHostTargets('hermes desktop'), ['hermes'])
+  assert.deepEqual(resolveHostTargets('claude-code'), ['claude'])
   assert.deepEqual(resolveHostTargets('all', ['codex', 'claude']), ['claude', 'codex'])
-  assert.throws(() => resolveHostTargets('cursor', ['codex']), /role does not support host "cursor"/i)
+  assert.throws(() => resolveHostTargets('claude', ['codex']), /role does not support host "claude"/i)
   assert.throws(() => resolveHostTargets('agentsmd'), /unknown AIRules host/i)
   assert.throws(() => resolveHostTargets('cc-switch'), /unknown AIRules host/i)
   assert.throws(() => resolveHostTargets('unknown'), /unknown AIRules host/i)
@@ -335,11 +335,11 @@ export const vendors = []
 `)
     fs.mkdirSync(path.join(userHome, '.claude'), { recursive: true })
     fs.mkdirSync(path.join(userHome, '.codex'), { recursive: true })
-    fs.mkdirSync(path.join(userHome, '.cursor'), { recursive: true })
+    fs.mkdirSync(path.join(userHome, '.claude'), { recursive: true })
 
     const result = await syncToHosts({ repoRoot, home: moluoHome, userHome, host: 'all', role: supportedRole, skipVendors: true, verify: false })
     assert.deepEqual(result.projectedHosts, ['claude', 'codex'])
-    assert.equal(result.skippedHosts.includes('cursor'), false)
+    assert.equal(result.skippedHosts.includes('claude'), false)
     assert.equal(fs.existsSync(path.join(userHome, '.agents', 'skills')), true)
     const verifyOptions = { repoRoot, home: moluoHome, userHome, host: 'all', role: supportedRole }
     assert.deepEqual(await verifyHosts(verifyOptions), ['claude', 'codex'])

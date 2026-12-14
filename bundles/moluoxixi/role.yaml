@@ -8,6 +8,7 @@ extends_roles: [development]
 provides:
   capabilities: []
 installation:
+  project: {agents: [], commands: []}
   assets:
     skills: skills
     mcp: mcp
@@ -24,9 +25,6 @@ installation:
       path: packages/core
     - name: '@moluoxixi/airules-moluoxixi-cli'
       path: packages/cli
-      install:
-        kind: npm-global
-        version: latest
   distribution:
     bootstrap_manifest: role.yaml
     full_role_path_required: true

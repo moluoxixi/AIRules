@@ -9,6 +9,7 @@ provides:
   capabilities:
     - common
 installation:
+  project: {agents: [], commands: []}
   hosts: all
   role_vendor:
     name: general-role

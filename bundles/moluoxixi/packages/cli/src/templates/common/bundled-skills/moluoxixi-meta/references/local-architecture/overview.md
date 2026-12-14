@@ -5,7 +5,7 @@
 Therefore, when an AI uses this skill, the default customization target is local files inside the user project:
 
 - `.moluoxixi/`: workflow, tasks, specs, memory, scripts, and runtime state.
-- Platform directories: `.claude/`, `.codex/`, `.cursor/`, `.opencode/`, `.kiro/`, `.gemini/`, `.qoder/`, `.codebuddy/`, `.github/`, `.factory/`, `.pi/`, `.kilocode/`, `.agent/`, `.devin/`, `.reasonix/`, `.zcode/`, and similar directories.
+- Project platform files live in `.claude/`, `.codex/` and `.agents/skills/`.
 - Shared skill layer: `.agents/skills/`.
 
 Do not default to guiding the user to fork the Moluoxixi CLI repository. Treat upstream source code as the operating target only when the user explicitly says they want to change Moluoxixi upstream source, publish an npm package, or contribute a PR.

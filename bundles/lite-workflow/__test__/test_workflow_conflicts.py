@@ -256,10 +256,10 @@ class WorkflowConflictScannerTest(unittest.TestCase):
         self.assertTrue(report["incomplete"])
         self.assertEqual(report["scanned_files"], 0)
 
-    def test_discovers_suffixless_cursor_rules(self):
-        write(self.project, ".cursorrules", "Must use Trellis task start.\n")
+    def test_discovers_claude_project_rules(self):
+        write(self.project, "CLAUDE.md", "Must use Trellis task start.\n")
         report = workflow_conflicts.scan_project(self.project)
-        self.assertEqual([item["path"] for item in report["findings"]], [".cursorrules"])
+        self.assertEqual([item["path"] for item in report["findings"]], ["CLAUDE.md"])
 
 
     def test_unrelated_negation_does_not_hide_legacy_directive(self):

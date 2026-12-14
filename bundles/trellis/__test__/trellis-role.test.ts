@@ -6,8 +6,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { parseDocument } from 'yaml'
+import { installProjectFixture } from '../../../scripts/lib/__test__/fixtures/project.js'
 import { HOST_IDS } from '../../../scripts/lib/hosts.js'
-import { rebuildVendorAssets } from '../../../scripts/lib/vendor-staging.js'
 import { loadVendorManifest } from '../../../scripts/lib/vendors.js'
 
 const roleRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -35,12 +35,6 @@ describe('native Trellis role', () => {
     expect(installation.role_vendor).toEqual({
       name: 'trellis',
       source: 'https://github.com/moluoxixi/AIRules.git',
-      setup: [
-        {
-          command: 'npm',
-          args: ['install', '--global', '@mindfoldhq/trellis@latest'],
-        },
-      ],
       projections: [
         {
           kind: 'role-assets',
@@ -51,15 +45,10 @@ describe('native Trellis role', () => {
 
     const loaded = await loadVendorManifest(manifestPath)
     expect(loaded.hosts).toEqual(HOST_IDS)
+    expect(loaded.vendors.trellis.setup).toBeUndefined()
     expect(Object.keys(loaded.vendors).sort()).toEqual(['anthropic-skills', 'hindsight-memory', 'mattpocock', 'trellis'])
     expect(loaded.vendors.trellis).toMatchObject({
       repo: 'https://github.com/moluoxixi/AIRules.git',
-      setup: [
-        {
-          command: 'npm',
-          args: ['install', '--global', '@mindfoldhq/trellis@latest'],
-        },
-      ],
     })
     expect(loaded.vendors.trellis?.links).toEqual([
       {
@@ -128,7 +117,7 @@ describe('native Trellis role', () => {
     expect(fs.statSync(path.join(roleRoot, 'skills', 'init-project', 'assets', 'project-extension', 'skill', 'SKILL.md')).isFile()).toBe(true)
 
     const skill = fs.readFileSync(path.join(roleRoot, 'skills', 'init-project', 'SKILL.md'), 'utf8')
-    expect(skill).toContain('trellis init --help')
+    expect(skill).toContain('.airules/trellis/runtime/')
     expect(skill).toContain('scripts/run-role-cli.mjs')
     expect(skill).toContain('--developer <confirmed-developer>')
     expect(skill).toContain('AIRULES:TRELLIS-ZH-COMPAT')
@@ -152,7 +141,7 @@ describe('native Trellis role', () => {
       type: 'http',
       url: 'http://localhost:8888/mcp/',
     })
-    expect(catalog.mcps.codegraph.mcp.args).toEqual(['serve', '--mcp', '--path', workspaceFolderPlaceholder])
+    expect(catalog.mcps.codegraph.mcp.args).toEqual(['-y', '@colbymchenry/codegraph', 'serve', '--mcp', '--path', workspaceFolderPlaceholder])
 
     const document = parseDocument(fs.readFileSync(path.join(roleRoot, 'role.yaml'), 'utf8'), {
       merge: false,
@@ -250,26 +239,17 @@ describe('native Trellis role', () => {
     const repository = path.join(homeDir, 'vendor', 'repos', 'trellis')
     fs.mkdirSync(path.join(repository, 'bundles'), { recursive: true })
     fs.cpSync(roleRoot, path.join(repository, 'bundles', 'trellis'), { recursive: true })
-    const stagingManifest = path.join(root, 'manifest.mjs')
-    fs.writeFileSync(stagingManifest, `export const vendors = ${JSON.stringify([{
-      name: 'trellis',
-      source: 'https://github.com/moluoxixi/AIRules.git',
-      projections: [
-        { kind: 'role-assets', sourceDir: 'bundles/trellis' },
-      ],
-    }])}\n`)
-
-    const inventory = await rebuildVendorAssets({ homeDir, role: 'trellis', manifestPath: stagingManifest })
+    const inventory = await installProjectFixture(homeDir, 'trellis', true)
     expect(inventory.skills).toEqual(['init-project'])
-    expect(fs.existsSync(path.join(homeDir, 'vendor', 'skills', 'init-project', 'SKILL.md'))).toBe(true)
-    expect(fs.existsSync(path.join(homeDir, 'vendor', 'skills', 'init-project', 'agents', 'openai.yaml'))).toBe(true)
-    expect(fs.existsSync(path.join(homeDir, 'vendor', 'skills', 'init-project', 'assets', 'readme-usage.md'))).toBe(true)
-    expect(fs.existsSync(path.join(homeDir, 'vendor', 'skills', 'init-project', 'assets', 'project-extension', 'AGENTS.md'))).toBe(true)
-    expect(fs.existsSync(path.join(homeDir, 'vendor', 'skills', 'init-project', 'scripts', 'inject-readme.mjs'))).toBe(true)
-    expect(fs.existsSync(path.join(homeDir, 'vendor', 'skills', 'init-project', 'scripts', 'install-extension.mjs'))).toBe(true)
-    expect(fs.existsSync(path.join(homeDir, 'vendor', 'skills', 'init-project', 'scripts', 'localize-bootstrap.mjs'))).toBe(true)
-    expect(fs.existsSync(path.join(homeDir, 'vendor', 'skills', 'init-project', 'scripts', 'run-role-cli.mjs'))).toBe(true)
-    expect(fs.existsSync(path.join(homeDir, 'vendor', 'skills', 'init-project', 'scripts', 'core', 'extension-transaction.mjs'))).toBe(true)
-    expect(fs.existsSync(path.join(homeDir, 'roles', 'trellis', 'mcp', 'mcp.json'))).toBe(true)
+    expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'SKILL.md'))).toBe(true)
+    expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'agents', 'openai.yaml'))).toBe(true)
+    expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'assets', 'readme-usage.md'))).toBe(true)
+    expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'assets', 'project-extension', 'AGENTS.md'))).toBe(true)
+    expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'scripts', 'inject-readme.mjs'))).toBe(true)
+    expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'scripts', 'install-extension.mjs'))).toBe(true)
+    expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'scripts', 'localize-bootstrap.mjs'))).toBe(true)
+    expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'scripts', 'run-role-cli.mjs'))).toBe(true)
+    expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'scripts', 'core', 'extension-transaction.mjs'))).toBe(true)
+    expect(fs.existsSync(path.join(inventory.project, '.airules/trellis.json'))).toBe(true)
   })
 })

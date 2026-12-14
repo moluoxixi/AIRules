@@ -9,6 +9,7 @@ provides:
   capabilities:
     - engineering
 installation:
+  project: {agents: [], commands: []}
   assets:
     skills: skills
   role_vendor_position: after

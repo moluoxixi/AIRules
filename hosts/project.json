@@ -1,0 +1,16 @@
+{
+  "claude": {
+    "skills": ".claude/skills",
+    "agents": ".claude/agents",
+    "instructions": "CLAUDE.md",
+    "hooks": ".claude/settings.json",
+    "mcp": ".mcp.json"
+  },
+  "codex": {
+    "skills": ".agents/skills",
+    "agents": ".codex/agents",
+    "instructions": "AGENTS.md",
+    "hooks": ".codex/hooks.json",
+    "mcp": ".codex/config.toml"
+  }
+}

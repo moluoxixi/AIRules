@@ -4,8 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { parseDocument } from 'yaml'
-import { readInstalledMcpServers } from '../../../scripts/lib/install.js'
-import { rebuildVendorAssets } from '../../../scripts/lib/vendor-staging.js'
+import { installProjectFixture } from '../../../scripts/lib/__test__/fixtures/project.js'
 import { loadVendorManifest } from '../../../scripts/lib/vendors.js'
 
 const roleRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -100,6 +99,7 @@ describe('matt role', () => {
         capabilities: ['engineering'],
       },
       installation: {
+        project: { agents: [], commands: [] },
         assets: {
           skills: 'skills',
         },
@@ -151,25 +151,20 @@ describe('matt role', () => {
     fs.mkdirSync(frontendRoot, { recursive: true })
     fs.writeFileSync(path.join(frontendRoot, 'SKILL.md'), '---\nname: frontend-design\ndescription: fixture\n---\n')
 
-    const inventory = await rebuildVendorAssets({ homeDir, role: 'matt', manifestPath })
-    expect(inventory).toEqual({
-      role: 'matt',
-      roleRoot: path.join(homeDir, 'roles', 'matt'),
-      commands: [],
-      skills: [
-        ...fixtureSkills.map(({ name }) => name),
-        'create-skill',
-        'frontend-design',
-        'hindsight-docs',
-        'hindsight-memory',
-        'spec-organization',
-      ].sort((left, right) => left.localeCompare(right)),
-    })
+    const inventory = await installProjectFixture(homeDir, 'matt')
+    expect(inventory.skills).toEqual([
+      ...fixtureSkills.map(({ name }) => name),
+      'create-skill',
+      'frontend-design',
+      'hindsight-docs',
+      'hindsight-memory',
+      'spec-organization',
+    ].sort())
     for (const { name } of fixtureSkills) {
-      expect(fs.statSync(path.join(homeDir, 'vendor', 'skills', name, 'SKILL.md')).isFile()).toBe(true)
+      expect(fs.statSync(path.join(inventory.project, '.agents/skills', name, 'SKILL.md')).isFile()).toBe(true)
     }
-    expect(fs.statSync(path.join(homeDir, 'roles', 'matt', 'role.yaml')).isFile()).toBe(true)
-    expect(Object.keys(readInstalledMcpServers(homeDir, 'matt') ?? {}).sort()).toEqual([
+    expect(fs.existsSync(path.join(inventory.project, '.airules/matt.json'))).toBe(true)
+    expect(Object.keys(inventory.servers ?? {}).sort()).toEqual([
       'codegraph',
       'context7',
       'hindsight',

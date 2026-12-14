@@ -19,19 +19,14 @@ block, opt-in local Dashboard launcher, and README usage block installed after n
    unrelated work. If Trellis is already initialized, explain that the command
    will reconfigure or update it and obtain confirmation unless the user
    explicitly requested that operation.
-3. Verify `trellis --version` succeeds. If it does not, stop and tell the user
-   to install this role with:
-
-   ```bash
-   airules install trellis --host all
-   ```
-
+3. Verify that the selected AIRules project contains this skill. The wrapper
+   installs the native CLI under `.airules/trellis/runtime/` on first use.
+   It needs Node.js, npm and network access for that step.
 4. Obtain the developer identifier used by Trellis. Use a value supplied or
    confirmed by the user; never silently invent one. A detected Git user name
    may be offered as a suggestion, but requires confirmation.
-5. Run `trellis init --help` from the installed version. Confirm each requested
-   platform is supported by that version. Pass platforms to the wrapper with
-   repeatable `--platform` options; use `claude` for Trellis's `--claude` flag.
+5. Pass `--platform codex` or `--platform claude`. Use `--platform all`
+   only if the user selected both. Other platforms are unavailable.
 6. Show the resolved project root and exact wrapper command before execution.
    An explicit request to initialize that root is sufficient approval;
    otherwise ask for confirmation.
@@ -89,7 +84,7 @@ For a proven fresh bootstrap:
 
 ## Native Boundary
 
-- Use the CLI installed by the `trellis` role. Do not install a second copy
+- Use the project CLI resolved by the wrapper. Do not install a second copy
   with `npx` or a project dependency.
 - Let the installed CLI own `.trellis` workflow, commands, skills, agents, and
   native hooks. AIRules localizes the default bootstrap task created during
@@ -100,5 +95,5 @@ For a proven fresh bootstrap:
 - Preserve `.trellis/knowledge/index.md`, `relations.json`, `sources/`,
   `library/`, and `.state.json` across re-initialization and `--force`.
 - The temporary Simplified Chinese task convention is isolated between
-  `AIRULES:TRELLIS-ZH-COMPAT` markers in the managed `AGENTS.md` block. Remove
-  only that inner block after upstream Trellis provides equivalent localization.
+  `AIRULES:TRELLIS-ZH-COMPAT` markers in the selected host’s `AGENTS.md` or
+  `CLAUDE.md` block. Remove only that inner block after upstream Trellis provides equivalent localization.

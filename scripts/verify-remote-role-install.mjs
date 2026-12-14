@@ -25,7 +25,7 @@ try {
       extends_roles: parents,
       provides: { capabilities },
       installation: {
-        hosts: role === 'diamond' ? ['claude', 'codex', 'opencode'] : ['cursor'],
+        hosts: role === 'diamond' ? ['claude', 'codex'] : ['claude'],
         role_vendor: {
           name: `${role}-role`,
           source: 'https://github.com/moluoxixi/AIRules.git',
@@ -63,9 +63,8 @@ try {
   }
   for (const skill of ['hindsight-memory', 'hindsight-docs', 'grilling', 'frontend-design'])
     assert.equal(expected.has(skill), true, `Missing real upstream skill: ${skill}`)
-  const { claude, codex, openCode } = assertInstalledHosts(sandbox, [...expected.keys()], ['hindsight', 'playwright'])
+  const { claude, codex } = assertInstalledHosts(sandbox, [...expected.keys()], ['hindsight', 'playwright'])
   assert.deepEqual(claude.mcpServers.hindsight, { type: 'http', url: 'http://localhost:8888/mcp/' })
-  assert.deepEqual(openCode.mcp.hindsight, { type: 'remote', enabled: true, url: 'http://localhost:8888/mcp/' })
   assert.match(codex, /url = "http:\/\/localhost:8888\/mcp\/"/u)
   for (const [name, source] of expected)
     assert.deepEqual(fs.readFileSync(path.join(sandbox.home, 'vendor', 'skills', name, 'SKILL.md')), fs.readFileSync(source))
@@ -77,7 +76,7 @@ try {
   assert.equal(fs.readFileSync(marker, 'utf8'), 'setup\n')
   const verified = sandbox.cli('verify')
   assert.equal(verified.status, 0, `${verified.stdout}\n${verified.stderr}`)
-  console.log(`Remote diamond installation verified: ${expected.size} real skills, memory visualization, two MCP servers, and three hosts.`)
+  console.log(`Remote diamond installation verified: ${expected.size} real skills, memory visualization, two MCP servers, and two hosts.`)
 }
 finally {
   fs.rmSync(sandbox.root, { recursive: true, force: true })

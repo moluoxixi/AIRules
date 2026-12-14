@@ -1,17 +1,18 @@
-import type { ProjectInstallation, VendorManifest } from './types/manifest.js'
+import type { ProjectAssets, ProjectManifest } from './project-hosts.js'
+import type { ConfigEdit, McpState } from './project-mcp.js'
+import type { VendorManifest } from './types/manifest.js'
 import type { VendorStagingPlan } from './types/vendor-staging.js'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { isPathInside } from './canonical-path.js'
-import { renderCommandFiles } from './command-projection.js'
-import { readRoleContract } from './role-contract.js'
+import { declaredAssets, projectParents as parents, projectHost, projectSources, projectTargets, stageHost, stagePackages } from './project-hosts.js'
+import { planMcp, projectServers, readConfig, verifyMcp } from './project-mcp.js'
 import { assertProjectionDirectory } from './skill-projection.js'
 import { buildStagingPlan } from './vendor-staging.js'
 import { ensureVendorRepo } from './vendor-sync.js'
 
-type ProjectManifest = VendorManifest & { project: ProjectInstallation }
 type Action = 'install' | 'verify' | 'uninstall'
 type Files = Record<string, string>
 interface Receipt {
@@ -20,10 +21,15 @@ interface Receipt {
   version: string
   files: Files
   created: string[]
+  hosts: string[]
+  assets: ProjectAssets
+  configs: Record<string, McpState>
 }
 
 const lockName = '.airules-install.lock'
-const parents = ['.agents', '.agents/skills', '.codex', '.codex/agents', '.airules']
+function directories(entries: string[]) {
+  return parents.filter(name => entries.some(entry => entry.startsWith(`${name}/`)))
+}
 
 function hash(file: string) {
   return createHash('sha256').update(fs.readFileSync(file)).digest('hex')
@@ -41,8 +47,8 @@ function projectRoot(directory: string | undefined, role: string, userHome: stri
     throw new Error(`Project directory does not exist: ${directory}`)
   const root = fs.realpathSync(directory)
   const homes = [os.homedir(), userHome]
-  const hostPaths = ['.agents', '.codex', '.moluoxixi', '.local/share/airules']
-  const protectedDirs = [moluoHome, process.env.CODEX_HOME, ...homes.flatMap(home => hostPaths.map(name => path.join(home, name)))]
+  const hostPaths = ['.agents', '.codex', '.claude', '.moluoxixi', '.local/share/airules']
+  const protectedDirs = [moluoHome, process.env.CODEX_HOME, process.env.CLAUDE_CONFIG_DIR, ...homes.flatMap(home => hostPaths.map(name => path.join(home, name)))]
   if (root === path.parse(root).root || homes.some(home => isPathInside(root, home))
     || protectedDirs.some(dir => dir && (isPathInside(dir, root)
       || parents.some(name => isPathInside(path.join(root, name), dir))))) {
@@ -51,21 +57,12 @@ function projectRoot(directory: string | undefined, role: string, userHome: stri
   return root
 }
 
-// Both the command and the ordinary skills must be discoverable from this
-// project alone. Never use the host command directory or its global registry.
-function units(manifest: ProjectManifest): string[] {
-  const { agents, commands } = manifest.project
-  const skills = [...Object.keys(manifest.requiredSkillFiles ?? {}), ...commands]
-  if (new Set(skills).size !== skills.length || skills.some(name => !/^[a-z0-9][a-z0-9-]*$/u.test(name)))
-    throw new Error('Invalid or conflicting project skill names')
-  return [...skills.map(name => `.agents/skills/${name}`), ...agents.map(name => `.codex/agents/${name}.toml`)]
-}
-
 function checkParents(root: string, entries: string[]) {
-  for (const name of parents)
+  const dirs = directories(entries)
+  for (const name of dirs)
     assertProjectionDirectory(path.join(root, name))
   const listing = new Map<string, string[]>()
-  for (const name of [...parents, ...entries]) {
+  for (const name of [...dirs, ...entries]) {
     const parent = path.dirname(path.join(root, name))
     const base = path.basename(name)
     if (!listing.has(parent))
@@ -113,102 +110,140 @@ function receiptPath(role: string) {
   return `.airules/${role}.json`
 }
 
-function owns(state: Receipt, entry: string) {
-  const file = entry.startsWith('.agents/') ? `${entry}/SKILL.md` : entry
-  return Object.hasOwn(state.files, file)
+function targets(role: string, hosts: string[], assets: ProjectAssets) {
+  const paths = hosts.flatMap(host => projectTargets(projectHost(host), assets))
+  if (hosts.length && assets.packages)
+    paths.push(`.airules/${role}.packages`)
+  return paths
 }
 
-function inspect(root: string, role: string, manifest: ProjectManifest, action: Action): Receipt | undefined {
-  const entries = units(manifest)
+function entries(state?: Receipt) {
+  return state ? targets(state.role, state.hosts, state.assets) : []
+}
+
+function subset(files: Files, entry: string) {
+  return Object.fromEntries(Object.entries(files).filter(([file]) => file === entry || file.startsWith(`${entry}/`)))
+}
+
+function validateAssets(state: Receipt, manifest: ProjectManifest, action: Action) {
+  const declared = declaredAssets(manifest)
+  const current = state.version === manifest.project.version
+  if (state.assets.packages !== declared.packages)
+    throw new Error(`Invalid project package declaration: ${state.role}`)
+  if (!current && action === 'verify')
+    throw new Error(`Installed ${state.role} ${state.version}, expected ${manifest.project.version}. Run install --project again.`)
+  for (const key of ['agents', 'commands', 'skills'] as const) {
+    if (key === 'skills' && !manifest.requiredSkillFiles)
+      continue
+    const names = state.assets[key]
+    if (names.some(n => !declared[key].includes(n)) || (current && names.length !== declared[key].length))
+      throw new Error(`Unexpected project ${key} in installation receipt for ${state.role}`)
+  }
+  for (const id of state.hosts) {
+    const host = projectHost(id)
+    for (const name of state.assets.skills) {
+      for (const file of ['SKILL.md', ...((current && manifest.requiredSkillFiles?.[name]) || [])]) {
+        if (!state.files[`${host.skills}/${name}/${file}`])
+          throw new Error(`Incomplete project skill: ${name}/${file}`)
+      }
+    }
+    if (host.command.format === 'skill') {
+      for (const command of state.assets.commands) {
+        if (!state.files[`${host.skills}/${command}/agents/openai.yaml`] || !state.files[`${host.skills}/${command}/SKILL.md`])
+          throw new Error(`Incomplete project command: ${command}`)
+      }
+    }
+  }
+}
+
+function inspect(root: string, role: string, manifest?: ProjectManifest, action: Action = 'install'): Receipt | undefined {
   const receipt = receiptPath(role)
-  checkParents(root, [...entries, receipt])
-  const filename = path.join(root, receipt)
-  if (!exists(filename)) {
+  checkParents(root, [receipt])
+  const text = readConfig(root, receipt)
+  if (text === undefined) {
     if (action !== 'install')
-      throw new Error(`Missing project installation: ${filename}`)
-    const conflict = entries.find(entry => exists(path.join(root, entry)))
-    if (conflict)
-      throw new Error(`Unmanaged project asset preserved: ${conflict}`)
+      throw new Error(`Missing project installation: ${receipt}`)
     return
   }
-  if (!fs.lstatSync(filename).isFile())
-    throw new Error(`Invalid installation receipt: ${filename}`)
-  let state: Receipt
-  try {
-    state = JSON.parse(fs.readFileSync(filename, 'utf8'))
-  }
-  catch (cause) {
-    throw new Error(`Cannot read project installation receipt: ${filename}`, { cause })
-  }
+  const state: Receipt = JSON.parse(text)
+  if (!manifest && (state?.format !== 1 || (!Object.hasOwn(state, 'role') && !Object.hasOwn(state, 'files'))))
+    return
   if (state?.format !== 1 || state.role !== role || typeof state.version !== 'string' || !state.version
     || !state.files || typeof state.files !== 'object' || Array.isArray(state.files)
     || !Array.isArray(state.created) || !state.created.every(name => parents.includes(name))) {
-    throw new Error(`Invalid installation receipt: ${filename}`)
+    throw new Error(`Invalid installation receipt: ${receipt}`)
   }
-  if (state.version !== manifest.project.version && action === 'verify')
-    throw new Error(`Installed ${role} ${state.version}, expected ${manifest.project.version}. Run install --project again.`)
-  // A newer bootstrap may add targets. It cannot claim an existing, unrelated
-  // directory or silently remove a retired target it no longer declares.
-  const upgrading = state.version !== manifest.project.version && action !== 'verify'
-  const owned = entries.filter(entry => owns(state, entry))
-  if (!owned.length)
-    throw new Error(`No declared assets found in project receipt: ${filename}`)
-  for (const entry of entries) {
-    if (!owned.includes(entry) && (!upgrading || exists(path.join(root, entry))))
-      throw new Error(`Missing declaration or unmanaged project asset preserved: ${entry}`)
-  }
-  checkFiles(state.files, inventory(root, owned))
-  if (upgrading)
-    return state
-  for (const command of manifest.project.commands) {
-    if (!state.files[`.agents/skills/${command}/agents/openai.yaml`])
-      throw new Error(`Incomplete project command: ${command}`)
-  }
-  for (const [skill, files] of Object.entries(manifest.requiredSkillFiles ?? {})) {
-    for (const file of ['SKILL.md', ...files]) {
-      if (!state.files[`.agents/skills/${skill}/${file}`])
-        throw new Error(`Incomplete project skill: ${skill}/${file}`)
+  // Upgrade original, Codex-only receipts without trusting arbitrary paths.
+  if (!state.hosts && !state.assets && !state.configs && !manifest) {
+    // A legacy peer only owned Codex skills (including commands) and agents.
+    // Reconstruct the units for sharing, then check the complete inventory.
+    const files = Object.keys(state.files)
+    const codex = projectHost('codex')
+    const skillPrefix = `${codex.skills}/`
+    const agentPrefix = `${path.posix.dirname(codex.agent('role'))}/`
+    state.hosts = [codex.id]
+    state.assets = {
+      skills: files.filter(f => f.startsWith(skillPrefix) && f.endsWith('/SKILL.md'))
+        .map(f => f.slice(skillPrefix.length, -'/SKILL.md'.length))
+        .filter(name => !name.includes('/')),
+      agents: files.filter(f => f.startsWith(agentPrefix) && f.endsWith('.toml'))
+        .map(f => f.slice(agentPrefix.length, -'.toml'.length)),
+      commands: [],
+      resources: [],
     }
+    state.configs = {}
   }
+  if (!state.hosts && !state.assets && !state.configs && manifest) {
+    state.hosts = ['codex']
+    state.assets = declaredAssets(manifest)
+    if (state.version !== manifest.project.version) {
+      for (const kind of ['skills', 'commands', 'agents'] as const) {
+        state.assets[kind] = state.assets[kind].filter(name =>
+          Object.hasOwn(state.files, kind === 'agents' ? projectHost('codex').agent(name) : `${projectHost('codex').skills}/${name}/SKILL.md`))
+      }
+    }
+    state.configs = {}
+  }
+  if (!Array.isArray(state.hosts) || !state.hosts.length || new Set(state.hosts).size !== state.hosts.length
+    || !state.assets || !state.configs || typeof state.configs !== 'object' || Array.isArray(state.configs)
+    || Object.keys(state.configs).some(id => !state.hosts.includes(id))) {
+    throw new Error(`Invalid project targets in receipt: ${receipt}`)
+  }
+  const owned = entries(state)
+  checkParents(root, [...owned, ...Object.keys(state.configs).map(id => projectHost(id).mcp.path)])
+  if (manifest)
+    validateAssets(state, manifest, action)
+  checkFiles(state.files, inventory(root, owned))
+  for (const [id, config] of Object.entries(state.configs))
+    verifyMcp(root, projectHost(id), config)
   return state
 }
 
-function stage(plan: VendorStagingPlan, manifest: ProjectManifest, root: string, next: string) {
-  if (!plan.roleSource || plan.roleMcpPath || plan.assets.some(asset => !['skill', 'command'].includes(asset.kind)))
-    throw new Error('Project installation needs a bundle of skills, commands and agents')
-  const source = readRoleContract(path.join(plan.roleSource, 'role.yaml'))
-  if (JSON.stringify(source.project) !== JSON.stringify(manifest.project))
-    throw new Error('Project bundle version or asset list differs from installer. Update the installer and distribution together.')
-  const commands = plan.assets.filter(asset => asset.kind === 'command').map((asset) => {
-    const { source, commandName } = asset
-    return { name: commandName!, source, entryFile: fs.statSync(source).isFile() ? source : path.join(source, 'COMMAND.md') }
-  })
-  const projection = { format: 'skill', relDir: '.agents/skills', invocationPolicy: 'codex' } as const
-  const { files } = renderCommandFiles(root, projection, commands)
-  const skillNames = plan.assets.filter(asset => asset.kind === 'skill').map(asset => path.basename(asset.target))
-  const expected = Object.keys(manifest.requiredSkillFiles ?? {}).sort()
-  if (JSON.stringify(skillNames.sort()) !== JSON.stringify(expected)
-    || JSON.stringify(commands.map(c => c.name).sort()) !== JSON.stringify([...manifest.project.commands].sort())) {
-    throw new Error('Project skills or commands differ from the declared list')
+function otherReceipts(root: string, role: string): Receipt[] {
+  const dir = path.join(root, '.airules')
+  if (!exists(dir))
+    return []
+  const others: Receipt[] = []
+  for (const filename of fs.readdirSync(dir)) {
+    if (!/^[\w-]+\.json$/u.test(filename) || filename === `${role}.json`)
+      continue
+    const receipt = inspect(root, filename.slice(0, -5))
+    if (receipt)
+      others.push(receipt)
   }
-  for (const asset of plan.assets) {
-    if (asset.kind === 'skill') {
-      const destination = path.join(next, '.agents/skills', path.basename(asset.target))
-      fs.cpSync(asset.source, destination, { recursive: true, dereference: true, filter: () => true })
-    }
-  }
-  for (const [relative, file] of files) {
-    const destination = path.join(next, relative)
-    fs.mkdirSync(path.dirname(destination), { recursive: true })
-    fs.writeFileSync(destination, file.content, { flag: 'wx', mode: file.mode })
-  }
-  for (const name of manifest.project.agents) {
-    const filename = path.join(plan.roleSource, 'agents', `${name}.toml`)
-    const content = fs.readFileSync(filename)
-    if (!content.toString().startsWith(`name = "${name}"`))
-      throw new Error(`Invalid project role: ${filename}`)
-    fs.mkdirSync(path.join(next, '.codex/agents'), { recursive: true })
-    fs.writeFileSync(path.join(next, '.codex/agents', `${name}.toml`), content, { flag: 'wx' })
+  return others
+}
+
+function checkDestinations(root: string, paths: string[], known: Receipt[], staged?: Files) {
+  checkParents(root, paths)
+  for (const entry of paths) {
+    if (!exists(path.join(root, entry)))
+      continue
+    const owner = known.find(state => entries(state).includes(entry))
+    if (!owner)
+      throw new Error(`Unmanaged project asset preserved: ${entry}`)
+    if (staged)
+      checkFiles(subset(owner.files, entry), subset(staged, entry))
   }
 }
 
@@ -228,44 +263,87 @@ function prune(root: string, created: string[], undo?: (() => void)[]) {
 
 // Stage on the destination filesystem. Serialise the short commit window across
 // bundles, and keep backups if a second writer prevents safe rollback.
-function commit(root: string, role: string, manifest: ProjectManifest, previous: Receipt | undefined, plan?: VendorStagingPlan) {
+function commit(root: string, role: string, manifest: ProjectManifest, previous: Receipt | undefined, hosts: string[], plan?: VendorStagingPlan) {
   const work = path.join(root, lockName)
   const next = path.join(work, 'next')
   const backup = path.join(work, 'previous')
   const receipt = receiptPath(role)
-  const entries = units(manifest)
   const undo: (() => void)[] = []
   const created: string[] = []
   let cleanup = true
   assertProjectionDirectory(root)
   fs.mkdirSync(work, { mode: 0o700 })
   try {
-    if (plan)
-      stage(plan, manifest, root, next)
-    // A download can outlive a different install or uninstall in this project.
     const current = inspect(root, role, manifest, plan ? 'install' : 'uninstall')
     if (JSON.stringify(current) !== JSON.stringify(previous))
       throw new Error('Project installation changed while fetching sources. Check the current version and retry.')
-    if (plan) {
-      for (const name of parents) {
-        const directory = path.join(root, name)
-        if (!exists(directory)) {
-          fs.mkdirSync(directory)
-          created.push(name)
-        }
+    const peers = otherReceipts(root, role)
+    const shared = new Set(peers.flatMap(entries))
+    const sources = plan && projectSources(plan, manifest)
+    const assets = sources?.assets ?? previous!.assets
+    const staged = targets(role, hosts, assets)
+    const old = entries(previous)
+    const configs: Receipt['configs'] = {}
+    const edits: ConfigEdit[] = []
+    const servers = plan ? projectServers(plan) : {}
+    for (const id of new Set([...hosts, ...Object.keys(previous?.configs ?? {})])) {
+      const host = projectHost(id)
+      const prior = previous?.configs[id]
+      if (!plan && hosts.includes(id)) {
+        if (prior)
+          configs[id] = prior
+        continue
       }
+      if (!prior && !Object.keys(servers).length)
+        continue
+      checkParents(root, [host.mcp.path])
+      const others = peers.flatMap(p => p.configs[id] ? [p.configs[id]] : [])
+      const { state, edit } = planMcp(root, host, servers, prior, others)
+      if (state)
+        configs[id] = state
+      if (edit)
+        edits.push(edit)
+    }
+
+    if (sources) {
+      stagePackages(next, sources.roleSource, role, manifest)
+      for (const id of hosts)
+        stageHost(projectHost(id), root, next, sources)
+    }
+    const files = inventory(sources ? next : root, staged)
+    checkDestinations(root, staged.filter(entry => !old.includes(entry) || shared.has(entry)), peers, files)
+    const needed = directories([receipt, ...staged, ...Object.keys(configs).map(id => projectHost(id).mcp.path)])
+    for (const name of needed) {
+      const directory = path.join(root, name)
+      if (!exists(directory)) {
+        fs.mkdirSync(directory)
+        created.push(name)
+      }
+    }
+    if (hosts.length) {
       const state: Receipt = {
         format: 1,
         role,
-        version: manifest.project.version,
-        files: inventory(next, entries),
-        created: [...new Set([...(previous?.created ?? []), ...created])],
+        version: plan ? manifest.project.version : previous!.version,
+        hosts,
+        assets,
+        configs,
+        files,
+        created: needed.filter(name => created.includes(name) || previous?.created.includes(name) || peers.some(p => p.created.includes(name))),
       }
-      if (previous && JSON.stringify(state) === JSON.stringify(previous))
+      validateAssets(state, manifest, plan ? 'verify' : 'uninstall')
+      if (previous && !edits.length && JSON.stringify(state) === JSON.stringify(previous))
         return
-      fs.mkdirSync(path.join(next, '.airules'))
+      fs.mkdirSync(path.join(next, '.airules'), { recursive: true })
       fs.writeFileSync(path.join(next, receipt), `${JSON.stringify(state, null, 2)}\n`, { flag: 'wx' })
-      inspect(next, role, manifest, 'verify')
+    }
+    for (const edit of edits) {
+      if (edit.after === undefined)
+        continue
+      const destination = path.join(next, edit.relative)
+      fs.mkdirSync(path.dirname(destination), { recursive: true })
+      const mode = edit.before === undefined ? 0o600 : fs.statSync(path.join(root, edit.relative)).mode & 0o777
+      fs.writeFileSync(destination, edit.after, { flag: 'wx', mode })
     }
 
     function move(from: string, to: string) {
@@ -281,25 +359,39 @@ function commit(root: string, role: string, manifest: ProjectManifest, previous:
       })
     }
 
-    for (const entry of [...entries, receipt]) {
+    function replace(entry: string, remove: boolean, add: boolean) {
       const target = path.join(root, entry)
       assertProjectionDirectory(path.dirname(target))
-      if (previous && (entry === receipt || owns(previous, entry))) {
+      if (remove) {
         const saved = path.join(backup, entry)
         fs.mkdirSync(path.dirname(saved), { recursive: true })
         move(target, saved)
       }
-      if (plan)
+      if (add)
         move(path.join(next, entry), target)
     }
-    if (previous) {
-      const saved = inspect(backup, role, manifest, 'uninstall')
-      if (JSON.stringify(saved) !== JSON.stringify(previous))
-        throw new Error('Project receipt changed during installation')
+
+    const original = readConfig(root, receipt)
+    if (JSON.stringify(inspect(root, role, manifest, plan ? 'install' : 'uninstall')) !== JSON.stringify(previous))
+      throw new Error('Project installation changed during staging')
+    for (const entry of new Set([...old, ...staged])) {
+      if (shared.has(entry) || (!plan && staged.includes(entry)))
+        continue
+      replace(entry, old.includes(entry), staged.includes(entry))
+      if (old.includes(entry))
+        checkFiles(subset(previous!.files, entry), inventory(backup, [entry]))
     }
-    if (plan)
-      inspect(root, role, manifest, 'verify')
-    else if (previous)
+    for (const edit of edits) {
+      replace(edit.relative, edit.before !== undefined, edit.after !== undefined)
+      if (edit.before !== undefined && readConfig(backup, edit.relative) !== edit.before)
+        throw new Error(`Project configuration changed during installation: ${edit.relative}`)
+    }
+    replace(receipt, !!previous, !!hosts.length)
+    if (previous && readConfig(backup, receipt) !== original)
+      throw new Error('Project receipt changed during installation')
+    if (hosts.length)
+      inspect(root, role, manifest, plan ? 'verify' : 'uninstall')
+    if (previous)
       prune(root, previous.created, undo)
   }
   catch (error) {
@@ -329,8 +421,10 @@ export function runProject(
   action: Action,
   manifest: VendorManifest,
   paths: { role: string, userHome: string, moluoHome: string },
+  targetsForHost: string[],
   directory?: string,
   skipVendors = false,
+  all = false,
 ): string {
   const { role, userHome, moluoHome } = paths
   if (!manifest.project)
@@ -340,21 +434,26 @@ export function runProject(
   if (exists(path.join(root, lockName)))
     throw new Error(`Project installation in progress or interrupted. Check ${path.join(root, lockName)}`)
   const previous = inspect(root, role, selected, action)
+  if (action !== 'install' && !all && targetsForHost.some(id => !previous!.hosts.includes(id)))
+    throw new Error(`Missing project installation for ${targetsForHost.join(', ')}: ${role}`)
   if (action === 'install') {
+    const hosts = [...new Set([...(previous?.hosts ?? []), ...targetsForHost])].sort()
+    const existing = [...otherReceipts(root, role), ...(previous ? [previous] : [])]
+    checkDestinations(root, targets(role, hosts, declaredAssets(selected)), existing)
     if (skipVendors)
       throw new Error('Project installation requires fresh vendor sources. Remove --skip-vendors.')
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'airules-project-'))
     try {
       for (const vendor of Object.values(manifest.vendors))
         ensureVendorRepo(scratch, vendor)
-      commit(root, role, selected, previous, buildStagingPlan(selected, scratch, role))
+      commit(root, role, selected, previous, hosts, buildStagingPlan(selected, scratch, role))
     }
     finally {
       fs.rmSync(scratch, { recursive: true, force: true })
     }
   }
   else if (action === 'uninstall') {
-    commit(root, role, selected, previous)
+    commit(root, role, selected, previous, all ? [] : previous!.hosts.filter(id => !targetsForHost.includes(id)))
   }
   return root
 }

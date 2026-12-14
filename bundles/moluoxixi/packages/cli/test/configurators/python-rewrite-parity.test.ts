@@ -1,60 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-
-/**
- * Three sites used to hand a template's raw bytes to `writeFile` while
- * `collectPlatformTemplates` ran the whole map through the python3 → python
- * rewrite: `.snow/SNOW.md` (snow.ts), `.github/copilot-instructions.md`
- * (copilot.ts) and `.reasonix/skills/<agent>/SKILL.md` (reasonix.ts). The two
- * paths agreed only because those four template files happen to contain no
- * `python3` literal — adding one would have produced a permanent phantom
- * `moluoxixi update` diff on Windows and nowhere else.
- *
- * Converging `configure` onto `collectTemplates` routes them through the same
- * rewrite. That is a real behavior change, so it gets a test that injects the
- * literal those files do not have yet.
- */
-const { PYTHON3_LINE } = vi.hoisted(() => ({
-  PYTHON3_LINE:
-    "\n\nRun `python3 ./.moluoxixi/scripts/task.py current` before starting.\n",
-}));
-
-vi.mock("../../src/templates/snow/index.js", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../src/templates/snow/index.js")>();
-  return {
-    ...actual,
-    getSnowGuide: () => `${actual.getSnowGuide()}${PYTHON3_LINE}`,
-  };
-});
-
-vi.mock("../../src/templates/copilot/index.js", async (importOriginal) => {
-  const actual =
-    await importOriginal<
-      typeof import("../../src/templates/copilot/index.js")
-    >();
-  return {
-    ...actual,
-    getCopilotInstructions: () =>
-      `${actual.getCopilotInstructions()}${PYTHON3_LINE}`,
-  };
-});
-
-vi.mock("../../src/templates/reasonix/index.js", async (importOriginal) => {
-  const actual =
-    await importOriginal<
-      typeof import("../../src/templates/reasonix/index.js")
-    >();
-  return {
-    ...actual,
-    getAllAgents: () =>
-      actual
-        .getAllAgents()
-        .map((agent) => ({ ...agent, content: agent.content + PYTHON3_LINE })),
-  };
-});
+import os from "node:os";
 
 const {
   collectPlatformTemplates,
@@ -67,9 +14,8 @@ const { resetResolvedPythonCommand, setResolvedPythonCommand } = await import(
 
 /** The previously-raw write sites, one file each. */
 const RAW_WRITE_SITES = [
-  ["snow", ".snow/SNOW.md"],
-  ["copilot", ".github/copilot-instructions.md"],
-  ["reasonix", ".reasonix/skills/moluoxixi-implement/SKILL.md"],
+  ["claude-code", ".claude/skills/moluoxixi-check/SKILL.md"],
+  ["codex", ".agents/skills/moluoxixi-check/SKILL.md"],
 ] as const;
 
 async function configureInto(
@@ -101,7 +47,7 @@ describe("python3 rewrite reaches the previously-raw write sites", () => {
     for (const [id, relPath] of RAW_WRITE_SITES) {
       const written = await configureInto(id, relPath);
       expect(written, `${id}: ${relPath}`).toContain(
-        "python3 ./.moluoxixi/scripts/task.py",
+        "python3 ",
       );
     }
   });
@@ -111,7 +57,7 @@ describe("python3 rewrite reaches the previously-raw write sites", () => {
     for (const [id, relPath] of RAW_WRITE_SITES) {
       const written = await configureInto(id, relPath);
       expect(written, `${id}: ${relPath}`).toContain(
-        "python ./.moluoxixi/scripts/task.py",
+        "python ",
       );
       expect(written, `${id}: ${relPath}`).not.toContain("python3");
       expect(written, `${id}: ${relPath} must match the collected bytes`).toBe(

@@ -16,33 +16,6 @@ import {
   codexSearch,
   collectCodexTurnsAndEvents,
 } from "./adapters/codex.js";
-import {
-  collectGrokTurnsAndEvents,
-  grokExtractDialogue,
-  grokListSessions,
-  grokSearch,
-} from "./adapters/grok.js";
-import {
-  opencodeExtractDialogue,
-  opencodeListSessions,
-  opencodeSearch,
-  prepareOpencodeSessionStore,
-  releaseOpencodeSessionStore,
-} from "./adapters/opencode.js";
-import {
-  collectPiTurnsAndEvents,
-  piExtractDialogue,
-  piListSessions,
-  piSearch,
-} from "./adapters/pi.js";
-import {
-  collectZcodeTurnsAndEvents,
-  prepareZcodeSessionStore,
-  releaseZcodeSessionStore,
-  zcodeExtractDialogue,
-  zcodeListSessions,
-  zcodeSearch,
-} from "./adapters/zcode.js";
 import { buildBrainstormWindows } from "./phase.js";
 import { relevanceScore, searchInDialogue } from "./search.js";
 import type {
@@ -100,14 +73,6 @@ export function listAll(
     all.push(...claudeListSessions(f));
   if (f.platform === "all" || f.platform === "codex")
     all.push(...codexListSessions(f));
-  if (f.platform === "all" || f.platform === "grok")
-    all.push(...grokListSessions(f));
-  if (f.platform === "all" || f.platform === "opencode")
-    all.push(...opencodeListSessions(f, warnings));
-  if (f.platform === "all" || f.platform === "pi")
-    all.push(...piListSessions(f));
-  if (f.platform === "all" || f.platform === "zcode")
-    all.push(...zcodeListSessions(f, warnings));
   all.sort((a, b) =>
     (b.updated ?? b.created ?? "").localeCompare(a.updated ?? a.created ?? ""),
   );
@@ -123,14 +88,6 @@ function extractDialogue(
       return claudeExtractDialogue(s);
     case "codex":
       return codexExtractDialogue(s, warnings);
-    case "grok":
-      return grokExtractDialogue(s, warnings);
-    case "opencode":
-      return opencodeExtractDialogue(s, warnings);
-    case "pi":
-      return piExtractDialogue(s);
-    case "zcode":
-      return zcodeExtractDialogue(s, warnings);
   }
 }
 
@@ -144,14 +101,6 @@ function searchSession(
       return claudeSearch(s, kw);
     case "codex":
       return codexSearch(s, kw);
-    case "grok":
-      return grokSearch(s, kw);
-    case "opencode":
-      return opencodeSearch(s, kw, warnings);
-    case "pi":
-      return piSearch(s, kw);
-    case "zcode":
-      return zcodeSearch(s, kw, warnings);
   }
 }
 
@@ -167,18 +116,10 @@ function collectTurnsAndEvents(
       return collectClaudeTurnsAndEvents(s);
     case "codex":
       return collectCodexTurnsAndEvents(s, warnings);
-    case "grok":
-      return collectGrokTurnsAndEvents(s, warnings);
-    case "opencode":
-      return { turns: opencodeExtractDialogue(s, warnings), events: [] };
-    case "pi":
-      return collectPiTurnsAndEvents(s);
-    case "zcode":
-      return collectZcodeTurnsAndEvents(s, warnings);
   }
 }
 
-/** Build a parent → descendants index (transitively flattened) for OpenCode
+/** Build a parent → descendants index (transitively flattened) for linked
  * sub-agent chains. Other platforms have no native `parent_id`. */
 function buildChildIndex(
   sessions: readonly MemSessionInfo[],
@@ -236,22 +177,12 @@ interface PhaseSlice {
   warnings: MemWarning[];
 }
 
-/** Slice cleaned dialogue by phase. Claude / Codex / Grok / Pi / ZCode have
- * native boundary detection; OpenCode degrades to "all turns + warning". */
 function sliceMemPhase(
   s: MemSessionInfo,
   phase: MemPhase,
   warnings: MemWarning[] = [],
 ): PhaseSlice {
-  if (phase === "all" || s.platform === "opencode") {
-    if (phase !== "all" && s.platform === "opencode") {
-      warnings.push({
-        code: "opencode-phase-unsupported",
-        message:
-          `--phase ${phase} on platform=opencode is not yet supported; ` +
-          `returning full dialogue.`,
-      });
-    }
+  if (phase === "all") {
     const turns = extractDialogue(s, warnings);
     return {
       groups: [{ label: null, turns }],
@@ -318,7 +249,7 @@ function sliceMemPhase(
 
 // ---------- public API ----------
 
-/** List session metadata across Claude / Codex / Grok / OpenCode / Pi / ZCode,
+/** List session metadata across Claude and Codex,
  * sorted by recency and capped at the filter's `limit` (default 50). */
 export function listMemSessions(
   options?: ListMemSessionsOptions,
@@ -351,17 +282,6 @@ export function searchMemSessions(
     candidateIds.has(s.parent_id);
 
   const matches: MemSearchMatch[] = [];
-  const zcodeCandidate = candidates.find((s) => s.platform === "zcode");
-  if (zcodeCandidate) {
-    prepareZcodeSessionStore(zcodeCandidate.filePath, warnings);
-  }
-  try {
-    const opencodeCandidate = candidates.find(
-      (s) => s.platform === "opencode",
-    );
-    if (opencodeCandidate) {
-      prepareOpencodeSessionStore(opencodeCandidate.filePath, warnings);
-    }
     for (const s of candidates) {
       if (isAbsorbedChild(s)) continue;
       const hit = includeChildren
@@ -375,10 +295,6 @@ export function searchMemSessions(
         descendantsMerged: childIndex.get(s.id)?.length ?? 0,
       });
     }
-  } finally {
-    releaseZcodeSessionStore();
-    releaseOpencodeSessionStore();
-  }
   matches.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
     if (b.hit.count !== a.hit.count) return b.hit.count - a.hit.count;

@@ -4,7 +4,6 @@
  *
  * The single source of truth for "what moluoxixi wrote" is
  * `.moluoxixi/.template-hashes.json`. Files outside that manifest are never
- * touched (e.g. user-added hooks under `.cursor/hooks/`).
  *
  * Manifest-listed files split into two groups:
  *   A. Opaque content files (`.py` / `.md` / `.ts` / etc.) — unlinked outright.

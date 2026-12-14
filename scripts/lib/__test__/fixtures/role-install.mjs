@@ -45,7 +45,7 @@ export function createInstallSandbox(packageRoot) {
     }
     fs.copyFileSync(path.join(packageRoot, 'package.json'), path.join(runtime, 'package.json'))
     const require = createRequire(path.join(packageRoot, 'package.json'))
-    for (const dependency of ['yaml', 'kleur']) {
+    for (const dependency of ['yaml', 'kleur', 'smol-toml']) {
       let source = path.dirname(require.resolve(dependency))
       while (!fs.existsSync(path.join(source, 'package.json'))) {
         const parent = path.dirname(source)
@@ -60,9 +60,6 @@ export function createInstallSandbox(packageRoot) {
     fs.mkdirSync(path.join(userHome, '.claude'), { recursive: true })
     writeJson(path.join(userHome, '.claude.json'), { mcpServers: { unmanaged: { command: 'user-owned' } } })
     writeFile(path.join(userHome, '.codex', 'config.toml'), 'model = "keep-me"\n[mcp_servers.unmanaged]\ncommand = "user-owned"\n')
-    writeJson(path.join(userHome, '.config', 'opencode', 'opencode.json'), {
-      mcp: { unmanaged: { type: 'local', command: ['user-owned'] } },
-    })
   }
   catch (error) {
     fs.rmSync(root, { recursive: true, force: true })
@@ -82,7 +79,7 @@ export function createInstallSandbox(packageRoot) {
     return result.stdout.trim()
   }
 
-  function cli(commandName = 'install', role = 'diamond') {
+  function cli(commandName = 'install', role = 'diamond', ...args) {
     return command(process.execPath, [
       path.join(runtime, 'bin', 'airules.js'),
       commandName,
@@ -95,6 +92,7 @@ export function createInstallSandbox(packageRoot) {
       userHome,
       '--host',
       'all',
+      ...args,
     ])
   }
 
@@ -215,7 +213,6 @@ export function installedSnapshot(sandbox) {
     path.join(sandbox.userHome, '.claude.json'),
     path.join(sandbox.userHome, '.claude', 'skills'),
     path.join(sandbox.userHome, '.codex', 'config.toml'),
-    path.join(sandbox.userHome, '.config', 'opencode', 'opencode.json'),
   ]) {
     visit(file)
   }
@@ -227,12 +224,9 @@ export function assertInstalledHosts(sandbox, skills, servers) {
   assert.deepEqual(fs.readdirSync(path.join(sandbox.userHome, '.agents', 'skills')).sort(), [...skills].sort())
   const claude = JSON.parse(fs.readFileSync(path.join(sandbox.userHome, '.claude.json'), 'utf8'))
   const codex = fs.readFileSync(path.join(sandbox.userHome, '.codex', 'config.toml'), 'utf8')
-  const openCode = JSON.parse(fs.readFileSync(path.join(sandbox.userHome, '.config', 'opencode', 'opencode.json'), 'utf8'))
   assert.deepEqual(Object.keys(claude.mcpServers).sort(), [...servers, 'unmanaged'].sort())
-  assert.deepEqual(Object.keys(openCode.mcp).sort(), [...servers, 'unmanaged'].sort())
   assert.deepEqual([...codex.matchAll(/^\[mcp_servers\.([^\]]+)\]$/gmu)].map(match => match[1]).sort(), [...servers, 'unmanaged'].sort())
   assert.equal(claude.mcpServers.unmanaged.command, 'user-owned')
-  assert.equal(openCode.mcp.unmanaged.command[0], 'user-owned')
   assert.match(codex, /model = "keep-me"/u)
   for (const skill of skills) {
     const installed = path.join(sandbox.home, 'vendor', 'skills', skill, 'SKILL.md')
@@ -240,7 +234,7 @@ export function assertInstalledHosts(sandbox, skills, servers) {
     assert.deepEqual(fs.readFileSync(path.join(sandbox.userHome, '.claude', 'skills', skill, 'SKILL.md')), fs.readFileSync(installed))
   }
   assert.equal(fs.existsSync(path.join(sandbox.userHome, '.codex', 'skills')), false)
-  return { claude, codex, openCode }
+  return { claude, codex }
 }
 
 function createDiamondFixture(sandbox) {
@@ -280,7 +274,7 @@ function createDiamondFixture(sandbox) {
         extends_roles: parents,
         provides: { capabilities },
         installation: {
-          hosts: role === 'diamond' ? ['claude', 'codex', 'opencode'] : ['cursor'],
+          hosts: role === 'diamond' ? ['claude', 'codex'] : ['claude'],
           role_vendor: {
             name: `${role}-role`,
             source,
@@ -332,7 +326,7 @@ function createDiamondFixture(sandbox) {
       canonical_root: 'bundles/diamond',
       extends_roles: ['left', 'right'],
       provides: { capabilities: ['install-base'] },
-      installation: { hosts: ['claude', 'codex', 'opencode'], role_vendor: {
+      installation: { hosts: ['claude', 'codex'], role_vendor: {
         name: 'diamond-role',
         source: rolesRemote.source,
         revision,
@@ -354,9 +348,8 @@ function installSuccess(sandbox, fixture) {
   const result = sandbox.cli()
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
   assert.match(result.stdout, /\[install\] diamond/u)
-  const { claude, codex, openCode } = assertInstalledHosts(sandbox, expectedSkills, expectedServers)
+  const { claude, codex } = assertInstalledHosts(sandbox, expectedSkills, expectedServers)
   assert.deepEqual(claude.mcpServers.memory, { ...fixture.server, type: 'stdio' })
-  assert.deepEqual(openCode.mcp.memory, { type: 'local', command: ['node', 'serve.mjs'], environment: { MODE: 'fixture' }, enabled: true })
   assert.match(codex, /command = "node"/u)
   assert.match(codex, /args = \["serve\.mjs"\]/u)
   assert.match(codex, /env = \{ MODE = "fixture" \}/u)
@@ -383,6 +376,46 @@ function installSuccess(sandbox, fixture) {
 }
 
 export const roleInstallScenarios = [
+  ['installs and removes a dual-host project from a remote bundle without changing user settings', (sandbox) => {
+    const before = installedSnapshot(sandbox)
+    const project = path.join(sandbox.root, 'project with spaces')
+    fs.mkdirSync(project)
+    const roleDir = 'bundles/project-demo'
+    const remote = createGitRemote(sandbox, 'project-demo', (seed, source) => {
+      writeYaml(path.join(seed, roleDir, 'role.yaml'), {
+        schema_version: 2,
+        role_id: 'project-demo',
+        role_version: '1.0',
+        provides: { capabilities: [] },
+        installation: {
+          hosts: 'all',
+          project: { agents: [], commands: [] },
+          assets: { skills: 'skills' },
+          role_vendor: { name: 'project-demo', source, projections: [{ kind: 'role-assets', source_dir: roleDir }] },
+        },
+      })
+      writeFile(path.join(seed, roleDir, 'skills/note/SKILL.md'), '---\nname: note\ndescription: Take notes\n---\n')
+      writeJson(path.join(seed, roleDir, 'mcp/mcp.json'), { mcpServers: { notes: { command: 'node' } } })
+    })
+    const bootstrap = path.join(sandbox.runtime, roleDir, 'role.yaml')
+    writeFile(bootstrap, fs.readFileSync(path.join(remote.seed, roleDir, 'role.yaml')))
+    const missing = sandbox.cli('install', 'project-demo')
+    assert.notEqual(missing.status, 0)
+    assert.match(missing.stderr, /--project/u)
+    for (const action of ['install', 'verify', 'uninstall']) {
+      const result = sandbox.cli(action, 'project-demo', '--project', project)
+      assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+      assert.deepEqual(installedSnapshot(sandbox), before)
+      assert.equal(fs.existsSync(sandbox.home), false)
+      if (action === 'install') {
+        for (const dir of ['.agents', '.claude'])
+          assert.ok(fs.existsSync(path.join(project, dir, 'skills/note/SKILL.md')))
+        assert.match(fs.readFileSync(path.join(project, '.codex/config.toml'), 'utf8'), /mcp_servers\.notes/u)
+        assert.equal(JSON.parse(fs.readFileSync(path.join(project, '.mcp.json'), 'utf8')).mcpServers.notes.command, 'node')
+      }
+    }
+    assert.deepEqual(fs.readdirSync(project), [])
+  }],
   ['downloads and installs a populated diamond, deduplicates setup, and preserves host settings', (sandbox, fixture) => {
     installSuccess(sandbox, fixture)
     const before = installedSnapshot(sandbox)

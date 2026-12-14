@@ -16,7 +16,7 @@ function createFixture() {
   roots.push(root)
   const userHome = path.join(root, 'user')
   const homeDir = path.join(root, 'home')
-  for (const directory of ['.claude', '.cursor', '.codex', '.config/opencode'])
+  for (const directory of ['.claude', '.codex'])
     fs.mkdirSync(path.join(userHome, directory), { recursive: true })
   const catalogDir = path.join(homeDir, 'vendor', 'mcps', 'shared')
   fs.mkdirSync(catalogDir, { recursive: true })
@@ -33,24 +33,16 @@ function createFixture() {
 }
 
 describe('shared MCP host projection', () => {
-  it('projects HTTP endpoints alongside stdio servers to JSON and OpenCode hosts', () => {
+  it('projects HTTP endpoints alongside stdio servers to Claude JSON', () => {
     const { homeDir, userHome, servers } = createFixture()
-    for (const host of ['claude', 'cursor', 'opencode'])
+    for (const host of ['claude'])
       projectHostById(host, userHome, homeDir, 'demo')
 
-    for (const configFile of ['.claude.json', '.cursor/mcp.json']) {
+    for (const configFile of ['.claude.json']) {
       const config = JSON.parse(fs.readFileSync(path.join(userHome, configFile), 'utf8'))
       expect(config.mcpServers.memory).toEqual(servers.memory)
       expect(config.mcpServers.local).toEqual({ type: 'stdio', ...servers.local })
     }
-    const openCode = JSON.parse(fs.readFileSync(path.join(userHome, '.config', 'opencode', 'opencode.json'), 'utf8'))
-    expect(openCode.mcp.memory).toEqual({ ...servers.memory, type: 'remote', enabled: true })
-    expect(openCode.mcp.local).toEqual({
-      type: 'local',
-      enabled: true,
-      command: ['node', 'server.mjs'],
-      environment: { MODE: 'demo' },
-    })
   })
 
   it('writes URL and escaped HTTP headers to Codex TOML while keeping stdio configuration', () => {

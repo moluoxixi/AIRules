@@ -410,7 +410,7 @@ listed in per-task jsonl manifests. Empty spec = sub-agents write generic
 code. Real spec = sub-agents match the team's actual patterns.
 
 Don't dump instructions. Open with a short greeting, figure out if the repo
-has any existing convention docs (CLAUDE.md, .cursorrules, etc.), and drive
+has any existing convention docs (CLAUDE.md, AGENTS.md, etc.), and drive
 the rest conversationally.
 
 ---
@@ -472,13 +472,7 @@ usually much faster than documenting from scratch.
 |------|------|
 | \`CLAUDE.md\` / \`CLAUDE.local.md\` | Claude Code |
 | \`AGENTS.md\` | Codex / Claude Code / agent-compatible tools |
-| \`.cursorrules\` | Cursor |
-| \`.cursor/rules/*.mdc\` | Cursor (rules directory) |
-| \`.windsurfrules\` | Windsurf |
-| \`.clinerules\` | Cline |
 | \`.roomodes\` | Roo Code |
-| \`.github/copilot-instructions.md\` | GitHub Copilot |
-| \`.vscode/settings.json\` → \`github.copilot.chat.codeGeneration.instructions\` | VS Code Copilot |
 | \`CONVENTIONS.md\` / \`.aider.conf.yml\` | aider |
 | \`CONTRIBUTING.md\` | General project conventions |
 | \`.editorconfig\` | Editor formatting rules |
@@ -535,7 +529,7 @@ After archive, every new developer who joins this project will get a
 "Welcome to Moluoxixi! Your init just set me up to help you fill the project
 spec — a one-time setup so every future AI session follows the team's
 conventions instead of writing generic code. Before we start, do you have
-any existing convention docs (CLAUDE.md, .cursorrules, CONTRIBUTING.md,
+any existing convention docs (CLAUDE.md, AGENTS.md, CONTRIBUTING.md,
 etc.) I can pull from, or should I scan the codebase from scratch?"
 `;
 
@@ -664,7 +658,7 @@ they engage.
 
 ### 1. What Moluoxixi is + the workflow
 
-Moluoxixi is a workflow layer over Claude Code / Cursor / etc. that keeps AI
+Moluoxixi is a workflow layer over Claude Code and Codex that keeps AI
 agents consistent with project-specific conventions instead of writing generic
 code every session.
 
@@ -1002,30 +996,8 @@ async function maybePromptStatuslineOptIn(
 }
 
 interface InitOptions {
-  cursor?: boolean;
   claude?: boolean;
-  opencode?: boolean;
   codex?: boolean;
-  kilo?: boolean;
-  kiro?: boolean;
-  gemini?: boolean;
-  antigravity?: boolean;
-  devin?: boolean;
-  /** Deprecated alias for `devin` — Windsurf was renamed to Devin. */
-  windsurf?: boolean;
-  qoder?: boolean;
-  codebuddy?: boolean;
-  copilot?: boolean;
-  droid?: boolean;
-  dsh?: boolean;
-  pi?: boolean;
-  reasonix?: boolean;
-  zcode?: boolean;
-  trae?: boolean;
-  omp?: boolean;
-  grok?: boolean;
-  kimi?: boolean;
-  snow?: boolean;
   yes?: boolean;
   user?: string;
   force?: boolean;
@@ -1102,19 +1074,11 @@ interface InitAnswers {
 
 export async function init(options: InitOptions): Promise<void> {
   // Refuse to run in $HOME — running here would scoop platform runtime data
-  // (Claude/Codex/OpenCode session histories etc.) into the moluoxixi hash
+  // (Claude/Codex session histories etc.) into the moluoxixi hash
   // manifest, and a subsequent `moluoxixi uninstall` would wipe it.
   if (isCwdHomedir() && !homedirBypassEnabled()) {
     console.error(chalk.red(homedirGuardMessage("init")));
     process.exit(1);
-  }
-
-  // Deprecated alias: --windsurf → --devin (Windsurf was renamed to Devin).
-  // Normalize here too so programmatic callers (not just the CLI action) map
-  // correctly. The CLI action prints the deprecation notice.
-  if (options.windsurf) {
-    options.devin = true;
-    delete options.windsurf;
   }
 
   const cwd = process.cwd();
@@ -1131,7 +1095,7 @@ export async function init(options: InitOptions): Promise<void> {
   console.log(chalk.cyan(`\n${banner.trimEnd()}`));
   console.log(
     chalk.gray(
-      "\n   All-in-one AI framework & toolkit for Claude Code & Cursor\n",
+      "\n   All-in-one AI framework & toolkit for Claude Code & Codex\n",
     ),
   );
 
@@ -1443,7 +1407,7 @@ export async function init(options: InitOptions): Promise<void> {
     // Explicit flags take precedence (works with or without -y)
     tools = explicitTools;
   } else if (options.yes) {
-    // No explicit tools + -y: default to Cursor and Claude
+    // No explicit tools + -y: use the registered defaults
     tools = TOOLS.filter((t) => t.defaultChecked).map((t) => t.key);
   } else {
     // Interactive mode

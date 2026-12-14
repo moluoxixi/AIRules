@@ -46,15 +46,15 @@ const PACKAGE_VERSION = (() => {
 })()
 function printHelp() {
   console.log(`Usage:
-  airules install <role> [--project <dir>] [--host <name|all>] [--home <dir>] [--user-home <dir>]
-  airules verify <role> [--project <dir>] [--host <name|all>] [--home <dir>] [--user-home <dir>]
-  airules uninstall <role> --project <dir> [--host codex]
+  airules install <role> --project <dir> [--host <codex|claude|all>]
+  airules verify <role> --project <dir> [--host <codex|claude|all>]
+  airules uninstall <role> --project <dir> [--host <codex|claude|all>]
   airules sync <role> [options]  # deprecated install alias
   airules contract-diff --expected <openapi.json|yaml> --actual <openapi.json|yaml> [--output <audit.json>]
   airules --version
 
 Commands:
-  install        更新 AIRules 并安装、验证一套能力套装
+  install        从远程安装或更新项目套装并校验
   verify         校验一套已安装套装的宿主投影
   uninstall      校验并卸载项目套装，保留项目资料和其他技能
   sync           install 的兼容别名；套装名称仍为必填
@@ -64,7 +64,7 @@ Selectable hosts:
   ${HOST_IDS.join(', ')}
 
 Install accepts exactly one role. Project bundles require --project <existing directory>.
-User-level bundles synchronize and verify the shared ~/.agents/skills layer.
+Use --host all for both platforms. Claude Code also accepts --host claude-code.
 `)
 }
 

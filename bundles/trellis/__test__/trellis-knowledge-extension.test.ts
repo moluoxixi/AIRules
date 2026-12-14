@@ -553,41 +553,24 @@ describe('trellis role-owned knowledge extension', () => {
     expect(result.stderr).not.toContain('status: conflict')
   })
 
-  it('uses separate plugin files for plugin-based hook hosts', () => {
+  it('rejects unsupported platforms before writing anything', () => {
     const root = projectFixture()
-    installExtension({ project: root, platforms: ['opencode', 'pi', 'omp', 'snow'] })
-
-    expect(fs.existsSync(path.join(root, '.opencode', 'plugins', 'trellis-knowledge.js'))).toBe(true)
-    expect(fs.existsSync(path.join(root, '.pi', 'extensions', 'trellis-knowledge.ts'))).toBe(true)
-    expect(fs.existsSync(path.join(root, '.omp', 'extensions', 'trellis-knowledge.ts'))).toBe(true)
-    const snow = JSON.parse(fs.readFileSync(path.join(root, '.snow', 'hooks', 'onUserMessage.json'), 'utf8'))
-    expect(JSON.stringify(snow)).toContain('--airules-trellis-knowledge-hook')
+    const before = fs.readdirSync(root)
+    expect(() => installExtension({ project: root, platforms: ['claude', 'opencode'] })).toThrow('Unsupported platform')
+    expect(fs.readdirSync(root)).toEqual(before)
   })
 
-  it('projects the knowledge skill to every distinct host skill root', () => {
+  it('projects rules, skills and hooks only to selected platforms', () => {
     const root = projectFixture()
+    const before = fs.readFileSync(path.join(root, '.codex/hooks.json'))
+    installExtension({ project: root, platforms: ['claude-code'] })
+    expect(fs.existsSync(path.join(root, 'CLAUDE.md'))).toBe(true)
+    expect(fs.readFileSync(path.join(root, '.codex/hooks.json'))).toEqual(before)
     installExtension({ project: root, platforms: ['all'] })
-
-    const roots = [
-      '.agents/skills',
-      '.agent/skills',
-      '.claude/skills',
-      '.codebuddy/skills',
-      '.cursor/skills',
-      '.devin/skills',
-      '.factory/skills',
-      '.github/skills',
-      '.grok/skills',
-      '.kilocode/skills',
-      '.kiro/skills',
-      '.omp/skills',
-      '.opencode/skills',
-      '.qoder/skills',
-      '.reasonix/skills',
-      '.snow/skills',
-      '.trae/skills',
-      '.zcode/skills',
-    ]
+    for (const hook of ['.claude/settings.json', '.codex/hooks.json'])
+      expect(fs.readFileSync(path.join(root, hook), 'utf8')).toContain('knowledge-hook.py')
+    expect(fs.existsSync(path.join(root, 'AGENTS.md'))).toBe(true)
+    const roots = ['.agents/skills', '.claude/skills']
     for (const skillDir of roots)
       expect(fs.existsSync(path.join(root, skillDir, 'trellis-knowledge', 'SKILL.md')), skillDir).toBe(true)
   })
@@ -616,38 +599,32 @@ describe('ensurePythonCommand', () => {
 
   it('throws when neither python3 nor python is on PATH', () => {
     const { homeDir, env } = pythonFixture([])
-    expect(() => ensurePythonCommand({ env, homeDir, platform: 'linux' })).toThrow(/install Python 3/)
+    expect(() => ensurePythonCommand({ env, homeDir, platform: 'linux' })).toThrow(/install Python 3/i)
   })
 
-  it.skipIf(process.platform === 'win32')('installs a python3 shim from python and reports pending on dry runs', () => {
+  it.skipIf(process.platform === 'win32')('uses python without writing a user or system shim', () => {
     const { binDir, homeDir, env } = pythonFixture(['python'])
-    const interpreter = path.join(binDir, 'python')
     const shim = path.join(binDir, 'python3')
-
-    const pending = ensurePythonCommand({ dryRun: true, env, homeDir, platform: 'linux' })
-    expect(pending).toEqual({ command: 'python3', status: 'pending', interpreter, shim, onPath: true })
+    for (const dryRun of [true, false])
+      expect(ensurePythonCommand({ dryRun, env, homeDir, platform: 'linux' })).toEqual({ command: 'python', status: 'available' })
     expect(fs.existsSync(shim)).toBe(false)
-
-    // 历史遗留的坏 symlink 会被替换而不是报错。
     fs.symlinkSync('/nonexistent-python', shim)
-    const installed = ensurePythonCommand({ env, homeDir, platform: 'linux' })
-    expect(installed).toEqual({ command: 'python3', status: 'installed', interpreter, shim, onPath: true })
-    expect(fs.readFileSync(shim, 'utf8')).toContain(`exec "${interpreter}" "$@"`)
-
-    // 装好的 shim 真实可运行，再次调用直接判定 available。
-    expect(ensurePythonCommand({ env, homeDir, platform: 'linux' })).toEqual({ command: 'python3', status: 'available' })
+    expect(ensurePythonCommand({ env, homeDir, platform: 'linux' }).command).toBe('python')
+    expect(fs.readlinkSync(shim)).toBe('/nonexistent-python')
+    expect(fs.readdirSync(homeDir)).toEqual([])
   })
 
-  it.skipIf(process.platform === 'win32')('writes a cmd wrapper next to the interpreter for Windows hosts', () => {
-    const { binDir, homeDir, env } = pythonFixture(['python.EXE'])
-    const result = ensurePythonCommand({ env: { ...env, PATHEXT: '.EXE;.CMD' }, homeDir, platform: 'win32' })
-    expect(result).toMatchObject({ command: 'python3', status: 'installed', shim: path.join(binDir, 'python3.cmd'), onPath: true })
-    expect(fs.readFileSync(path.join(binDir, 'python3.cmd'), 'utf8')).toContain(`@"${path.join(binDir, 'python.EXE')}" %*`)
+  it.skipIf(process.platform === 'win32')('uses the Windows interpreter directly', () => {
+    const { binDir, env } = pythonFixture(['python.EXE'])
+    expect(ensurePythonCommand({ env: { ...env, PATHEXT: '.EXE;.CMD' }, platform: 'win32' }).command).toBe('python')
+    expect(fs.readdirSync(binDir)).toEqual(['python.EXE'])
   })
 
-  it.skipIf(process.platform === 'win32')('refuses to overwrite an unmanaged python3 file', () => {
-    const { binDir, homeDir, env } = pythonFixture(['python'])
-    fs.writeFileSync(path.join(binDir, 'python3'), 'not managed\n')
-    expect(() => ensurePythonCommand({ env, homeDir, platform: 'linux' })).toThrow(/not created by AIRules/)
+  it.skipIf(process.platform === 'win32')('preserves a non-executable python3 file', () => {
+    const { binDir, env } = pythonFixture(['python'])
+    const file = path.join(binDir, 'python3')
+    fs.writeFileSync(file, 'mine')
+    expect(ensurePythonCommand({ env, platform: 'linux' }).command).toBe('python')
+    expect(fs.readFileSync(file, 'utf8')).toBe('mine')
   })
 })

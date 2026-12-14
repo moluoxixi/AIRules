@@ -76,12 +76,12 @@ describe("uninstall() integration", () => {
   });
 
   it("#3 init → uninstall → project is clean", async () => {
-    await init({ yes: true, claude: true, cursor: true, force: true });
+    await init({ yes: true, claude: true, codex: true, force: true });
 
     // Sanity: init wrote things.
     expect(fs.existsSync(path.join(tmpDir, ".moluoxixi"))).toBe(true);
     expect(fs.existsSync(path.join(tmpDir, ".claude"))).toBe(true);
-    expect(fs.existsSync(path.join(tmpDir, ".cursor"))).toBe(true);
+    expect(fs.existsSync(path.join(tmpDir, ".codex"))).toBe(true);
 
     const hashesBefore = loadHashes(tmpDir);
     expect(Object.keys(hashesBefore).length).toBeGreaterThan(0);
@@ -164,19 +164,19 @@ describe("uninstall() integration", () => {
   });
 
   it("#6 user-modified moluoxixi file is still deleted (manifest defines scope)", async () => {
-    await init({ yes: true, cursor: true, force: true });
+    await init({ yes: true, codex: true, force: true });
 
-    // Pick any manifest-tracked file under .cursor/ and overwrite it.
+    // Pick any manifest-tracked file under .codex/ and overwrite it.
     const hashesBefore = loadHashes(tmpDir);
-    const cursorTrackedPath = Object.keys(hashesBefore).find((p) =>
-      p.startsWith(".cursor/"),
+    const codexTrackedPath = Object.keys(hashesBefore).find((p) =>
+      p.startsWith(".codex/"),
     );
-    if (!cursorTrackedPath) {
+    if (!codexTrackedPath) {
       throw new Error(
-        "Test fixture: expected at least one .cursor/ entry in manifest",
+        "Test fixture: expected at least one .codex/ entry in manifest",
       );
     }
-    const abs = path.join(tmpDir, ...cursorTrackedPath.split("/"));
+    const abs = path.join(tmpDir, ...codexTrackedPath.split("/"));
     fs.writeFileSync(abs, "USER MODIFIED CONTENT\n");
 
     await uninstall({ yes: true });
@@ -201,44 +201,23 @@ describe("uninstall() integration", () => {
     expect(fs.existsSync(userHookDir)).toBe(true);
   });
 
-  it("#8a empty managed sub-dirs and root dir are pruned (kilo: no structured config)", async () => {
-    // Kilo has no hooks.json/settings.json/config.toml/package.json — every
-    // manifest file is opaque and gets deleted, so the entire .kilocode/
-    // tree should disappear, demonstrating both nested-subdir cleanup and
-    // empty-platform-root cleanup.
-    await init({ yes: true, kilo: true, force: true });
-
-    // Detect kilo's actual config dir from manifest entries.
-    const hashesBefore = loadHashes(tmpDir);
-    const kiloEntry = Object.keys(hashesBefore).find(
-      (p) => !p.startsWith(".moluoxixi/") && p !== "AGENTS.md",
-    );
-    if (!kiloEntry) throw new Error("test fixture: no kilo entries found");
-    const kiloRoot = kiloEntry.split("/")[0];
-    expect(fs.existsSync(path.join(tmpDir, kiloRoot))).toBe(true);
-
-    await uninstall({ yes: true });
-
-    // Empty platform root dir should be removed.
-    expect(fs.existsSync(path.join(tmpDir, kiloRoot))).toBe(false);
-  });
-
   it("#8b platform root dir survives only when scrubbing leaves residual structured content", async () => {
-    // Cursor's hooks.json template contains `{ version: 1, hooks: {...} }`.
-    // After moluoxixi hooks are stripped, `{ version: 1 }` remains — not fully
-    // empty per the scrubber, so the file (and therefore .cursor/) survive.
-    // This documents the boundary of the cleanup contract.
-    await init({ yes: true, cursor: true, force: true });
+    await init({ yes: true, codex: true, force: true });
+    const hooks = path.join(tmpDir, ".codex", "hooks.json");
+    const config = JSON.parse(fs.readFileSync(hooks, "utf8"));
+    fs.writeFileSync(hooks, JSON.stringify({ ...config, version: 1 }));
     await uninstall({ yes: true });
+    expect(JSON.parse(fs.readFileSync(hooks, "utf8")).version).toBe(1);
 
-    // Sub-directories under .cursor/ that became empty should be gone.
-    for (const sub of ["agents", "commands", "hooks", "skills"]) {
-      expect(fs.existsSync(path.join(tmpDir, ".cursor", sub))).toBe(false);
+    // Sub-directories under .codex/ that became empty should be gone.
+    for (const sub of ["agents", "commands", "hooks"]) {
+      expect(fs.existsSync(path.join(tmpDir, ".codex", sub)), sub).toBe(false);
     }
-    // hooks.json residual (version: 1) keeps .cursor/ alive.
-    if (fs.existsSync(path.join(tmpDir, ".cursor"))) {
-      const remaining = fs.readdirSync(path.join(tmpDir, ".cursor"));
-      expect(remaining).toEqual(["hooks.json"]);
+    // The untracked private skills directory belongs to the user.
+    expect(fs.readdirSync(path.join(tmpDir, ".codex", "skills"))).toEqual([]);
+    if (fs.existsSync(path.join(tmpDir, ".codex"))) {
+      const remaining = fs.readdirSync(path.join(tmpDir, ".codex"));
+      expect(remaining).toContain("hooks.json");
     }
   });
 

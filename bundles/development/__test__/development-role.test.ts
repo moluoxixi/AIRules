@@ -4,9 +4,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { parseDocument } from 'yaml'
-import { readInstalledMcpServers } from '../../../scripts/lib/install.js'
+import { installProjectFixture } from '../../../scripts/lib/__test__/fixtures/project.js'
 import { roleOverlayOrder } from '../../../scripts/lib/roles.js'
-import { rebuildVendorAssets } from '../../../scripts/lib/vendor-staging.js'
 import { loadVendorManifest } from '../../../scripts/lib/vendors.js'
 
 const roleRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -55,9 +54,7 @@ describe('shared development template', () => {
     else {
       expect(child.packages).toEqual([])
     }
-    expect(child.vendors[childVendorName]?.setup).toEqual(role === 'trellis'
-      ? [{ command: 'npm', args: ['install', '--global', '@mindfoldhq/trellis@latest'] }]
-      : undefined)
+    expect(child.vendors[childVendorName]?.setup).toBeUndefined()
   })
 
   it('stages shared development assets without the optional engineering workflow', async () => {
@@ -84,7 +81,7 @@ describe('shared development template', () => {
       fs.writeFileSync(path.join(skillRoot, 'SKILL.md'), `---\nname: ${path.basename(source)}\ndescription: fixture\n---\n`)
     }
 
-    const inventory = await rebuildVendorAssets({ homeDir, role: 'development', manifestPath })
+    const inventory = await installProjectFixture(homeDir, 'development')
 
     expect(inventory.skills).toEqual([
       'create-skill',
@@ -95,8 +92,8 @@ describe('shared development template', () => {
       'hindsight-memory',
       'spec-organization',
     ])
-    expect(fs.readFileSync(path.join(homeDir, 'roles', 'development', 'role.yaml'), 'utf8')).toBe(fs.readFileSync(manifestPath, 'utf8'))
-    expect(Object.keys(readInstalledMcpServers(homeDir, 'development') ?? {}).sort()).toEqual([
+    expect(fs.existsSync(path.join(inventory.project, '.airules/development.json'))).toBe(true)
+    expect(Object.keys(inventory.servers ?? {}).sort()).toEqual([
       'codegraph',
       'context7',
       'hindsight',

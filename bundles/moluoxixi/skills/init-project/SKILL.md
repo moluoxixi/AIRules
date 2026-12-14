@@ -5,9 +5,7 @@ description: Initialize or extend a project with the Moluoxixi workflow and AIRu
 
 # 初始化 Moluoxixi 项目
 
-使用角色自带的包装器完成初始化。包装器先运行已随 AIRules 角色安装的
-Moluoxixi CLI，再独立注入 AIRules 扩展；不要直接编辑或复制角色的
-`packages/`。
+使用角色自带的包装器完成初始化。首次运行时，包装器根据项目内配套源码构建 Moluoxixi CLI，完成初始化后再注入 AIRules 扩展。保留套装中的 `packages/` 源文件。
 
 ## 操作步骤
 
@@ -23,7 +21,7 @@ Moluoxixi CLI，再独立注入 AIRules 扩展；不要直接编辑或复制角�
    多个宿主使用逗号分隔，或重复传入 `--platform`。仅当用户明确要求全部
    宿主时使用 `--platform all`。
 4. 仅在用户明确授权覆盖受管文件时添加 `--force`。需要开发者标识时添加
-   `--developer <名称>`；其余 Moluoxixi 参数原样传递。
+   `--developer <名称>`；仅接受受支持的平台和初始化参数。
 5. 确认 `.moluoxixi/workflow.md`、目标宿主目录以及
    `.moluoxixi/knowledge/index.md` 已生成。报告扩展摘要中的 created、updated、
    preserved 和 conflicts；退出码 `2` 表示安全内容已安装，但冲突文件被保留。
@@ -68,9 +66,9 @@ Moluoxixi CLI，再独立注入 AIRules 扩展；不要直接编辑或复制角�
 
 用户只需把文档放进 `sources/`。Hook 只计算内容 diff 并注入索引与 pending
 清单；AI 通过 `moluoxixi-knowledge` Skill 整理 `library/` 和 `index.md`，遇到
-实质歧义再询问。没有可靠 Hook 的宿主使用项目 `AGENTS.md` 中的同等 fallback。
+实质歧义再询问。钩子不可用时遵循项目规则中的同等流程。
 
-初始化还会在受管 `AGENTS.md` 块中注入临时简体中文约定：新任务标题、
+初始化还会在所选宿主的受管规则块（`AGENTS.md` 或 `CLAUDE.md`）中注入临时简体中文约定：新任务标题、
 `task.json` 面向人的字段以及 `prd.md`、`design.md`、`implement.md` 默认使用
 简体中文；中文标题显式配套 ASCII slug。该约定位于独立的
 `AIRULES:MOLUOXIXI-ZH-COMPAT` 标记内，上游提供正式汉化后只删除这个内层块。
@@ -86,4 +84,4 @@ Moluoxixi CLI，再独立注入 AIRules 扩展；不要直接编辑或复制角�
 - 已存在或已修改的 spec/bootstrap task 只审计；自动治理只处理包装器可证明的
   本次首次初始化生成物。
 - 扩展安装失败时回滚扩展自己的全部写入；已完成的基线 CLI 初始化保持原状。
-- 命令不存在或执行失败时，报告错误并停止；不安装临时包作为回退。
+- 首次初始化会在项目的 `.airules/moluoxixi/runtime/` 安装 CLI。失败时报告错误并停止。

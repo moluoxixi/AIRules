@@ -19,16 +19,15 @@ MAX_FILES = 5000
 SKIP_DIRS = {
     ".git", ".hg", ".svn", "node_modules", ".pnpm-store", ".venv", "venv",
     "__pycache__", ".next", ".nuxt", ".output", "dist", "build", "coverage",
-    ".cache", ".turbo", ".qoder", ".airules",
+    ".cache", ".turbo", ".airules",
 }
 SKIP_LEGACY_DATA_DIRS = {"tasks", "logs", "history", "knowledge", "memory", "archive", "archives"}
 INSTRUCTION_NAMES = {
-    "agents.md", "claude.md", "gemini.md", "copilot-instructions.md",
-    "cursor_rules.md", ".cursorrules",
+    "agents.md", "claude.md",
 }
 TEXT_SUFFIXES = {".md", ".markdown", ".txt", ".yaml", ".yml", ".json", ".toml"}
 SKILL_ROOTS = (
-    ".agents/skills", ".codex/skills", ".claude/skills", ".github/skills",
+    ".agents/skills", ".codex/skills", ".claude/skills",
     ".trellis/skills", ".moluoxixi/skills",
 )
 AGENT_ROOTS = (
@@ -169,7 +168,7 @@ def collect_candidates(root, report):
             if previous is None or kind in ("hooks", "config", "workflow"):
                 candidates[key] = kind
 
-    for name in ("README.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", "copilot-instructions.md", "workflow.md"):
+    for name in ("README.md", "AGENTS.md", "CLAUDE.md", "workflow.md"):
         add(root / name, "instruction" if name != "workflow.md" else "workflow")
 
     add(root / ".codex/hooks.json", "hooks")
@@ -460,7 +459,8 @@ def add_finding(report, *, path, line=None, severity, status, category, evidence
 
 def bundled_guide(project, relpath, content, report):
     # The guide quotes legacy directives as examples. Still scan local edits.
-    if relpath != ".agents/skills/requirement-flow/references/workflow-conflicts.md":
+    if relpath not in (".agents/skills/requirement-flow/references/workflow-conflicts.md",
+                       ".claude/skills/requirement-flow/references/workflow-conflicts.md"):
         return False
     receipt = ".airules/lite-workflow.json"
     if not (project / receipt).is_file():

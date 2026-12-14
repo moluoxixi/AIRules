@@ -4,18 +4,32 @@
 
 AIRules distributes versioned capability bundles to AI hosts. A bundle combines the shared skills, commands, MCP servers, bundle CLI, project workflows, agents, hooks, and runtime assets it needs.
 
-The source directory is now `bundles/`, replacing `roles/`. Each entry is an installable capability bundle; the Agents inside it can have separate execution roles. For compatibility, `role.yaml`, `role_id`, `extends_roles`, `role-assets`, and existing CLI arguments keep their names. User-level caches remain at `~/.moluoxixi/roles/<name>`.
+## Project installation
 
-Existing users should first update the installer with `npm install --global moluoxixi-ai-rules@latest`, then install or sync using the current bundle name documented below. The new loader prefers `bundles/` and also reads the `roles/` layout from pinned older versions. Older installers do not understand the new source layout.
+**Codex and Claude Code** are the supported hosts. All seven bundles require an existing project directory. Only the AIRules installer needs a global installation. Use a matching remote distribution and check that `airules --help` lists `--project`.
 
-Choose the installation scope for your bundle.
+```bash
+airules install development --project . --host codex
+airules verify development --project . --host codex
+airules uninstall development --project . --host codex
+```
 
-- `airules install <role> --project <dir>` installs project bundles such as the LW 0.19.0 candidate into an existing project. The project directory is required.
+Use `--host claude` or `--host claude-code` for Claude Code. Installation defaults to both hosts. You can add the second host later. Select a single host when verifying or removing that installation. Uninstall without a host removes all installed projections for that bundle.
 
-- `airules install <role>` installs user-level assets. It checks out pinned vendors, composes capabilities, projects skills through `~/.agents/skills`, distributes commands for each host, merges host MCP configuration, and installs declared bundle CLI packages.
-- `init-project` installs project-level assets. It invokes the native bundle CLI to generate `.moluoxixi/` or `.trellis/`, then adds the AIRules knowledge and Simplified Chinese compatibility extensions.
+| Asset | Codex | Claude Code |
+| --- | --- | --- |
+| Skills | `.agents/skills/` | `.claude/skills/` |
+| Manual commands | `.agents/skills/<name>/` | `.claude/commands/` |
+| Agents | `.codex/agents/*.toml` | `.claude/agents/*.md` |
+| MCP | `.codex/config.toml` | `.mcp.json` |
+| Project instructions | `AGENTS.md` | `CLAUDE.md` |
+| Workflow hooks | `.codex/hooks.json` | `.claude/settings.json` |
 
-The AIRules installer handles user-level package setup, asset distribution, and managed skill/command/MCP verification, but it does not dispatch agents. The host arranges planning, execution, and collaboration using the selected capabilities; some bundles also provide project workflows.
+Bundle initialization adds project instructions and hooks as needed. The native Trellis and Moluoxixi initializers also generate a shared `AGENTS.md`. When you select Claude Code alone, AIRules writes its rules to `CLAUDE.md` and leaves `.codex/` untouched.
+
+Trust the project and approve MCP servers when prompted. Project settings describe connections. Services, dependencies and stored data have their own lifecycles. Review machine-specific paths before committing configuration.
+
+`.airules/<role>.json` tracks managed files and configuration digests. Reinstall to update. Conflicting names or local edits stop installation. Uninstall preserves shared assets, user settings and separately initialized project data, workflow files and runtime caches.
 
 ## `lite-workflow`
 
@@ -30,7 +44,7 @@ airules install lite-workflow --project . --host codex
 airules verify lite-workflow --project . --host codex
 ```
 
-The project owns 17 skills and the manual `lw-experience` entry under `.agents/skills/`, eight roles under `.codex/agents/`, and the file inventory at `.airules/lite-workflow.json`. Run `install` again to update. To remove only this copy, run `airules uninstall lite-workflow --project .`. Existing project records and user settings stay in place.
+LW shares 17 skills, eight roles and one manual command. Claude Code supports project skills, roles, the manual command and read-only inspection. Formal onboarding, approvals and independent review receipts still require a Codex desktop session.
 
 ### Features
 
@@ -52,8 +66,8 @@ For users who need to remember decisions across sessions, write skills, and orga
 
 ```bash
 npm install --global moluoxixi-ai-rules
-airules install general --host all
-airules verify general --host all
+airules install general --project . --host all
+airules verify general --project . --host all
 ```
 
 ### Features
@@ -92,8 +106,8 @@ The shared development template adds `coding`, `productivity`, and `frontend` to
 
 ```bash
 npm install --global moluoxixi-ai-rules
-airules install development --host all
-airules verify development --host all
+airules install development --project . --host all
+airules verify development --project . --host all
 ```
 
 ### Features
@@ -125,22 +139,12 @@ For users who want a complete AI development workflow with the native Moluoxixi 
 
 ```bash
 npm install --global moluoxixi-ai-rules
-airules install moluoxixi --host all
-airules verify moluoxixi --host all
+airules install moluoxixi --project . --host all
+airules verify moluoxixi --project . --host all
 ```
 
-The bundle install includes Moluoxixi core and its global CLI, exposed as both commands:
+The installer places the bundle's package sources in `.airules/moluoxixi.packages/`. The first invocation of `init-project` requires Node.js, npm and network access to build the project CLI in `.airules/moluoxixi/runtime/`.
 
-```bash
-moluoxixi --version
-ml --version
-```
-
-Install the CLI package directly only when you do not want the complete bundle or need to repair the CLI installation:
-
-```bash
-npm install --global @moluoxixi/airules-moluoxixi-cli
-```
 
 ### Features
 
@@ -148,12 +152,12 @@ npm install --global @moluoxixi/airules-moluoxixi-cli
 
 | Layer | Assets | Responsibility |
 | --- | --- | --- |
-| User-level bundle | Moluoxixi core, `moluoxixi`/`ml`, `init-project` | Native initialization, update, task, memory, workflow, and channel commands |
+| Project bundle | Moluoxixi core, `moluoxixi`/`ml`, `init-project` | Native initialization, update, task, memory, workflow, and channel commands |
 | Shared capabilities | Shared tools inherited from `development` | General skills, productivity skills, frontend skills, and MCP servers |
 | Native project | `.moluoxixi/workflow.md`, `tasks/`, `spec/`, `scripts/`, `agents/`, host configuration | Workflow state, task artifacts, project rules, and agent definitions |
 | AIRules project extension | `.moluoxixi/knowledge/`, knowledge runtime and hook, `moluoxixi-knowledge` | Source change detection and traceable project knowledge |
 
-`~/.agents/skills` is the canonical shared skill directory. Hosts that can discover it receive no duplicate private copy; AIRules creates managed projections for hosts that require one.
+The two hosts share project workflow and knowledge data. Skills, instructions and hook settings are generated per selected host.
 
 #### Skills
 
@@ -248,8 +252,8 @@ For users who want Matt Pocock's engineering and productivity methods together w
 
 ```bash
 npm install --global moluoxixi-ai-rules
-airules install matt --host all
-airules verify matt --host all
+airules install matt --project . --host all
+airules verify matt --project . --host all
 ```
 
 ### Features
@@ -320,12 +324,12 @@ For users who want the native [Trellis](https://github.com/mindfold-ai/Trellis) 
 
 ```bash
 npm install --global moluoxixi-ai-rules
-airules install trellis --host all
-airules verify trellis --host all
+airules install trellis --project . --host all
+airules verify trellis --project . --host all
 trellis --version
 ```
 
-The bundle install provides the Trellis CLI and user-level capabilities but does not modify a project. `init-project` creates project-local workflow assets.
+When invoked, `init-project` prepares the CLI in `.airules/trellis/runtime/` and adds native workflow files and project extensions.
 
 ### Local task dashboard
 
@@ -345,7 +349,7 @@ Existing projects need not re-run `trellis init` just to open the dashboard. Aft
 
 | Layer | Assets | Responsibility |
 | --- | --- | --- |
-| User-level bundle | Trellis CLI and `init-project` | Native `init/update/upgrade/uninstall/mem/workflow/platforms/channel` commands |
+| Project bundle | Trellis CLI and `init-project` | Native `init/update/upgrade/uninstall/mem/workflow/platforms/channel` commands |
 | Shared capabilities | Shared tools inherited from `development` | The same base skills and MCP servers as other development bundles |
 | Native project | `.trellis/workflow.md`, `tasks/`, `spec/`, `scripts/`, `agents/`, host configuration | Plan/Execute/Finish state, task artifacts, specs, and agent definitions |
 | AIRules project extension | `.trellis/knowledge/`, knowledge runtime and hook, `trellis-knowledge` | Source change detection and bidirectionally traceable knowledge |
@@ -428,7 +432,7 @@ Bundle source: [`bundles/trellis`](bundles/trellis).
 
 ### Install
 
-This experimental bundle supports Codex, Claude Code, and Cursor. Once the bundle is available from the remote distribution source, install it with `airules install memory-superpowers --host codex` and check it with `airules verify memory-superpowers --host codex`. It requires uv, Git, Python 3.12, and network access for the initial pinned dependency downloads. See the [bundle guide](bundles/memory-superpowers/README.md) for initialization commands and host options.
+Run `airules install memory-superpowers --project . --host codex` and `airules verify memory-superpowers --project . --host codex`. Use `--host claude` for Claude Code. Initialization requires uv, Git, Python 3.12 and network access. See the [setup guide](bundles/memory-superpowers/README.md).
 
 ### Features
 
@@ -440,61 +444,14 @@ Initialize each target project with `memory-superpowers` after installing the bu
 
 ## Shared distribution
 
-Shared skills, commands, MCP catalogs, and vendor declarations live together in `capabilities/<capability>/`, such as `capabilities/common/skills/`. Each capability is a data-only directory containing `capability.yaml`, its assets, and documentation. v2 bundles select shared capabilities in `provides.capabilities` and keep their own installation settings in `installation`. The runtime loader lives in `scripts/lib/capabilities.ts`, composes vendors in declaration order, merges compatible projections, deduplicates identical projections, and rejects source or target conflicts. See [capabilities/README.md](capabilities/README.md) for the layout and complete mapping.
+The [capability catalog](capabilities/README.md) owns reusable skills, commands and MCP definitions. Each `bundles/<role>/role.yaml` selects capabilities and declares its own entry points. Inheritance composes capabilities. The selected bundle determines the installation scope. The installer downloads the remote bundle and pinned vendor assets.
 
-v2 `extends_roles` combines shared capabilities from multiple parents before the child's own choices. Traversal follows declared parent order and visits each ancestor and capability once. Same-name skills and MCP servers deduplicate only when their sources and effective configurations agree; conflicts, missing parents, and cycles fail. Only `provides.capabilities` is inherited. Private assets, the bundle vendor, hosts, and CLI packages come from the selected bundle's `installation`. Staging is validated before setup and managed output is committed. External setup effects cannot be rolled back, and semantic overlap between differently named skills still requires human judgment. v1 and legacy modules retain single inheritance. See [bundle inheritance](capabilities/README.md#套装继承).
-
-Host directories, aliases, skill projection switches, command projection policies, and MCP formats are declared in [hosts/hosts.yaml](hosts/hosts.yaml). `scripts/lib/hosts.ts` loads and validates the declaration and resolves paths; declaration types live in `scripts/lib/types/`. Adding a host only requires a YAML entry. See [hosts/README.md](hosts/README.md) for fields and maintenance guidance.
-
-```mermaid
-flowchart TD
-  A["User runs airules install"] --> B["Compose bundles and capabilities"]
-  B --> C["Check out pinned vendors"]
-  C --> D["Stage, validate, and run setup"]
-  D --> S["Ordinary skills"]
-  D --> Q["vendor/commands"]
-  D --> M["MCP catalogs"]
-  S --> G["Shared ~/.agents/skills"]
-  G --> H["Host skill projection"]
-  Q --> N{"Native commands confirmed?"}
-  N -->|Yes| NC["Host commands"]
-  N -->|No| FS["Private host Skill"]
-  M --> MC["Merge host MCP configuration"]
-  H --> V["Verify managed assets"]
-  NC --> V
-  FS --> V
-  MC --> V
-```
-
-The managed shared layer reflects the currently installed bundle, so bundles are not fully isolated environments that accumulate forever. Existing user MCP entries win same-name conflicts. `airules verify` checks managed skills, commands, host links, and MCP server names, not project agents and hooks generated by an initializer; the native workflow checks those assets.
+The [host registry](hosts/README.md) limits accepted platform IDs. Adapters render skills, manual commands, agent definitions and MCP entries in each project's native format. Workflow initialization adds project instructions and hooks on request. Installing LW alone leaves project rules and settings intact.
 
 ### Commands
 
-A bundle's command sources default to `bundles/<role>/commands/`. In a v2 `role.yaml`, `installation.assets.commands` can select another path relative to the bundle. Use either a single file or a directory with supporting resources; the filename or directory name determines the command name:
+A manual command becomes `.claude/commands/<name>.md` in Claude Code and a manual-only `.agents/skills/<name>/SKILL.md` in Codex. Uninstall verifies all managed resources before removing them.
 
-```text
-bundles/example/commands/review.md
-bundles/example/commands/release/COMMAND.md
-bundles/example/commands/release/references/checklist.md
-```
-
-Names must be 1–64 characters long, using lowercase letters and digits with single hyphens as separators; they cannot start or end with a hyphen. If frontmatter includes `name`, it must match the path name. Same-name commands in different subdirectories conflict. `SKILL.md` is reserved for the generated fallback entry and must not be included in a source command package.
-
-A shared capability can declare this projection in `capability.yaml`, with `source_dir` relative to the capability directory:
-
-```yaml
-role_projections:
-  - kind: commands
-    source_dir: commands
-```
-
-Sources stage separately in `vendor/commands`. Claude, Cursor, OpenCode, Qoder, and TRAE CN receive native commands. Codex receives a Skill in `~/.codex/skills/<name>/`; other hosts receive a fallback in their private skills directory. Neither commands nor their fallback Skills enter shared `~/.agents/skills`. See the [host mapping](hosts/README.md#commands-投影) for all paths.
-
-Sources may include YAML frontmatter. AIRules adds a default `description` when it is missing or contains only whitespace and preserves an existing nonblank description. A fallback `SKILL.md` takes its name from the source path and sets `disable-model-invocation: true` and `user-invocable: true`. Its `agents/openai.yaml` also sets `policy.allow_implicit_invocation: false`. That policy belongs to Codex; other hosts may ignore it. Claude native commands also receive `disable-model-invocation: true`. Hosts whose invocation restrictions remain unverified produce a warning: writing these fields does not establish that the host prevents implicit invocation. Ordinary skills retain their existing invocation policy.
-
-In the command body, use `{{COMMAND_DIR}}` for bundled resources, for example `{{COMMAND_DIR}}/references/checklist.md`. Installation replaces it with `<host-home>/.airules-command-assets/<name>` for a native command or the Skill's own directory for a fallback. `$ARGUMENTS` remains unchanged; expansion depends on the host and is not guaranteed for fallback Skills.
-
-Sync only updates or removes command files generated by AIRules that have not been modified. It preserves conflicting unmanaged files and user edits and reports an error. `verify` checks generated files and resources; it does not execute a command or establish successful invocation in a host conversation.
 
 ## Development
 

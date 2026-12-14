@@ -28,7 +28,7 @@ uvx --from hindsight-api==0.10.2 hindsight-local-mcp
 
 云模型使用 `HINDSIGHT_API_LLM_API_KEY` 和对应 provider/model 配置。首次启动会下载运行依赖和本地 embedding 模型，默认嵌入式数据库保存在 `~/.pg0/hindsight-mcp/`，重启后保留数据。AIRules 安装时写入连接配置，服务由部署环境启动和维护。
 
-默认 `/mcp/` 为多 bank 模式，工具调用通过 `bank_id` 指定项目。单 bank 可使用 `/mcp/<bank-id>/`；团队共享可连接已部署服务。通过宿主中的同名 `hindsight` 配置覆盖 `url`，AIRules 会保留用户配置；Codex 使用 `[mcp_servers.hindsight]` 的 `url`，OpenCode 使用 `type: "remote"`。
+Codex 项目使用 `.codex/config.toml`，Claude Code 项目使用 `.mcp.json`。两端可连接同一 HTTP 服务，使用 `bank_id` 区分项目。
 
 连接后验证 `retain`、`recall` 和 `reflect` 是否可用，再保存一条测试事实，在新会话中检索它。完整运行参数见 [官方 Local MCP 文档](https://hindsight.vectorize.io/docs/integrations/local-mcp)。
 

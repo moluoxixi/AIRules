@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { findHostConfig } from '../hosts.js'
 import { cleanupLegacyHostSkillLinks, ensureGlobalSkillLink, ensureInstallRoot, getDefaultInstallPaths, preflightInstallProjections, projectHostById, projectSkillsToHost, projectToHost, rebuildVendorSkillLinks } from '../install.js'
 import { syncToHosts, verifyHosts } from '../tool.js'
 import * as verification from '../verify.js'
@@ -16,7 +17,10 @@ vi.mock(import('../vendor-sync.js'), async original => ({
 const temporary: string[] = []
 const type = process.platform === 'win32' ? 'junction' : 'dir'
 
+// Exercise the general Skill fallback independently of the native adapter.
+const nativeCommands = findHostConfig('claude')!.commands
 afterEach(() => {
+  findHostConfig('claude')!.commands = nativeCommands
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
   for (const directory of temporary.splice(0))
@@ -151,6 +155,8 @@ it('migrates a legacy projection, retires both owned hops and keeps an unrelated
 })
 
 function stagedFixture(host = 'codex') {
+  if (host === 'claude' || host === 'all')
+    delete findHostConfig('claude')!.commands
   const f = fixture()
   const repoRoot = path.join(f.root, 'repo')
   const home = f.paths.moluoHome
@@ -159,7 +165,7 @@ function stagedFixture(host = 'codex') {
 role_id: demo
 provides: { capabilities: [] }
 installation:
-  hosts: [${host === 'all' ? 'codex, qoderwork' : host}]
+  hosts: [${host === 'all' ? 'codex, claude' : host}]
   role_vendor:
     name: example
     source: https://example.invalid/demo.git
@@ -167,20 +173,20 @@ installation:
 `
   write(path.join(repoRoot, 'bundles', 'demo', 'role.yaml'), contract)
   write(path.join(role, 'role.yaml'), contract)
-  fs.mkdirSync(path.join(f.userHome, host === 'all' ? '.qoderwork' : `.${host}`), { recursive: true })
+  fs.mkdirSync(path.join(f.userHome, host === 'all' ? '.claude' : `.${host}`), { recursive: true })
   const options = { userHome: f.userHome, repoRoot, home, host, role: 'demo', skipVendors: true, verify: true }
   return { ...f, role, home, options }
 }
 
 it.each(['shared', 'private', 'command', 'dangling-command'] as const)('leaves the installed version intact on a staged %s conflict, then upgrades and reinstalls', async (kind) => {
-  const { options, role, shared, privateSkills, userHome, home } = stagedFixture(kind === 'private' ? 'qoderwork' : 'codex')
+  const { options, role, shared, privateSkills, userHome, home } = stagedFixture(kind === 'private' ? 'claude' : 'codex')
   options.skipVendors = kind !== 'shared'
   const oldSkill = path.join(role, 'skills', 'old')
   const oldEntry = path.join(shared, 'old', 'SKILL.md')
   const installedEntry = path.join(home, 'roles', 'demo', 'skills', 'old', 'SKILL.md')
   write(path.join(oldSkill, 'SKILL.md'), 'v1')
   await syncToHosts(options)
-  const privateRoot = path.join(userHome, '.qoderwork', 'skills')
+  const privateRoot = path.join(userHome, '.claude', 'skills')
   const command = kind === 'command' || kind === 'dangling-command'
   const target = path.join(kind === 'command' ? privateSkills : kind === 'private' ? privateRoot : shared, 'review')
   const dangling = kind === 'dangling-command'
@@ -210,10 +216,10 @@ it.each(['shared', 'private', 'command', 'dangling-command'] as const)('leaves t
 })
 
 it('upgrades ordinary skills into fallback commands and back without adopting personal files', async () => {
-  const { role, userHome, options } = stagedFixture('qoderwork')
+  const { role, userHome, options } = stagedFixture('claude')
   const skill = path.join(role, 'skills', 'review')
   const command = path.join(role, 'commands', 'review.md')
-  const target = path.join(userHome, '.qoderwork', 'skills', 'review')
+  const target = path.join(userHome, '.claude', 'skills', 'review')
   write(path.join(skill, 'SKILL.md'), 'v1')
   await syncToHosts(options)
   fs.rmSync(skill, { recursive: true })
@@ -321,11 +327,11 @@ function rejectOneRename(target: string) {
 }
 
 it('restores both old skill hops after an interrupted command migration and supports an unchanged retry', async () => {
-  const { role, userHome, shared, options, home } = stagedFixture('qoderwork')
+  const { role, userHome, shared, options, home } = stagedFixture('claude')
   const skill = path.join(role, 'skills', 'review')
-  const target = path.join(userHome, '.qoderwork', 'skills', 'review')
+  const target = path.join(userHome, '.claude', 'skills', 'review')
   const canonical = path.join(shared, 'review')
-  const dangling = path.join(userHome, '.qoderwork', 'skills', 'personal')
+  const dangling = path.join(userHome, '.claude', 'skills', 'personal')
   const unrelated = link(path.join(shared, 'personal'), dangling)
   write(path.join(skill, 'SKILL.md'), 'v1')
   await syncToHosts(options)
@@ -339,7 +345,7 @@ it('restores both old skill hops after an interrupted command migration and supp
   expect(fs.readFileSync(path.join(target, 'SKILL.md'), 'utf8')).toBe('v1')
   expect(fs.readFileSync(path.join(home, 'roles', 'demo', 'skills', 'review', 'SKILL.md'), 'utf8')).toBe('v1')
   await syncToHosts(options)
-  expect(await verifyHosts(options)).toEqual(['qoderwork'])
+  expect(await verifyHosts(options)).toEqual(['claude'])
   expect(fs.readFileSync(path.join(target, 'SKILL.md'), 'utf8')).toContain('command v2')
   expect(fs.readlinkSync(dangling)).toBe(unrelated)
 })
@@ -394,7 +400,7 @@ it.each(['default', 'configured'])('restores the installed role, shared entries 
 it.each(['global', 'last host'])('rolls back a %s verification failure, including previously projected hosts and command state', async (stage) => {
   const { role, userHome, shared, home, options, privateSkills } = stagedFixture('all')
   const old = path.join(role, 'skills', 'old')
-  const second = path.join(userHome, '.qoderwork', 'skills')
+  const second = path.join(userHome, '.claude', 'skills')
   write(path.join(old, 'SKILL.md'), 'old v1')
   write(path.join(role, 'commands', 'keep.md'), 'command v1')
   await syncToHosts(options)
@@ -411,7 +417,7 @@ it.each(['global', 'last host'])('rolls back a %s verification failure, includin
   const failure = stage === 'global'
     ? vi.spyOn(verification, 'verifyGlobalAgentSkills').mockResolvedValueOnce(false)
     : vi.spyOn(verification, 'verifyHostStatus').mockImplementation((...args) => {
-        if (args[0] !== 'qoderwork')
+        if (args[0] !== 'codex')
           return originalVerify(...args)
         expect(fs.readFileSync(path.join(privateSkills, 'keep', 'SKILL.md'), 'utf8')).toContain('command v2')
         return 'failed'
@@ -425,7 +431,7 @@ it.each(['global', 'last host'])('rolls back a %s verification failure, includin
   }
   expect(fs.statSync(personal).ino).toBe(original)
   await syncToHosts(options)
-  expect(await verifyHosts(options)).toEqual(['codex', 'qoderwork'])
+  expect(await verifyHosts(options)).toEqual(['claude', 'codex'])
   expect(fs.readFileSync(personal, 'utf8')).toBe('mine')
 })
 
@@ -574,8 +580,8 @@ it('still migrates an existing private link backed by a managed shared skill', a
 })
 
 it('rejects a private dangling link to an absent same-name canonical entry during a command install', async () => {
-  const { role, options, shared, userHome } = stagedFixture('qoderwork')
-  const target = path.join(userHome, '.qoderwork', 'skills', 'review')
+  const { role, options, shared, userHome } = stagedFixture('claude')
+  const target = path.join(userHome, '.claude', 'skills', 'review')
   const before = link(path.join(shared, 'review'), target)
   write(path.join(role, 'commands', 'review.md'), 'command')
   await expect(syncToHosts(options)).rejects.toThrow(/symlink/u)
@@ -584,8 +590,8 @@ it('rejects a private dangling link to an absent same-name canonical entry durin
 })
 
 it('restores a fallback command and policy when the replacing skill fails verification', async () => {
-  const { role, userHome, options, shared } = stagedFixture('qoderwork')
-  const target = path.join(userHome, '.qoderwork', 'skills', 'review')
+  const { role, userHome, options, shared } = stagedFixture('claude')
+  const target = path.join(userHome, '.claude', 'skills', 'review')
   const source = write(path.join(role, 'commands', 'review.md'), 'original command')
   await syncToHosts(options)
   const files = [path.join(target, 'SKILL.md'), path.join(target, 'agents', 'openai.yaml')]
@@ -600,5 +606,5 @@ it('restores a fallback command and policy when the replacing skill fails verifi
   expect(fs.lstatSync(path.join(shared, 'review'), { throwIfNoEntry: false })).toBeUndefined()
   await syncToHosts(options)
   expect(fs.lstatSync(target).isSymbolicLink()).toBe(true)
-  expect(await verifyHosts(options)).toEqual(['qoderwork'])
+  expect(await verifyHosts(options)).toEqual(['claude'])
 })

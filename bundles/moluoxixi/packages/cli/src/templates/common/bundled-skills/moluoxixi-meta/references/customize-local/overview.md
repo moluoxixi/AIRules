@@ -17,7 +17,7 @@ This directory is for local AI working in a user project where Moluoxixi was ins
 
 ## General Operation Order
 
-1. **Confirm platform and directories**: inspect which directories exist, such as `.claude/`, `.codex/`, `.cursor/`, `.zcode/`.
+1. Inspect the project for Claude Code and Codex directories and confirm the selected platform.
 2. **Confirm the current active task**: run `python3 ./.moluoxixi/scripts/task.py current --source`.
 3. **Read the local source of truth**: prefer `.moluoxixi/workflow.md`, `.moluoxixi/config.yaml`, and relevant platform files.
 4. **Modify narrowly**: edit only files related to the user's request.
@@ -32,7 +32,6 @@ This directory is for local AI working in a user project where Moluoxixi was ins
 | Task material | `.moluoxixi/tasks/<task>/` |
 | Project specs | `.moluoxixi/spec/` |
 | Runtime scripts | `.moluoxixi/scripts/` |
-| Platform integration | `.claude/`, `.codex/`, `.cursor/`, `.opencode/`, `.zcode/`, and similar directories |
 | Shared skill | `.agents/skills/` |
 
 ## Things Not To Do By Default

@@ -11,6 +11,7 @@ provides:
     - productivity
     - frontend
 installation:
+  project: {agents: [], commands: []}
   hosts: all
   role_vendor:
     name: development-role
