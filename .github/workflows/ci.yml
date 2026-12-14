@@ -103,8 +103,14 @@ jobs:
           pnpm run verify:packed-airules
 
       - name: Test native install paths
+        # Match the compatibility jobs so Python and Node see the same temp
+        # path on Windows. Run the Git-heavy suites one file at a time.
+        env:
+          TMPDIR: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: >-
-          pnpm exec vitest run
+          pnpm exec vitest run --maxWorkers=1
           scripts/lib/__test__/hosts.test.ts
           scripts/lib/__test__/canonical-path.test.ts
           scripts/lib/__test__/roles.test.ts
