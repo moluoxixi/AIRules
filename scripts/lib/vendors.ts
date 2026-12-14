@@ -308,7 +308,14 @@ export async function loadVendorManifest(manifestPath: string): Promise<VendorMa
   const packages = normalizeRolePackages(isV2 ? roleContract.packages : roleContract?.packages ?? module.packages ?? module.default?.packages, manifestPath)
   const files = roleContract && requiredSkillFiles(roleContract)
   const optionalSetup = roleContract && optionalSetupScripts(roleContract, files)
+  const project = roleContract?.project
+  if (project && (hosts?.length !== 1 || hosts[0] !== 'codex' || packages.length || optionalSetup
+    || !files || !Object.keys(files).length || Object.values(vendors).some(vendor => vendor.setup?.length
+      || vendor.links.some(link => link.kind === 'mcp-file' || link.setup?.length)))) {
+    throw new Error('Project installs require Codex and declared skills, without package, MCP or setup actions')
+  }
   return {
+    ...(project ? { project } : {}),
     ...(hosts === undefined ? {} : { hosts }),
     ...(files === undefined ? {} : { requiredSkillFiles: files }),
     ...(optionalSetup === undefined ? {} : { optionalSetup }),

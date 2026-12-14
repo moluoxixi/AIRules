@@ -159,6 +159,41 @@ class PonytailTest(unittest.TestCase):
             code = ponytail.main([operation, *home, "--cwd", str(self.project), *options])
         return code, json.loads(output.getvalue())
 
+    def test_project_copy_never_installs_or_caches_a_plugin(self):
+        before = self.config.read_bytes()
+        with patch.object(ponytail, "PROJECT_INSTALL", True):
+            code, report = self.cli("setup")
+            self.assertEqual(code, 1, report)
+            self.assertIn("项目安装", report["problems"][0])
+            self.assertFalse(self.commands)
+            self.plugin_installed = False
+            for args in (("auto",), ("doctor", "--lw"), ("use", "--skill", "ponytail")):
+                code, report = self.cli(*args)
+                self.assertEqual(code, 1, report)
+                self.assertEqual(report["enhancement"], "unavailable")
+                self.assertNotIn("text", report["skill"])
+            self.assertFalse(self.resource.parent.exists())
+            self.download.assert_not_called()
+            self.assertEqual(self.config.read_bytes(), before)
+            self.assertTrue(all(cmd[:3] == ["codex", "plugin", "list"] for cmd, _ in self.commands))
+
+    def test_project_copy_only_reads_existing_plugin_and_respects_disablement(self):
+        with patch.object(ponytail, "PROJECT_INSTALL", True):
+            self.resource.parent.mkdir()
+            backup = self.resource.with_name("ponytail-previous.json")
+            backup.write_text("do not touch", encoding="utf-8")
+            for args in (("auto",), ("use", "--skill", "ponytail")):
+                code, report = self.cli(*args)
+                self.assertEqual(code, 0, report)
+                self.assertEqual(report["resource"]["kind"], "native")
+            self.plugin["enabled"] = False
+            code, report = self.cli("use", "--skill", "ponytail")
+            self.assertEqual(code, 0, report)
+            self.assertEqual(report["enhancement"], "disabled")
+            self.assertNotIn("text", report["skill"])
+            self.assertEqual(backup.read_text(encoding="utf-8"), "do not touch")
+            self.assertTrue(all(cmd[:3] == ["codex", "plugin", "list"] for cmd, _ in self.commands))
+
     def test_unavailable_native_command_keeps_a_json_diagnostic_on_limited_console(self):
         cwd = self.root / "Café"
         cwd.mkdir()
@@ -486,13 +521,38 @@ class PonytailTest(unittest.TestCase):
             self.assertNotIn("name:", skill["text"])
             self.assertEqual(report["hook_injection"], "not_observed")
 
+    def test_verified_same_version_snapshot_does_not_upgrade_or_grant_hook_trust(self):
+        alternate = "5cc61361772831d090f2f4c37129580d3be692ff"
+        release = self.source["RELEASES"][alternate]
+        pinned = self.source["RELEASES"][self.current]
+        self.assertEqual(release[0], pinned[0])
+        self.assertNotEqual(release[1], pinned[1])
+        target = self.cache / "hooks/ponytail-band-import.js"
+        target.write_bytes(b"alternate official snapshot\n")
+        files = {name: (self.cache / name).read_bytes().decode() for name in self.source["NATIVE_FILES"]}
+        self.source["RELEASES"][alternate] = (release[0], self.source["digest"](files), pinned[2])
+        self.metadata["data"][0]["hooks"][0].update(trustStatus="modified")
+        for args in (("doctor", "--lw"), ("auto",), ("use", "--skill", "ponytail")):
+            code, report = self.cli(*args)
+            self.assertEqual(code, 0, report)
+            self.assertEqual(report["plugin"]["verified_commit"], alternate)
+            self.assertEqual(report["hooks"]["status"], "review_required")
+            self.assertTrue(report["warnings"])
+            self.assertEqual(report["hook_injection"], "not_observed")
+        self.assertFalse(any("upgrade" in command for command, _ in self.commands))
+        self.download.assert_not_called()
+        target.write_bytes(b"unrecognized change\n")
+        code, report = self.cli("use", "--skill", "ponytail")
+        self.assertEqual(code, 1)
+        self.assertNotIn("text", report["skill"])
+
     def test_private_download_integrity_interruption_and_recovery(self):
         self.plugin_installed = False
         self.download.side_effect = OSError("offline")
         for args in (("auto",), ("doctor", "--lw"), ("use", "--skill", "ponytail")):
             code, report = self.cli(*args)
             self.assertEqual(code, 1)
-            self.assertIn("airules install", report["next_step"])
+            self.assertIn("ponytail.py doctor --lw", report["next_step"])
             self.assertNotIn("text", report["skill"])
         self.assertFalse(self.resource.exists())
         self.download.side_effect = None
@@ -548,6 +608,15 @@ class PonytailTest(unittest.TestCase):
             code, report = self.cli("auto")
         self.assertEqual(previous.exists(), failure == "snapshot")
         return code, report
+
+    def test_project_copy_will_not_upgrade_a_verified_previous_version(self):
+        with patch.object(ponytail, "PROJECT_INSTALL", True):
+            code, report = self.native_upgrade("snapshot")
+            self.assertEqual(code, 1)
+            self.assertEqual(report["resource"]["kind"], "native")
+            self.assertFalse(self.resource.parent.exists())
+            self.assertEqual(self.plugin["version"], "5.3.3")
+            self.assertTrue(all(cmd[:3] == ["codex", "plugin", "list"] for cmd, _ in self.commands))
 
     def test_native_upgrade_stops_before_replacement_if_snapshot_cannot_be_saved(self):
         with patch.object(os, "replace", side_effect=OSError("snapshot interrupted")):

@@ -1,6 +1,7 @@
 import contextlib
 import importlib.util
 import io
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -42,6 +43,18 @@ class WorkflowConflictScannerTest(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_only_the_unchanged_project_guide_is_skipped(self):
+        name = ".agents/skills/requirement-flow/references/workflow-conflicts.md"
+        guide = write(self.project, name, "必须用 Trellis task start 开始新任务。")
+        write(self.project, ".airules/lite-workflow.json", json.dumps({
+            "format": 1, "role": "lite-workflow", "files": {name: sha256(guide.read_bytes()).hexdigest()},
+        }))
+        self.assertEqual(workflow_conflicts.scan_project(self.project)["findings"], [])
+        write(self.project, name, "必须用 Trellis task start 开始每次开发。")
+        write(self.project, "AGENTS.md", "必须用 Trellis task start 开始新任务。")
+        found = workflow_conflicts.scan_project(self.project)["findings"]
+        self.assertEqual({item["path"] for item in found}, {"AGENTS.md", name})
 
     def test_limited_console_encoding_keeps_findings_and_exit_status(self):
         project = self.project / "Café"

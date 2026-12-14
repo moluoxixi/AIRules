@@ -1,0 +1,11 @@
+schema_version: 1
+capability_id: task-framing
+description: Optional problem framing and task refinement from pstack.
+vendors:
+  - name: cursor-plugins
+    source: https://github.com/cursor/plugins.git
+    revision: 0a7e681e52d45436846fd182ca728e7d5b5f7435
+    projections:
+      - kind: skills
+        source_base_dir: pstack/skills
+        skills: [reframe, sharpen]

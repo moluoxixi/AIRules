@@ -129,16 +129,7 @@ function resources(source: CommandSource): Map<string, OutputFile> {
   return files
 }
 
-function createPlan(config: HostConfig, moluoHome: string, userHome: string, vendorRoot = path.join(moluoHome, 'vendor')): CommandPlan {
-  const resolved = resolveHostPaths(config, userHome)
-  assertProjectionDirectory(resolved.hostHome)
-  const hostHome = canonicalPath(resolved.hostHome)
-  const projection: CommandProjection = resolved.commands ?? {
-    format: 'skill',
-    relDir: resolved.skillsDirName,
-    invocationPolicy: 'unverified',
-  }
-  const sources = discoverCommandSources(path.join(vendorRoot, 'commands'))
+export function renderCommandFiles(hostHome: string, projection: CommandProjection, sources: CommandSource[]) {
   const files = new Map<string, OutputFile>()
   const names = new Set<string>()
   const packageRoots = new Set<string>()
@@ -187,6 +178,20 @@ function createPlan(config: HostConfig, moluoHome: string, userHome: string, ven
     for (const [relative, file] of data)
       add(path.posix.join(resourceRoot, relative), file)
   }
+  return { files, packageRoots }
+}
+
+function createPlan(config: HostConfig, moluoHome: string, userHome: string, vendorRoot = path.join(moluoHome, 'vendor')): CommandPlan {
+  const resolved = resolveHostPaths(config, userHome)
+  assertProjectionDirectory(resolved.hostHome)
+  const hostHome = canonicalPath(resolved.hostHome)
+  const projection: CommandProjection = resolved.commands ?? {
+    format: 'skill',
+    relDir: resolved.skillsDirName,
+    invocationPolicy: 'unverified',
+  }
+  const sources = discoverCommandSources(path.join(vendorRoot, 'commands'))
+  const { files, packageRoots } = renderCommandFiles(hostHome, projection, sources)
   const stateRelative = `state/command-projections/${config.id}-${hash(hostHome).slice(0, 16)}.json`
   return {
     hostHome,

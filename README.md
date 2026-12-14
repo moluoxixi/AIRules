@@ -4,11 +4,13 @@
 
 AIRules 为 AI 宿主分发带版本的能力套装。一个 bundle 按需组合共享 skills、commands、MCP servers、套装 CLI、项目工作流、agents、hooks 和运行时资产。
 
-源码目录由 `roles/` 更名为 `bundles/`：这里的一项是一套可安装的能力套装，内部 Agent 再按职责分工。为兼容现有清单和工具，`role.yaml`、`role_id`、`extends_roles`、`role-assets` 及 CLI 参数继续使用原名称；已安装缓存仍位于 `~/.moluoxixi/roles/<name>`。
+源码目录由 `roles/` 更名为 `bundles/`：这里的一项是一套可安装的能力套装，内部 Agent 再按职责分工。为兼容现有清单和工具，`role.yaml`、`role_id`、`extends_roles`、`role-assets` 及 CLI 参数继续使用原名称；用户级套装的缓存仍位于 `~/.moluoxixi/roles/<name>`。
 
 已有安装请先运行 `npm install --global moluoxixi-ai-rules@latest` 更新安装器，再按下文对应套装的当前名称执行安装或同步命令。新版优先读取 `bundles/`，同时兼容固定旧版本中的 `roles/`；旧安装器无法识别新的源码布局。
 
-先区分两个安装层级：
+按套装选择安装范围。
+
+- `airules install <role> --project <dir>` 将项目级套装安装在指定的已有项目内。LW 0.19.0 候选版必须指定项目目录。
 
 - `airules install <role>` 安装用户级资产：拉取固定版本的 vendor、组合 capabilities、把 skills 投影到 `~/.agents/skills`、按宿主分发 commands、合并宿主 MCP 配置，并安装套装声明的 CLI package。
 - `init-project` 安装项目级资产：调用套装原生 CLI，在当前仓库生成 `.moluoxixi/` 或 `.trellis/`，再补装 AIRules 的知识库和中文兼容扩展。
@@ -21,20 +23,20 @@ AIRules 安装器负责用户级 package setup、资产分发和受管 skills/co
 
 ### 安装
 
+LW 0.19.0 是本地候选版。等安装器和远程套装都支持项目安装后，先确认 `airules --help` 列出 `--project`，再在目标项目根目录运行以下命令。旧版安装器可能把 LW 装到用户目录。
+
 ```bash
-npm install --global moluoxixi-ai-rules@latest
-airules install lite-workflow --host codex
-airules verify lite-workflow --host codex
-python3 -B ~/.agents/skills/requirement-flow/scripts/ponytail.py doctor --lw
+airules install lite-workflow --project . --host codex
+airules verify lite-workflow --project . --host codex
 ```
 
-安装命令获取已发布的安装器和分发源。0.18.0 的本地候选与远端版本需分开核对。旧套装 ID `requirement-flow` 已停用，原有两个技能名称和项目资料路径保留。
+项目的 `.agents/skills/` 包含 17 个技能和手动入口 `lw-experience`，`.codex/agents/` 包含 8 个角色，`.airules/lite-workflow.json` 记录安装文件。再次运行安装命令即可更新。要移除当前副本，运行 `airules uninstall lite-workflow --project .`。项目资料和用户配置都会保留。
 
 ### 功能
 
 地图展示项目、需求、功能、实现和任务五个视角。点进一条需求，可以分开看状态机、前后端逻辑闭环和各端的实测记录。两项审核中有一项未通过，就暂停相关开发。
 
-当前候选在安装时检查官方 Ponytail，根据现有设置取用，允许关闭。前端、后端和界面检查按需调用。只有明确接入时才核对工作根和项目配置。用 `lw-experience` 显式提炼选定任务的经验。
+研发时可按需读取已安装且核验通过的官方 Ponytail，保留用户的禁用选择。LW 不安装或升级插件。前端、后端和界面检查按需调用。只有明确接入时才核对工作根和项目配置。用 `lw-experience` 显式提炼选定任务的经验。
 
 ### 用法
 

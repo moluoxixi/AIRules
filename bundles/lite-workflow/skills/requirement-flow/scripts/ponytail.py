@@ -12,6 +12,7 @@ import sys
 
 sys.dont_write_bytecode = True
 SCRIPTS = Path(__file__).resolve().parent
+PROJECT_INSTALL = SCRIPTS.parents[2].name == ".agents" and SCRIPTS.parents[1].name == "skills"
 console = run_path(str(SCRIPTS / "cli_output.py"))
 source = run_path(str(SCRIPTS / "ponytail_source.py"))
 rpc = run_path(str(SCRIPTS / "codex_host.py"))["rpc"]
@@ -20,7 +21,7 @@ PLUGIN_ID = "ponytail@ponytail"
 OFFICIAL_REPOSITORY = "https://github.com/DietrichGebert/ponytail"
 NATIVE_EVENTS = ("sessionStart", "userPromptSubmit", "subagentStart")
 MODES = ("off", "lite", "full", "ultra")
-RETRY = "检查官方来源和网络后，重试 airules install lite-workflow --host codex，再运行 ponytail.py doctor --lw。基础研发和查阅仍可用。"
+RETRY = "检查现有官方插件后，运行 ponytail.py doctor --lw。基础研发和查阅仍可用。"
 
 
 def require(condition, message):
@@ -135,7 +136,7 @@ def native_release(environment, timeout):
     # The official marketplace follows main. Never ask Codex to replace a working
     # plugin with an unknown revision or a different marketplace's snapshot.
     head = native(["git", "ls-remote", "--exit-code", OFFICIAL_REPOSITORY + ".git", "refs/heads/main"], environment, timeout)
-    require(head.strip() == source["CURRENT"] + "\trefs/heads/main",
+    require(head.strip() in {commit + "\trefs/heads/main" for commit in source["CURRENT_NATIVE"]},
             "Official Ponytail main has changed. Keep the existing version and update LW's verified release list.")
 
 
@@ -162,12 +163,12 @@ def lw(report, args, cwd, home, environment, plugin):
         return report
     # A pending snapshot survives a killed upgrade and is separate from private installs.
     backup = home / "lite-workflow" / "ponytail-previous.json"
-    retained = source["cached_bundle"](backup)
+    retained = None if PROJECT_INSTALL else source["cached_bundle"](backup)
     use_backup = retained is not None and args.operation != "auto"
     if plugin or use_backup:
         if use_backup:
             commit, skills = retained["commit"], retained["skills"]
-            require(commit != source["CURRENT"], "Invalid previous Ponytail release")
+            require(commit not in source["CURRENT_NATIVE"], "Invalid previous Ponytail release")
         else:
             commit, skills, _ = verified_plugin(report, home, plugin)
         for attempt in range(2):
@@ -178,7 +179,7 @@ def lw(report, args, cwd, home, environment, plugin):
             if use_backup:
                 break
             require(not hooks["errors"] and not hooks["missing_events"], "Native Ponytail lifecycle events are missing or invalid")
-            if commit == source["CURRENT"] or args.operation != "auto" or attempt:
+            if PROJECT_INSTALL or commit in source["CURRENT_NATIVE"] or args.operation != "auto" or attempt:
                 break
             require(market is not None, "Cannot verify the configured Ponytail marketplace for upgrade")
             native_release(environment, args.timeout)
@@ -194,13 +195,14 @@ def lw(report, args, cwd, home, environment, plugin):
                               else {"kind": "native", "path": report["plugin"]["root"]})
     else:
         require(setting is None, "Codex lists Ponytail settings but no verifiable plugin. Check the native installation.")
+        require(not PROJECT_INSTALL, "本机没有可核验的 Ponytail 插件。LW 项目安装不会添加插件或用户缓存。")
         path, commit, skills = source["private_resource"](home, args.operation == "auto", args.timeout)
         report["resource"] = {"kind": "private", "path": str(path)}
         report["hooks"] = {"status": "not_registered"}
     report["resource"].update(version=source["RELEASES"][commit][0], commit=commit)
-    if commit != source["CURRENT"]:
+    if commit not in source["CURRENT_NATIVE"]:
         require(args.operation == "use", "Verified previous Ponytail version retained. Upgrade pending.")
-        report["warnings"].append("正在使用已核验的上一版。请重装 LW 完成升级。")
+        report["warnings"].append("正在使用已核验的上一版，保留现有插件。")
     elif retained and args.operation == "auto":
         backup.unlink()
         report.pop("fallback", None)
@@ -216,6 +218,9 @@ def lw(report, args, cwd, home, environment, plugin):
 
 
 def inspect(args):
+    if PROJECT_INSTALL:
+        require(args.operation != "setup", "LW 项目安装不支持修改用户级 Ponytail 插件或共享设置")
+        args.lw = True
     environment = dict(os.environ)
     host = environment.get("AIRULES_HOST_HOME") if args.operation == "auto" else None
     codex_home = Path(args.codex_home or host or environment.get("CODEX_HOME") or Path.home() / ".codex").expanduser().resolve()

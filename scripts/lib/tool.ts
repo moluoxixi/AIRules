@@ -12,6 +12,7 @@ import {
   projectHostById,
   runSkillSetupCommands,
 } from './install.js'
+import { runProject } from './project-install.js'
 import { resolveRoleManifestPath } from './roles.js'
 import { assertProjectionDirectory } from './skill-projection.js'
 import { cleanupEmptyVendorSkillDirectories, rebuildVendorAssets } from './vendor-staging.js'
@@ -31,6 +32,7 @@ export interface SyncOptions {
   repoRoot: string
   home: string
   userHome?: string
+  project?: string
   host: string
   role: string
   skipVendors: boolean
@@ -38,6 +40,7 @@ export interface SyncOptions {
 }
 
 export interface SyncResult {
+  project?: string
   moluoHome: string
   projectedHosts: string[]
   skippedHosts: string[]
@@ -46,6 +49,7 @@ export interface SyncResult {
 export interface VerifyOptions {
   home: string
   userHome?: string
+  project?: string
   host: string
   repoRoot: string
   role: string
@@ -113,6 +117,10 @@ export async function syncToHosts(options: SyncOptions): Promise<SyncResult> {
   const paths = resolveToolPaths(options.repoRoot, options.home, options.userHome, options.role)
   const manifest = await loadVendorManifest(paths.manifestPath)
   const targets = resolveHostTargets(options.host, roleSupportedHosts(paths, manifest))
+  if (manifest.project || options.project !== undefined) {
+    const project = runProject('install', manifest, paths, options.project, options.skipVendors)
+    return { project, moluoHome: paths.moluoHome, projectedHosts: targets, skippedHosts: [] }
+  }
   const projectedHosts: string[] = []
   const skippedHosts: string[] = []
   const installPaths = {
@@ -221,6 +229,10 @@ export async function verifyHosts(options: VerifyOptions): Promise<string[]> {
   const paths = resolveToolPaths(options.repoRoot, options.home, options.userHome, options.role)
   const manifest = await loadVendorManifest(paths.manifestPath)
   const targets = resolveHostTargets(options.host, roleSupportedHosts(paths, manifest))
+  if (manifest.project || options.project !== undefined) {
+    runProject('verify', manifest, paths, options.project)
+    return targets
+  }
   const verifiedHosts: string[] = []
   const failedHosts: string[] = []
 
@@ -246,4 +258,11 @@ export async function verifyHosts(options: VerifyOptions): Promise<string[]> {
   }
 
   return verifiedHosts
+}
+
+export async function uninstallProject(options: VerifyOptions): Promise<string> {
+  const paths = resolveToolPaths(options.repoRoot, options.home, options.userHome, options.role)
+  const manifest = await loadVendorManifest(paths.manifestPath)
+  resolveHostTargets(options.host, roleSupportedHosts(paths, manifest))
+  return runProject('uninstall', manifest, paths, options.project)
 }

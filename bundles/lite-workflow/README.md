@@ -7,6 +7,8 @@
 | 看懂项目 | 「用 `$requirement-flow` 帮我看懂这几个目录。给我一张能点的地图，先看店长撤回。」 |
 | 判断做到哪了 | 「查这条需求的电脑和手机端。哪些实际测过，失败在哪，带我看原文。」 |
 | 接着做 | 「用 `$requirement-task` 找到上次撤回的任务，告诉我卡在哪、还剩几轮修复。」 |
+| 了解做法 | 「为什么要先写测试？」直接解释，不会因此开工。 |
+| 先测再修 | 「这次先写一条能复现问题的测试，再修好。告诉我怎么判断修好了。」 |
 | 开始开发 | 「用 `$lite-workflow` 做撤回功能，先查相似需求，到需要我决定时停下。」 |
 | 只总结经验 | 明确调用 `lw-experience` 并指定任务或问题。默认在对话里交付，保存另选范围。 |
 
@@ -26,26 +28,53 @@
 
 ## 谁在什么时候决定
 
-当前会话协调[八个角色](agents/)。产品经理先查归属，需求审核员独立核对规则，涉及界面时由设计师制作并再次审核。测试设计师准备验收用例，全新测试工程师只读审用例。开发工程师负责方案、实现与联调，代码审核员分别检查联调前后的版本，另请测试工程师执行。发现代码缺陷交修复工程师，修改后独立复审和复测，同一任务默认共享两轮。详见[协作入口](skills/lite-workflow/SKILL.md)。
+当前会话协调[八个角色](agents/)。产品经理先查归属，需求审核员独立核对规则，涉及界面时由设计师制作并再次审核。测试设计师准备验收用例，全新测试工程师只读审用例。开发工程师负责方案、实现与联调，代码审核员先检查实现，需要联调时再审核联调结果，另请测试工程师执行。发现代码缺陷交修复工程师，修改后独立复审和复测，同一任务默认共享两轮。详见[协作入口](skills/lite-workflow/SKILL.md)。
 
 本人决定归属、验收用例、方案与开工范围、归档对象。用例与方案可一起确认，需逐项明确。只交调研或设计时停在相应成果。任务、设计和整项需求各有归档范围。正式写入前核对当前项目、版本和原始回复。宿主缺少可信记录时保留待核对状态。
 
+## 共享技能如何参与
+
+这套流程保留四次人工决定。每个项目都有六个 LW 技能和十一个[共享技能](../../capabilities/README.md)的独立副本，不自动配置第三方工单系统。
+
+| 时机 | 实际行为 |
+| --- | --- |
+| 归属未定 | 主会话只问补充已有需求、新建需求或独立任务。确认后才用 `grilling` 分轮澄清，已确定不发通知就跳过收件人 |
+| 需求与拆分 | 可用 `reframe`、`sharpen` 深入讨论，用 `split-tasks` 给出可验收的任务草案。产品经理按既有流程编写、送审 |
+| 选择 TDD | 例如“这次用 TDD 做撤回功能”。在②确认从哪里测、看什么结果，③确认方案与开工。两项都通过才开始，改测试入口要重新审用例 |
+| 实现与修复 | 只选 Matt 的 `tdd`。有必要时查 `codebase-design`。先让测试暴露问题，再改到通过。保留独立审核、联调与复验 |
+| 专项工作 | `create-verification-skill` 建立项目自己的验证能力，`review-architecture` 评估模块边界。`handoff` 仅供交接参考，正式续接仍核实原件 |
+| 复盘 | 显式调用 `lw-experience` 时可借用 `retro`，默认只交建议。`grill-me` 是手动启动 `grilling` 的快捷入口 |
+
+你只需要说想看到什么结果。例如“店员撤回后显示已撤回，已经受理的申请不受影响”。团队负责找入口、准备测试和记录证据。分端开发和修复时，每个人只收到适用于自己负责的端的测试项。独立验收仍覆盖全部适用用例。是否适合业务仍由独立审核与本人决定。详见[派单与确认示例](skills/requirement-flow/references/project.md#可选的测试驱动开发)。
+
 ## 安装与使用
 
-在 Orca 里使用时，把[安装与验证指南](ORCA.md)交给 AI。它会核对负责人和八位专业成员，设置「LW 研发团队」群，并检查消息能否交回负责人。
+在 Orca 里使用时，把[安装与验证指南](ORCA.md)交给 AI。它会核对负责人和八位专业成员，按授权设置「LW 研发团队」群并验证交接。群里的角色指引可独立使用。同步角色不会升级电脑上的 AIRules 安装器和项目工具。
 
-本地 0.18.0 为试用候选，发布情况见[验证记录](VERIFICATION.md)。下列命令安装已发布的工具并读取分发源，取得的版本以实际回读为准。本地未发布的文件不会随命令自动进入项目。
+### 在目标项目中安装
+
+**0.19.0 是本地候选版，尚未发布。** [验证记录](VERIFICATION.md)中的旧版命令可能安装到用户目录。待安装器和远程套装都支持项目安装后，先运行 `airules --help` 确认有 `--project`，再在希望启用 LW 的项目根目录执行以下命令。
 
 ```bash
-npm install --global moluoxixi-ai-rules@latest
-airules install lite-workflow --host codex
-airules verify lite-workflow --host codex
-python3 -B ~/.agents/skills/requirement-flow/scripts/ponytail.py doctor --lw
+airules install lite-workflow --project . --host codex
+airules verify lite-workflow --project . --host codex
 ```
 
-- 套装 ID 使用 `lite-workflow`。原 `requirement-flow`、`requirement-task` 技能的名称、路径和用法保留。项目资料按原路径读取。首次获准保存新版项目结构前请核对[升级、任务与归档](skills/requirement-flow/references/project.md)。
-- 本版安装器随 LW 核对官方 Ponytail。未装原生插件时按需取用核验过的官方文本。已有插件时尊重原配置、关闭和审阅状态。增强失败可先用核心能力，检查警告后重试。`verify` 检查分发，`doctor --lw` 检查资源，真实生效另查对应会话。见[取用与诊断](skills/requirement-flow/references/ponytail.md)。
-- 仅限本人另行要求原生插件时才用旧手动入口 `python3 -B ~/.agents/skills/requirement-flow/scripts/ponytail.py setup --default full`。它会改用户共享设置。启动提示若要求审核钩子，请由本人核对命令决定是否信任。原生插件的启用范围由宿主控制。
+`.` 指当前目录，也可以换成已有项目的完整路径。只选择这个项目的工作根，避免选多个项目共用的上层目录。安装和更新从远程读取套装与指定版本的共享技能，临时源码在完成后清理。缺少 `--project` 会停止。打开项目中的新 Codex 会话，即可使用 `$lite-workflow`、`$requirement-flow` 和 `$requirement-task`。
+
+| 项目内的位置 | 内容 |
+|---|---|
+| `.agents/skills/` | 17 个技能及只在明确调用时执行的 `lw-experience` |
+| `.codex/agents/` | 8 个角色的 TOML 文件 |
+| `.airules/lite-workflow.json` | 套装版本、受管文件摘要和安装时新建的目录 |
+
+再次运行 `install` 更新当前项目。要卸载时，在同一项目根运行 `airules uninstall lite-workflow --project .`。`verify` 和 `uninstall` 都能离线执行。不要手动删除安装清单。遇到同名文件、链接或本地修改时，先按提示备份并核对差异，恢复受管文件后再重试。卸载只清理登记的资产及安装时新建且已空的目录。
+
+### 项目与用户的边界
+
+- 安装不会改写 `AGENTS.md`、`.codex/config.toml` 或 `.requirements/`，也不会在用户目录创建技能、命令、角色或套装缓存。其他套装已安装的同名技能会保留。使用 LW 时按项目内的路径核对来源。
+- 项目资料按原路径读取。首次获准保存新版项目结构前请核对[升级、任务与归档](skills/requirement-flow/references/project.md)。
+- Ponytail 属于可选增强。研发时可以读取用户已有且核验通过的官方插件，尊重原配置与关闭选择。项目安装不会注册或升级插件、下载私有缓存或改全局设置。缺少插件时仍能使用 LW 的基础能力。见[取用与诊断](skills/requirement-flow/references/ponytail.md)。
 - 仅在明确要求“接入 LW”后，才按[工作根接入说明](skills/lite-workflow/references/connection.md)列出实际目录、拟改配置和影响范围。只读资料仓可以独立选择。已有角色核对来源后调用，未注册时使用套装指令创建全新的独立会话。无法独立委派时保留待审。
 - 前端、后端和界面检查技能由对应角色按需使用。局部、结果唯一且不改规则的小修可直接处理和自检。常规讨论、只读接手或退出 LW 后不再额外取用研发增强。
 
@@ -60,7 +89,7 @@ python3 -B ~/.agents/skills/requirement-flow/scripts/ponytail.py doctor --lw
 迁移前可按需运行[工作流冲突只读检查](skills/requirement-flow/references/workflow-conflicts.md)，列出候选冲突及需要人工核对的入口。不自动迁移，也不增加日常开发的必经步骤。
 
 ```bash
-python3 ~/.agents/skills/requirement-flow/scripts/workflow_conflicts.py --project .
+python3 -B .agents/skills/requirement-flow/scripts/workflow_conflicts.py --project .
 ```
 
 ## 开任务与盘点产品
@@ -78,7 +107,7 @@ python3 ~/.agents/skills/requirement-flow/scripts/workflow_conflicts.py --projec
 ## 阅读需求全景图和项目资料
 
 ```bash
-python3 ~/.agents/skills/requirement-flow/scripts/reader.py --project /path/to/project --port 8765
+python3 -B .agents/skills/requirement-flow/scripts/reader.py --project . --port 8765
 ```
 
 从项目入口查找需求和功能，打开图页或同版 AI 记录，沿来源核对原件。已有业务 Markdown 可通过 `--entry` 指定，`--tasks` 可指定其他位置。阅读器可显示项目内引用的 PNG/JPEG 截图，逐行查看文本和 `.patch`、`.diff` 补丁，并下载同版 PDF。阅读器仅监听本机，随包提供离线资产，使用 Python 3.9+ 与 Node.js 20.19+。单独读模型、发布新全景图和命令采证只需要 Python。详见[阅读器说明](skills/requirement-flow/references/reader.md)。

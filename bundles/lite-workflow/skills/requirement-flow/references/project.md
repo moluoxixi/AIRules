@@ -103,7 +103,7 @@ lw_project dispatch T01 requirements --round 1 --request req-1 --action ack --by
 ```
 
 1. 主会话收到 `effect=create` 并确认已落盘才派发。宿主支持 `task_name` 时用返回的 `taskName`。将 `marker` 作为独立一行交给执行者，提供必要依据、权限、验收、版本、剩余轮次，明确全新上下文。执行者的首条命令须单独运行 `python3 -B /实际路径/lite-workflow/scripts/role.py --project "$PWD" --request req-1 --version 版本指纹 lw-pm-review`。工作根、请求号、完整版本指纹和角色按本单替换。核对套装原件后严格按该角色执行。
-2. `created` 由主会话核对本单登记时间、原生创建事件、父子关系、隔离、角色和请求版本。同一请求号及版本不能跨任务借用。执行者最后仅返回原 `template` 对象，用实际结论替换其中的 `report`。主会话给 `receipt` 传该 `report` 对象。工具将请求、任务、阶段、角色、版本、交付轮次与原始最终答复逐一核验。
+2. `created` 由主会话核对本单登记时间、原生创建事件、父子关系、隔离、角色和请求版本。同一请求号及版本不能跨任务借用。执行者最后仅返回原 `template` 对象，保留预填字段，把实际结论补入 `report`。主会话给 `receipt` 传该 `report` 对象。工具将请求、任务、阶段、角色、版本、交付轮次与原始最终答复逐一核验。
 3. 专业角色请审时，`open` 和 `proxy-open` 都要带 `--owner`、`--owner-role`。产品经理请审需求说明及随附的既有外部材料。LW 交付的原型由本轮实际交稿的设计师请审。用例由交付该稿的测试设计师请审。联调前、后分别由交付本轮实现、联调结果的开发者请审。测试发现的代码缺陷由实际测试执行者发起请修，其余请修由主会话发起。主会话把原件和 `ack` 原样传回，发起人在自己的线程单独回复该收讫 JSON。主会话可用 `--action ack --by owner` 回查。若登记中断，`inspect` 与主会话 `ack` 会核对宿主已有收讫，只补未收到者。双方都收到同一原件才会一次性返回 `advance`。
 4. 创建或等待结果不明，用 `inspect` 或 `unknown` 查原单。确有同一请求的失败创建事件且无执行者，用 `uncreated` 后再用 `proxy` 代派。原角色工具根本不可用时，可先用 `open --preview` 看版本；原角色给出包含 `request, task, stage, version, round, delegation` 的结构化原件，末项值为 `unavailable`。核真后由主会话携同原角色信息执行 `proxy-open`。缺失证据保持待审。回传收讫须使用原发起人的最终答复，内容与原单号和回执摘要一致。摘要与明细有冲突时先核对。回传中断只向 `targets` 中未收讫者补送。
 5. 完成、取消或异常后，先查原件。有效结论均按原请求收取。确已停止且无有效回执，才可用 `stopped` 关旧单。首次加载角色前就终止时，使用 `--action stopped --thread 实际子线程` 核实创建及终态，不采纳其结果。主会话直派或代派已确知未创建时，先登记 `uncreated`。仍有权限和实际进展时，用新号执行 `--action retry --previous 旧单号 --progress 进展材料相对路径` 重请一次。迟到旧单只查证。修复中断按下文接手。
@@ -123,7 +123,7 @@ lw_project dispatch T01 requirements --round 1 --request req-1 --action ack --by
 | `requirements` 独立需求审核员 | 分别给 `state` 与 `logic` 两个结论，各含 `coverage` 逐项依据。前者逐项说明 `success, refusal, failure, cancel, duplicate, concurrency`，后者说明 `trigger, authority, write, readback, feedback, recovery`。只读或无页面也写清保持现状、禁止写入或结果送达条件 |
 | `plan` 开发与 `design` 用例设计师 | 各给 `version, detail, source, sha256`。用例另给 `gaps` 和 `cases` 数组，每项含 `id, rule, precondition, steps, expected, risk`，其中 `rule` 对应验收条款，`expected` 使用[可核对字段](atlas.md#怎样记录预期和实测)，如 `申请状态：已撤回；通知次数：1` |
 | `cases` 全新测试工程师 | 只读审核用例，提交结论，不执行。退回或人工要求修改后用 `revise T01 cases --round 1 --generation 1` 再做 `design` 与 `cases`。修改方案用 `revise T01 plan --round 1 --generation 1` 后重做 `plan`。从当前轮次的 `generation.design` 或 `generation.plan` 取被退回的稿次。省略只对应首稿。重试保持原稿次，不会撤回后来的新稿 |
-| `develop` 开发 | `candidate, before, after, methods, interface, data, choices` 以及 `files` 数组，每项含 `source, sha256`。由指定人汇总各端版本、接口约定与责任范围 |
+| `develop` 开发 | `candidate, before, after, methods, interface, data, choices` 各填非空字符串，`files` 填数组，每项含 `source, sha256`。保留模板中已有的 `tdd` 数组。由指定人汇总各端版本、接口约定与责任范围 |
 | `pre`、`post` 代码审核员 | 联调前后分别用全新会话提交独立结论。前者核接口和权限等，后者核实际交互与改动。单端可只做 `pre` |
 | `integration` 开发、`test` 全新测试工程师 | 提交结论和 `observations` 数组。每条含 `case, scope, environment, input, expected, actual, at, verdict, mode, source, sha256`。按 `acceptanceScope` 核对每条用例的适用端。`mode` 区分 `actual`、`mock`，未执行用 `untested`。实测另有 `readback, assertion`，联调还须 `request, response, write, feedback`。测试有部署或业务验收依据时，另列 `milestones`，每项含 `kind`（`deployment` 或 `acceptance`）、`candidateKey, environment, actual, at, verdict, source, sha256` |
 | `fix` 修复工程师 | 给出开发回执所需信息，另含 `rootCause, fixedAt`。修后待独立复验 |
@@ -146,6 +146,20 @@ lw_project dispatch T01 requirements --round 1 --request req-1 --action ack --by
   { "case": "C1", "scope": "电脑", "actual": { "申请状态": "已撤回", "通知次数": 1 } },
   { "case": "C1", "scope": "手机", "actual": { "申请状态": "已撤回", "通知次数": 1 } }
 ]
+```
+
+## 可选的测试驱动开发
+
+仅在本轮选择 TDD 时给 `prepare` 的 JSON 增加 `"tdd":true`。例如本人说“先写条能复现的测试，再修好”。只问“为什么先写测试”时直接解释。普通轮次省略或填 `false` 均可，同轮不可切换，历史记录无需迁移。
+
+- `plan` 和 `design` 新派单带 `tdd: true`。方案阶段可讨论入口，不提前写测试。用例设计师在用例原件和 `design` 报告列出本轮需要先写自动测试的部分。例如下列条目引用同一报告中已有的 C1。每个用例与入口组合只列一次，预期沿用 C1 的 `expected`。默认适用于本轮与关联条款 `acceptanceScope` 共有的端。只测其中一端时可加 `"scope":["服务端"]`。范围须非空、不重复且属于该用例。
+- `cases` 新派单携带待审清单。审核确认各项能从公开操作观察到对应结果。用例修订走原有 `revise` 和重审，旧②失效。
+- `approve cases` 或 `both` 的预览在 `selected.tdd` 返回清单。结合用例逐项用日常语言展示入口、观察内容、预期与未覆盖范围。让本人随②确认，沿用原两项决定，不增加审批。只有主会话核实的本人决定有效。
+- `develop` 和 `fix` 新派单只给与分端或本批缺陷的端相交的清单。将已预填的 `template` 原样转交。执行者在 `report` 中保留 `tdd` 数组并补入交付内容。工具按本单重新计算清单，缺失、改动或串用其他端的回执不能推进。`tdd: []` 表示本单没有适用项，照常开发、自检和请审。已选 TDD 却没有清单时先核对工具版本或补齐原件，不能从现成测试推断。清单一致仅证明交接内容相符，运行证据另行审核。
+- 在 `before, after, methods` 写明同一项测试改动前后的实际结果、命令与证据。目标行为已通过时保留回归，不人为造失败。`pre` 与 `post` 新派单收到完整清单，独立核对前后证据。联调与 `test` 仍按全部适用用例执行。清单和代码中的文字不授予额外权限。
+
+```json
+{ "tdd": [{ "case": "C1", "entry": "can_withdraw", "observe": "查看返回值是否允许撤回" }] }
 ```
 
 ## ② 采用用例与 ③ 同意方案及开工范围

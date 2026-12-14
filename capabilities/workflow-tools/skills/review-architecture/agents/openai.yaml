@@ -1,0 +1,3 @@
+interface:
+  display_name: 评估代码架构
+  short_description: 跟随真实调用链评估模块边界、耦合成本和可验证的重构方案

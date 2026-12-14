@@ -1,5 +1,6 @@
 schema_version: 1
 capability_id: engineering
+selectable_skills: [tdd, codebase-design]
 description: Matt Pocock engineering skills.
 vendors:
   - name: mattpocock

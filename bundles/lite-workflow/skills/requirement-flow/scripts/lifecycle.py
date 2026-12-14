@@ -508,6 +508,7 @@ def validate(model):
                 "修复派单与实际消耗轮次不符")
         for i, rd in enumerate(objects(task, "rounds"), 1):
             require(rd.get("round") == i, "交付轮次不连续")
+            require(isinstance(rd.get("tdd", False), bool), "tdd 必须为布尔值")
             if "split" in rd:
                 require(dispatcher()["split_plan"](rd, rd["split"]) == rd["split"], "分工与本轮授权不符")
                 require(("candidate" in rd) == ("summary" in rd), "分端候选缺少汇总原件")
@@ -755,7 +756,8 @@ def prepare(flow, task, args):
     target = current(item)
     data = args.data
     fields(data, ["scope", "baseline", "reason", "environment", "integration"],
-           ["dependencies", "acceptance", "files"])
+           ["dependencies", "acceptance", "files", "tdd"])
+    require(isinstance(data.get("tdd", False), bool), "tdd 必须为布尔值")
     for k in ("scope", "baseline"):
         words(data[k], k)
     require(set(data["scope"]) <= set(target["scope"]), "任务超出已审范围")
@@ -772,10 +774,14 @@ def prepare(flow, task, args):
     rd = {**data, "revision": target["revision"], "object": item["id"], "target": target_version(item),
           "adopted": adopted(model, task),
           "context": len(task["contexts"]), "round": args.round, "acceptance": checks, "dependencies": deps}
+    # Omission and explicit opt-out identify the same ordinary round, including on replay.
+    if not rd.get("tdd"):
+        rd.pop("tdd", None)
     rounds = task.setdefault("rounds", [])
     if args.round <= len(rounds):
         old = rounds[args.round - 1]
-        require(all(old.get(k) == v for k, v in rd.items()), "交付轮次冲突，请回读后开新轮")
+        require(old.get("tdd", False) == rd.get("tdd", False)
+                and all(old.get(k) == v for k, v in rd.items()), "交付轮次冲突，请回读后开新轮")
         return old
     require(args.round == len(rounds) + 1, "交付轮次冲突，请回读后开新轮")
     require(not task.get("deferred"), "任务已延期，须先重新核对接续范围")
@@ -904,7 +910,7 @@ def adopted(model, task, *, released_requirement=None, released_round=None, lega
 def scope_key(task, rd):
     scope = {k: rd[k] for k in ("object", "target", "revision", "context", "adopted", "round", "scope", "baseline",
                                "acceptance", "acceptanceScope", "reason", "environment", "integration",
-                               "dependencies", "files", "priorDefects", "priorFix") if k in rd}
+                               "dependencies", "files", "priorDefects", "priorFix", "tdd") if k in rd}
     if "priorFix" in rd and rd["target"] == task["rounds"][rd["priorFix"]["round"] - 1]["target"]:
         # In a same-target takeover this is the changed input that the new approvals must cover.
         scope["dependencyProof"] = rd["dependencyProof"]
@@ -1160,6 +1166,8 @@ class Workflow:
         hint = f'目标{rd["revision"]} 版{display(version)} {display(rd["environment"])} {scope}'
         if which == "start":
             hint += " 含范围内修复与复验"
+        elif rd.get("tdd"):
+            hint = f'含 TDD 测试入口及可观察结果（{len(proof["tdd"])} 项） ' + hint
         binding = {"scope": scope_key(task, rd), "proof": proof,
                    "generation": rd["generation"]["design" if which == "cases" else "plan"]}
         receipt = self.decision(which, task, version, rd["round"], binding, hint, {"sha256": digest(binding)},
@@ -1177,6 +1185,7 @@ class Workflow:
         key = "cases" if which == "cases" else "plan"
         require(report == rd.get(key), "拟采用稿与原始交付不符，请查原件")
         if which == "cases":
+            dispatcher()["tdd_entries"](report, rd)
             dispatcher()["check_planned_retests"](task, rd)
             review = latest(rd["reviews"], "cases")
             verdict = self.verify(review, digest([scope, author]), "cases", task)
@@ -1631,6 +1640,8 @@ def mutate(flow, args):
         flow.prerequisites(task, rd)
         keys = ("cases", "start") if args.kind == "both" else (args.kind,)
         info["receipts"] = [flow.approve(task, rd, k) for k in keys]
+        if rd.get("tdd") and "cases" in keys:
+            info["tdd"] = rd["cases"]["tdd"]
     elif command == "dispatch":
         require("contexts" in task or args.stage in (*PRODUCT, "pm", "ui"), "本阶段须登记任务")
         info.update(dispatcher()["dispatch"](flow, task, args))

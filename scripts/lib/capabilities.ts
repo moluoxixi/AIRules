@@ -20,12 +20,57 @@ export type { CapabilityDefinition, CapabilityName, CapabilitySelection, Compose
  * shared runtime that turns capability.yaml into the existing vendor model.
  */
 const capabilityRoot = resolveCapabilityRoot()
-export const CAPABILITY_NAMES = Object.freeze(discoverCapabilityNames(capabilityRoot))
-export const capabilityRegistry: Readonly<Record<CapabilityName, CapabilityDefinition>> = Object.freeze(
-  Object.fromEntries(CAPABILITY_NAMES.map(name => [name, loadCapabilityDefinition(name)])),
-)
+export const capabilityRegistry = Object.freeze(loadRegistry())
+export const CAPABILITY_NAMES = Object.freeze(Object.keys(capabilityRegistry))
+
+function loadRegistry(): Record<CapabilityName, CapabilityDefinition> {
+  const definitions: Record<string, CapabilityDefinition> = Object.create(null)
+  for (const name of discoverCapabilityNames(capabilityRoot)) {
+    const { definition, selectable } = readCapability(name)
+    definitions[name] = definition
+    if (!selectable.length)
+      continue
+    // A selection must never implicitly install a second vendor, setup command or MCP.
+    const vendor = definition.vendors?.[0]
+    const projection = vendor?.projections[0]
+    if (definition.roleProjections || definition.vendors?.length !== 1 || !vendor?.revision || !/^[a-f0-9]{40}$/u.test(vendor.revision)
+      || vendor.setup || vendor.projections.length !== 1 || projection?.kind !== 'namespace' || projection.setup) {
+      throw new Error(`Capability "${name}" selectable_skills requires one pinned namespace without setup`)
+    }
+    for (const item of selectable) {
+      const skill = isRecord(item) ? item.name : item
+      if (typeof skill !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(skill) || definitions[`${name}/${skill}`])
+        throw new Error(`Capability "${name}" has an invalid or duplicate selectable skill: ${String(skill)}`)
+      // Only plain entries in this same namespace can be prerequisites. No chains or cycles.
+      const required = isRecord(item) ? readArray(item.requires, `${name}/${skill} requires`) : []
+      const skills = new Set([skill])
+      for (const dependency of required) {
+        if (typeof dependency !== 'string' || !selectable.includes(dependency) || skills.has(dependency))
+          throw new Error(`Capability "${name}/${skill}" requires an invalid or duplicate skill: ${String(dependency)}`)
+        skills.add(dependency)
+      }
+      definitions[`${name}/${skill}`] = {
+        vendors: [{
+          ...vendor,
+          projections: [...skills].map(target => ({ kind: 'skills', sourceBaseDir: projection.sourceDir, skills: [target] })),
+        }],
+      }
+    }
+  }
+  return definitions
+}
 
 export function loadCapabilityDefinition(name: CapabilityName): CapabilityDefinition {
+  if (name.includes('/')) {
+    const selection = capabilityRegistry[name]
+    if (!selection)
+      throw new Error(`Unknown capability "${name}"`)
+    return selection
+  }
+  return readCapability(name).definition
+}
+
+function readCapability(name: string) {
   const declarationPath = path.join(capabilityRoot, name, 'capability.yaml')
   if (!fs.existsSync(declarationPath))
     throw new Error(`Capability "${name}" declaration is missing: ${declarationPath}`)
@@ -50,10 +95,12 @@ export function loadCapabilityDefinition(name: CapabilityName): CapabilityDefini
 
   const roleProjections = readProjections(value.role_projections, name, true)
   const vendors = readVendors(value.vendors, name)
-  return {
+  const definition = {
     ...(roleProjections.length === 0 ? {} : { roleProjections }),
     ...(vendors.length === 0 ? {} : { vendors }),
   }
+  const selectable = value.selectable_skills === undefined ? [] : readArray(value.selectable_skills, 'selectable_skills')
+  return { definition, selectable }
 }
 
 function resolveCapabilityRoot(): string {
@@ -235,11 +282,14 @@ export function composeCapabilities(
   capabilities: readonly CapabilityName[],
   options: ComposeCapabilitiesOptions,
 ): VendorRepo[] {
+  const requested = new Set(capabilities)
   const selections = capabilities.map((name) => {
     const definition = capabilityRegistry[name]
     if (!definition)
       throw new Error(`Unknown capability "${name}"`)
-    return { name, definition }
+    // Keep the name for duplicate checks even when a parent role supplies the whole namespace.
+    const covered = name.includes('/') && requested.has(name.split('/')[0]!)
+    return { name, definition: covered ? {} : definition }
   })
   return composeCapabilityDefinitions(selections, options)
 }

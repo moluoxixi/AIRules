@@ -15,6 +15,7 @@ import { requireRoleName } from './lib/role-assets.js'
 import {
   getDefaultMoluoHome,
   syncToHosts,
+  uninstallProject,
   verifyHosts,
 } from './lib/tool.js'
 
@@ -45,8 +46,9 @@ const PACKAGE_VERSION = (() => {
 })()
 function printHelp() {
   console.log(`Usage:
-  airules install <role> [--host <name|all>] [--home <dir>] [--user-home <dir>]
-  airules verify <role> [--host <name|all>] [--home <dir>] [--user-home <dir>]
+  airules install <role> [--project <dir>] [--host <name|all>] [--home <dir>] [--user-home <dir>]
+  airules verify <role> [--project <dir>] [--host <name|all>] [--home <dir>] [--user-home <dir>]
+  airules uninstall <role> --project <dir> [--host codex]
   airules sync <role> [options]  # deprecated install alias
   airules contract-diff --expected <openapi.json|yaml> --actual <openapi.json|yaml> [--output <audit.json>]
   airules --version
@@ -54,13 +56,15 @@ function printHelp() {
 Commands:
   install        更新 AIRules 并安装、验证一套能力套装
   verify         校验一套已安装套装的宿主投影
+  uninstall      校验并卸载项目套装，保留项目资料和其他技能
   sync           install 的兼容别名；套装名称仍为必填
   contract-diff  确定性比对两个 OpenAPI 3.x 契约
 
 Selectable hosts:
   ${HOST_IDS.join(', ')}
 
-Install accepts exactly one role. The mandatory ~/.agents/skills shared layer is synchronized and verified with it.
+Install accepts exactly one role. Project bundles require --project <existing directory>.
+User-level bundles synchronize and verify the shared ~/.agents/skills layer.
 `)
 }
 
@@ -92,6 +96,7 @@ function parseCommandArgs(args: string[]) {
       'home': { type: 'string' },
       'host': { type: 'string' },
       'no-verify': { type: 'boolean' },
+      'project': { type: 'string' },
       'repo-root': { type: 'string' },
       'role': { type: 'string' },
       'skip-vendors': { type: 'boolean' },
@@ -101,7 +106,7 @@ function parseCommandArgs(args: string[]) {
   })
 }
 
-function requireCommandRole(command: 'install' | 'sync' | 'verify', positionals: string[], roleOption: string | undefined): string {
+function requireCommandRole(command: 'install' | 'sync' | 'verify' | 'uninstall', positionals: string[], roleOption: string | undefined): string {
   if (positionals.length > 1)
     throw new Error(`${command} accepts exactly one role`)
   if (positionals.length === 1 && roleOption !== undefined)
@@ -117,6 +122,7 @@ function commonOptions(values: Record<string, string | boolean | undefined>, rol
   return {
     home: String(values.home ?? getDefaultMoluoHome()),
     host: String(values.host ?? 'all'),
+    project: values.project === undefined ? undefined : String(values.project),
     repoRoot: String(values['repo-root'] ?? PACKAGE_ROOT),
     role,
     userHome: values['user-home'] === undefined ? undefined : String(values['user-home']),
@@ -203,29 +209,27 @@ async function runInstall(args: string[], command: 'install' | 'sync') {
   })
 
   console.log(kleur.green(`[install] ${role} 完成: ${result.projectedHosts.join(', ') || '无宿主投影'}`))
-  console.log(`[home] ${result.moluoHome}`)
+  console.log(result.project ? `[project] ${result.project}` : `[home] ${result.moluoHome}`)
   if (result.skippedHosts.length > 0) {
     console.log(`[skip] 宿主目录不存在: ${result.skippedHosts.join(', ')}`)
   }
 }
 
-async function runVerify(args: string[]) {
+async function runVerifyOrUninstall(command: 'verify' | 'uninstall', args: string[]) {
   const { positionals, values } = parseCommandArgs(args)
   if (values.help === true) {
     printHelp()
     return
   }
 
-  const role = requireCommandRole('verify', positionals, values.role)
+  const role = requireCommandRole(command, positionals, values.role)
   const options = commonOptions(values, role)
-  const targets = await verifyHosts({
-    home: options.home,
-    host: options.host,
-    repoRoot: options.repoRoot,
-    role: options.role,
-    userHome: options.userHome,
-  })
-
+  if (command === 'uninstall') {
+    const root = await uninstallProject(options)
+    console.log(kleur.green(`[uninstall] ${role} 已从 ${root} 移除`))
+    return
+  }
+  const targets = await verifyHosts(options)
   console.log(kleur.green(targets.length > 0
     ? `[verify] ${role} 通过: ${targets.join(', ')}`
     : `[verify] ${role} 公共层通过，无宿主投影`))
@@ -342,8 +346,8 @@ async function main() {
     return
   }
 
-  if (command === 'verify') {
-    await runVerify(commandArgs)
+  if (command === 'verify' || command === 'uninstall') {
+    await runVerifyOrUninstall(command, commandArgs)
     return
   }
 

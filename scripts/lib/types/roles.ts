@@ -1,3 +1,5 @@
+import type { ProjectInstallation } from './manifest.js'
+
 export interface RolePaths {
   role: string
   roleRoot: string
@@ -15,6 +17,7 @@ export interface RoleContractData {
   capabilities?: unknown
   extendsRoles: string[]
   hosts?: unknown
+  project?: ProjectInstallation
   packages?: unknown
   assets?: unknown
   distribution?: unknown

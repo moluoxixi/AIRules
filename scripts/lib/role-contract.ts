@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import { parseDocument, visit } from 'yaml'
 import { requireRoleName } from './role-assets.js'
 
-const installationFields = ['hosts', 'packages', 'assets', 'distribution', 'entrypoints', 'role_vendor', 'role_vendor_position']
+const installationFields = ['hosts', 'project', 'packages', 'assets', 'distribution', 'entrypoints', 'role_vendor', 'role_vendor_position']
 const metadataFields = ['schema_version', 'role_id', 'role_version', 'status', 'canonical_root', 'description', 'extends_roles', 'provides', 'installation']
 
 function requireRecord(value: unknown, location: string): Record<string, unknown> {
@@ -69,6 +69,20 @@ export function optionalSetupScripts(contract: RoleContractData, files?: Record<
   }))
 }
 
+function readProject(value: unknown, version: unknown, location: string) {
+  const project = requireRecord(value, location)
+  requireFields(project, ['agents', 'commands'], location)
+  if (typeof version !== 'string' || !version.trim())
+    throw new Error(`${location} requires a role_version`)
+  function names(key: string) {
+    const list = project[key]
+    if (!Array.isArray(list) || new Set(list).size !== list.length)
+      throw new Error(`${location}.${key} must be a list of unique names`)
+    return list.map(requireRoleName)
+  }
+  return { version, agents: names('agents'), commands: names('commands') }
+}
+
 export function readRoleContract(contractPath: string): RoleContractData {
   const location = `Role contract "${contractPath}"`
   const document = parseDocument(fs.readFileSync(contractPath, 'utf8'), {
@@ -127,6 +141,9 @@ export function readRoleContract(contractPath: string): RoleContractData {
       ? record.extends_roles === undefined ? [] : record.extends_roles
       : record.extends_roles ?? record.extendsRoles ?? [], `${location} field "extends_roles"`, schemaVersion),
     hosts: installation.hosts,
+    ...(schemaVersion === 2 && installation.project !== undefined
+      ? { project: readProject(installation.project, record.role_version, `${location} installation.project`) }
+      : {}),
     packages: installation.packages,
     assets: installation.assets,
     distribution: installation.distribution,

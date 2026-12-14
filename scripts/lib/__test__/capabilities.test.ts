@@ -14,6 +14,37 @@ const roleVendor: VendorRepo = {
 }
 
 describe('capability composition', () => {
+  it('selects declared skills from a pinned namespace without importing siblings', () => {
+    const selected = composeCapabilities(['productivity/grilling', 'engineering/tdd'], { roleVendor })
+    const full = composeCapabilities(['productivity', 'engineering'], { roleVendor })
+    expect(selected).toHaveLength(2)
+    expect(selected[1]).toEqual({
+      ...full[1],
+      projections: [
+        { kind: 'skills', sourceBaseDir: 'skills/productivity', skills: ['grilling'] },
+        { kind: 'skills', sourceBaseDir: 'skills/engineering', skills: ['tdd'] },
+      ],
+    })
+    expect(full[1]?.projections.map(p => p.kind)).toEqual(['namespace', 'namespace'])
+    expect(composeCapabilities(['engineering/tdd', 'engineering'], { roleVendor }))
+      .toEqual(composeCapabilities(['engineering'], { roleVendor }))
+    for (const name of ['engineering/../tdd', 'engineering/no-such-skill', 'common/grilling', 'toString'])
+      expect(() => composeCapabilities([name], { roleVendor })).toThrow(/Unknown capability/u)
+  })
+
+  it('includes the skill a shortcut calls exactly once, without picking unrelated siblings', () => {
+    const targets = (names: string[]) => composeCapabilities(names, { roleVendor })[1]!.projections
+      .flatMap(p => p.kind === 'skills' ? p.skills : [])
+      .sort()
+    const shortcut = 'productivity/grill-me'
+    expect(targets([shortcut])).toEqual(['grill-me', 'grilling'])
+    expect(targets([shortcut, 'productivity/grilling'])).toEqual(['grill-me', 'grilling'])
+    expect(targets(['productivity/grilling', shortcut])).toEqual(['grill-me', 'grilling'])
+    expect(targets(['productivity/grilling'])).toEqual(['grilling'])
+    expect(composeCapabilities([shortcut, 'productivity'], { roleVendor }))
+      .toEqual(composeCapabilities(['productivity'], { roleVendor }))
+  })
+
   it('keeps capability order stable and leaves every input unchanged', () => {
     const capabilities = ['common', 'coding', 'productivity', 'frontend'] as const
     const before = JSON.stringify({ capabilities, roleVendor })
@@ -41,6 +72,8 @@ describe('capability composition', () => {
 
   it('rejects duplicate and unknown capability names', () => {
     expect(() => composeCapabilities(['common', 'common'], { roleVendor })).toThrow(/more than once/u)
+    expect(() => composeCapabilities(['engineering', 'engineering/tdd', 'engineering/tdd'], { roleVendor })).toThrow(/more than once/u)
+    expect(() => composeCapabilities(['engineering', 'engineering/typo'], { roleVendor })).toThrow(/Unknown capability/u)
     expect(() => composeCapabilities(['missing' as never], { roleVendor })).toThrow(/Unknown capability/u)
   })
 

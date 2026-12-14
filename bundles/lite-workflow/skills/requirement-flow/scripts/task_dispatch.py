@@ -26,6 +26,40 @@ def timestamp(value):
     return at
 
 
+def tdd_entries(report, rd, assigned=None):
+    """Validate the reviewed checklist before limiting it to a writer's approved scope."""
+    if not rd.get("tdd"):
+        require("tdd" not in report, "本轮未选择 TDD，请先核对开工方式")
+        return []
+    entries = report.get("tdd")
+    require(isinstance(entries, list) and entries, "TDD 用例须列出公开测试入口及可观察结果")
+    rules = {case["id"]: case["rule"] for case in report["cases"]}
+    selected = []
+    seen = set()
+    for entry in entries:
+        fields(entry, ["case", "entry", "observe"], ["scope"])
+        text_fields(entry, "case", "entry", "observe")
+        key = (entry["case"], entry["entry"].strip())
+        require(key[0] in rules and key not in seen, "TDD 入口重复或未关联本版用例")
+        seen.add(key)
+        allowed = set(rd["scope"]).intersection(rd.get("acceptanceScope", {}).get(rules[key[0]], rd["scope"]))
+        scope = set(words(entry["scope"], "TDD 适用端")) if "scope" in entry else allowed
+        require(scope and scope <= allowed, "TDD 入口超出关联用例的适用端")
+        if assigned is None or scope.intersection(assigned):
+            selected.append(entry)
+    return selected
+
+
+def dispatched_tdd(rd, row):
+    """Use the same approved entries for the outgoing template and the original answer."""
+    assigned = None
+    if row["stage"] == "develop" and "part" in row:
+        assigned = life["get"](rd["split"]["parts"], row["part"])["scope"]
+    elif row["stage"] == "fix":
+        assigned = row["batch"]["scope"]
+    return tdd_entries(rd["cases"], rd, assigned)
+
+
 def checks(report, rd):
     cases = life["common"]["object_list"](report, "cases")
     seen = set()
@@ -36,6 +70,7 @@ def checks(report, rd):
         seen.add(case["id"])
     require(set(c["rule"] for c in cases) == set(rd["acceptance"]), "用例未覆盖本轮所有验收条件")
     life["string_list"](report.get("gaps"))
+    tdd_entries(report, rd)
 
 
 def applicable(rd, mapping=None):
@@ -365,6 +400,11 @@ def check_report(flow, row, report, rd, task):
         if stage == "design":
             checks(report, rd)
     elif stage in ("develop", "fix"):
+        # A resumed repair can have an older code baseline than the round approving this request.
+        approved = request_round(task, row)
+        if approved.get("tdd"):
+            require(report.get("tdd") == dispatched_tdd(approved, row),
+                    "TDD 回执缺少本单清单或与已确认清单不符，请核对派单原件")
         fingerprint = code_files(project, report, development_origin(task, rd), part=row.get("part"),
                                  historical=stage == "develop" and row.get("stale"))
         if stage == "develop" and "priorDefects" in rd:
@@ -1655,6 +1695,12 @@ def dispatch(flow, task, args):
                 "此请求号和版本已绑定其他任务，请另选新请求号")
         marker, name = creation_marker(updated)
         out.update(template=life["envelope"](updated, {}), marker=marker, taskName=name)
+        if stage in ("plan", "design") and rd.get("tdd"):
+            out["tdd"] = True
+        if stage in ("cases", "develop", "fix", "pre", "post") and rd.get("tdd"):
+            out["tdd"] = dispatched_tdd(rd, updated)
+            if stage in ("develop", "fix"):
+                out["template"]["report"]["tdd"] = out["tdd"]
         if stage in ("test", "integration"):
             out.update(candidateKey=candidate_key(task, rd))
     if out["effect"] == "relay":

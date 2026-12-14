@@ -1,0 +1,254 @@
+import type { TestContext } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { expect, it, vi } from 'vitest'
+import { parse, stringify } from 'yaml'
+import { syncToHosts, uninstallProject, verifyHosts } from '../tool.js'
+import * as vendorSync from '../vendor-sync.js'
+
+function write(file: string, text: string) {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, text)
+}
+
+function fixture({ onTestFinished }: TestContext) {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'airules-demo-')))
+  const project = path.join(base, 'project')
+  const repoRoot = path.join(base, 'installer')
+  const userHome = path.join(base, 'user')
+  const home = path.join(userHome, '.moluoxixi')
+  const source = path.join(base, 'source')
+  const bootstrap = path.join(repoRoot, 'bundles/demo/role.yaml')
+  const receipt = path.join(project, '.airules/demo.json')
+  const skill = path.join(project, '.agents/skills/note')
+  const role = path.join(project, '.codex/agents/writer.toml')
+  const options = { repoRoot, userHome, home, project, role: 'demo', host: 'all', verify: true, skipVendors: false }
+  fs.mkdirSync(project)
+  fs.mkdirSync(userHome)
+  const contract = {
+    schema_version: 2,
+    role_id: 'demo',
+    role_version: '1.0',
+    provides: { capabilities: [] },
+    installation: {
+      hosts: ['codex'],
+      project: { agents: ['writer'], commands: [] as string[] },
+      assets: { skills: 'skills' },
+      distribution: { required_skill_files: { note: ['SKILL.md'] } },
+      role_vendor: {
+        name: 'demo',
+        source: 'https://example.invalid/demo.git',
+        projections: [{ kind: 'role-assets', source_dir: 'bundles/demo' }],
+      },
+    },
+  }
+  function publish() {
+    write(bootstrap, stringify(contract))
+    write(path.join(source, 'role.yaml'), stringify(contract))
+  }
+  publish()
+  write(path.join(source, 'skills/note/SKILL.md'), 'first')
+  write(path.join(source, 'agents/writer.toml'), 'name = "writer"\n')
+  const download = vi.spyOn(vendorSync, 'ensureVendorRepo').mockImplementation((scratch, vendor) => {
+    const clone = path.join(scratch, vendor.cloneDir)
+    fs.cpSync(source, path.join(clone, 'bundles/demo'), { recursive: true })
+    return clone
+  })
+  onTestFinished(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    fs.rmSync(base, { recursive: true, force: true })
+  })
+  return { options, base, project, userHome, home, contract, bootstrap, receipt, source, skill, role, publish, download }
+}
+
+it('rejects ambiguous or global destinations before fetching a project bundle', async (ctx) => {
+  const { options, base, userHome, project, home, download } = fixture(ctx)
+  const custom = path.join(base, 'custom-codex')
+  vi.stubEnv('CODEX_HOME', custom)
+  for (const directory of [home, custom, '.agents', '.codex'])
+    fs.mkdirSync(path.resolve(userHome, directory), { recursive: true })
+  for (const directory of [base, userHome, home, custom, path.join(userHome, '.agents'), path.join(userHome, '.codex')])
+    await expect(syncToHosts({ ...options, project: directory })).rejects.toThrow(/user or host/u)
+  await expect(syncToHosts({ ...options, project: path.join(base, 'missing') })).rejects.toThrow(/does not exist/u)
+  await expect(syncToHosts({ ...options, skipVendors: true })).rejects.toThrow(/--skip-vendors/u)
+  await expect(syncToHosts({ ...options, host: 'cursor' })).rejects.toThrow(/does not support/u)
+  await expect(syncToHosts({ ...options, project: '' })).rejects.toThrow(/--project/u)
+  expect(fs.readdirSync(project)).toEqual([])
+  expect(download).not.toHaveBeenCalled()
+})
+
+it('does not fall back to the user layer on an unsupported --project or uninstall', async (ctx) => {
+  const { options, bootstrap, contract, download, userHome } = fixture(ctx)
+  write(bootstrap, stringify({ ...contract, installation: { ...contract.installation, project: undefined } }))
+  for (const action of [syncToHosts, verifyHosts, uninstallProject])
+    await expect(action(options)).rejects.toThrow(/does not support --project/u)
+  await expect(uninstallProject({ ...options, project: undefined })).rejects.toThrow(/does not support/u)
+  expect(download).not.toHaveBeenCalled()
+  expect(fs.readdirSync(userHome)).toEqual([])
+})
+
+it('keeps setup actions, invalid names and duplicate targets out of project bundles', async (ctx) => {
+  const { options, bootstrap, contract, download } = fixture(ctx)
+  const { installation } = contract
+  for (const invalid of [
+    { hosts: ['codex', 'cursor'] },
+    { project: { agents: ['writer', 'writer'], commands: [] } },
+    { project: { agents: ['../escape'], commands: [] } },
+    { project: { agents: [], commands: ['note'] } },
+    { distribution: { required_skill_files: { note: ['install.py'] }, optional_setup: { codex: 'note/install.py' } } },
+    { role_vendor: { ...installation.role_vendor, setup: [{ command: 'install' }] } },
+  ]) {
+    write(bootstrap, stringify({ ...contract, installation: { ...installation, ...invalid } }))
+    await expect(syncToHosts(options)).rejects.toThrow(/project|role name|setup/iu)
+  }
+  expect(download).not.toHaveBeenCalled()
+})
+
+it('keeps unmanaged files, case collisions, redirected parents and active work intact', async (ctx) => {
+  const { options, project, userHome, skill, role, download } = fixture(ctx)
+  write(role, 'mine')
+  await expect(syncToHosts(options)).rejects.toThrow(/Unmanaged/u)
+  expect(fs.readFileSync(role, 'utf8')).toBe('mine')
+  fs.rmSync(role)
+  fs.mkdirSync(path.join(path.dirname(skill), 'Note'), { recursive: true })
+  await expect(syncToHosts(options)).rejects.toThrow(/case collision/u)
+  fs.rmSync(path.join(project, '.agents'), { recursive: true })
+  fs.symlinkSync(userHome, path.join(project, '.agents'), 'junction')
+  await expect(syncToHosts(options)).rejects.toThrow(/conflict|user or host/u)
+  expect(fs.readdirSync(userHome)).toEqual([])
+  fs.unlinkSync(path.join(project, '.agents'))
+  const lock = path.join(project, '.airules-install.lock', 'keep')
+  write(lock, 'busy')
+  await expect(syncToHosts(options)).rejects.toThrow(/EEXIST|in progress/u)
+  expect(fs.readFileSync(lock, 'utf8')).toBe('busy')
+  expect(download).not.toHaveBeenCalled()
+})
+
+it('detects missing, edited, added and linked files, including unexpected receipt paths', async (ctx) => {
+  const { options, project, receipt, skill, role } = fixture(ctx)
+  await syncToHosts(options)
+  const saved = fs.readFileSync(receipt, 'utf8')
+  const original = fs.readFileSync(role)
+  const mine = path.join(project, 'mine.txt')
+  write(mine, 'personal')
+  async function rejected() {
+    for (const action of [syncToHosts, verifyHosts, uninstallProject])
+      await expect(action(options)).rejects.toThrow()
+    expect(fs.readFileSync(mine, 'utf8')).toBe('personal')
+    expect(fs.existsSync(path.join(project, '.airules-install.lock'))).toBe(false)
+  }
+  fs.rmSync(role)
+  await rejected()
+  fs.writeFileSync(role, original)
+  write(path.join(skill, 'extra'), 'untracked')
+  await rejected()
+  fs.unlinkSync(path.join(skill, 'extra'))
+  fs.symlinkSync(project, path.join(skill, 'linked'), 'junction')
+  await rejected()
+  fs.unlinkSync(path.join(skill, 'linked'))
+  write(receipt, '{')
+  await rejected()
+  const state = JSON.parse(saved)
+  state.files['../../mine.txt'] = 'x'
+  write(receipt, JSON.stringify(state))
+  await rejected()
+  write(receipt, saved)
+  await uninstallProject(options)
+  expect(fs.readdirSync(project)).toEqual(['mine.txt'])
+})
+
+it('rolls back an interrupted install, update and uninstall, preserving existing parents', async (ctx) => {
+  const { options, source, project, role, receipt, skill } = fixture(ctx)
+  fs.mkdirSync(path.join(project, '.codex'))
+  const rename = fs.renameSync
+  const failOnce = (target: string) => {
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (to === target || from === target) {
+        spy.mockRestore()
+        throw new Error('interrupted')
+      }
+      rename(from, to)
+    })
+  }
+  failOnce(role)
+  await expect(syncToHosts(options)).rejects.toThrow('interrupted')
+  expect(fs.readdirSync(project)).toEqual(['.codex'])
+  expect(fs.readdirSync(path.join(project, '.codex'))).toEqual([])
+  await syncToHosts(options)
+  const saved = fs.readFileSync(receipt, 'utf8')
+  write(path.join(source, 'skills/note/SKILL.md'), 'second')
+  for (const action of [syncToHosts, uninstallProject]) {
+    failOnce(receipt)
+    await expect(action(options)).rejects.toThrow('interrupted')
+    expect(await verifyHosts(options)).toEqual(['codex'])
+    expect(fs.readFileSync(receipt, 'utf8')).toEqual(saved)
+    expect(fs.readFileSync(path.join(skill, 'SKILL.md'), 'utf8')).toBe('first')
+  }
+  await uninstallProject(options)
+  expect(fs.readdirSync(project)).toEqual(['.codex'])
+})
+
+it('rejects a different upstream scope or version and verifies upgrades offline', async (ctx) => {
+  const { options, contract, publish, source, project, bootstrap, download } = fixture(ctx)
+  const upstream = path.join(source, 'role.yaml')
+  const current = parse(fs.readFileSync(bootstrap, 'utf8'))
+  delete current.installation.project
+  write(upstream, stringify(current))
+  await expect(syncToHosts(options)).rejects.toThrow(/scope mismatch/u)
+  write(upstream, stringify({ ...contract, role_version: '2.0' }))
+  await expect(syncToHosts(options)).rejects.toThrow(/version/u)
+  expect(fs.readdirSync(project)).toEqual([])
+  publish()
+  await syncToHosts(options)
+  contract.role_version = '2.0'
+  contract.installation.project.agents.push('editor')
+  write(path.join(source, 'agents/editor.toml'), 'name = "editor"\n')
+  publish()
+  await expect(verifyHosts(options)).rejects.toThrow(/1.0.*2.0/u)
+  await syncToHosts(options)
+  expect(fs.existsSync(path.join(project, '.codex/agents/editor.toml'))).toBe(true)
+  download.mockClear()
+  await verifyHosts(options)
+  await uninstallProject(options)
+  expect(download).not.toHaveBeenCalled()
+  expect(fs.readdirSync(project)).toEqual([])
+})
+
+it('leaves a newer project installation intact if it changed during download', async (ctx) => {
+  const { options, source, download, receipt, skill } = fixture(ctx)
+  await syncToHosts(options)
+  const prior = fs.readFileSync(receipt, 'utf8')
+  write(path.join(source, 'skills/note/SKILL.md'), 'update')
+  const downloadSource = download.getMockImplementation()!
+  download.mockImplementationOnce((scratch, vendor) => {
+    const clone = downloadSource(scratch, vendor)
+    const current = JSON.parse(prior)
+    current.version = '2.0'
+    write(receipt, JSON.stringify(current))
+    return clone
+  })
+  await expect(syncToHosts(options)).rejects.toThrow(/changed while fetching/u)
+  expect(JSON.parse(fs.readFileSync(receipt, 'utf8')).version).toBe('2.0')
+  expect(fs.readFileSync(path.join(skill, 'SKILL.md'), 'utf8')).toBe('first')
+})
+
+it('restores the previous tree if removing newly empty parents fails', async (ctx) => {
+  const { options, project, role, receipt } = fixture(ctx)
+  await syncToHosts(options)
+  const rmdir = fs.rmdirSync
+  const failure = vi.spyOn(fs, 'rmdirSync').mockImplementation((dir, ...args) => {
+    if (dir === path.join(project, '.codex')) {
+      failure.mockRestore()
+      throw new Error('busy')
+    }
+    rmdir(dir, ...args)
+  })
+  await expect(uninstallProject(options)).rejects.toThrow('busy')
+  expect(fs.existsSync(receipt)).toBe(true)
+  expect(fs.existsSync(role)).toBe(true)
+  await verifyHosts(options)
+  await uninstallProject(options)
+  expect(fs.readdirSync(project)).toEqual([])
+})

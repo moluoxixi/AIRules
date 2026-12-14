@@ -4,11 +4,13 @@
 
 AIRules distributes versioned capability bundles to AI hosts. A bundle combines the shared skills, commands, MCP servers, bundle CLI, project workflows, agents, hooks, and runtime assets it needs.
 
-The source directory is now `bundles/`, replacing `roles/`. Each entry is an installable capability bundle; the Agents inside it can have separate execution roles. For compatibility, `role.yaml`, `role_id`, `extends_roles`, `role-assets`, and existing CLI arguments keep their names. Installed caches remain at `~/.moluoxixi/roles/<name>`.
+The source directory is now `bundles/`, replacing `roles/`. Each entry is an installable capability bundle; the Agents inside it can have separate execution roles. For compatibility, `role.yaml`, `role_id`, `extends_roles`, `role-assets`, and existing CLI arguments keep their names. User-level caches remain at `~/.moluoxixi/roles/<name>`.
 
 Existing users should first update the installer with `npm install --global moluoxixi-ai-rules@latest`, then install or sync using the current bundle name documented below. The new loader prefers `bundles/` and also reads the `roles/` layout from pinned older versions. Older installers do not understand the new source layout.
 
-There are two installation layers:
+Choose the installation scope for your bundle.
+
+- `airules install <role> --project <dir>` installs project bundles such as the LW 0.19.0 candidate into an existing project. The project directory is required.
 
 - `airules install <role>` installs user-level assets. It checks out pinned vendors, composes capabilities, projects skills through `~/.agents/skills`, distributes commands for each host, merges host MCP configuration, and installs declared bundle CLI packages.
 - `init-project` installs project-level assets. It invokes the native bundle CLI to generate `.moluoxixi/` or `.trellis/`, then adds the AIRules knowledge and Simplified Chinese compatibility extensions.
@@ -21,20 +23,20 @@ Use `$requirement-flow` to open a read-only business map in Codex. Follow a feat
 
 ### Install
 
+LW 0.19.0 is a local candidate. Use the commands below from the target project root once both the installer and remote bundle support project installation. Check that `airules --help` lists `--project` first. Older releases may install LW for the entire user account.
+
 ```bash
-npm install --global moluoxixi-ai-rules@latest
-airules install lite-workflow --host codex
-airules verify lite-workflow --host codex
-python3 -B ~/.agents/skills/requirement-flow/scripts/ponytail.py doctor --lw
+airules install lite-workflow --project . --host codex
+airules verify lite-workflow --project . --host codex
 ```
 
-These commands use the published installer and distribution source. Verify the local 0.18.0 candidate separately. The old `requirement-flow` bundle ID is retired. Existing skill names and project records remain available at the original paths.
+The project owns 17 skills and the manual `lw-experience` entry under `.agents/skills/`, eight roles under `.codex/agents/`, and the file inventory at `.airules/lite-workflow.json`. Run `install` again to update. To remove only this copy, run `airules uninstall lite-workflow --project .`. Existing project records and user settings stay in place.
 
 ### Features
 
 Explore the project, requirements, features, implementation and tasks. Open a requirement to check its state transitions, end-to-end frontend and backend behavior, and test evidence for each client. Development pauses when either review is missing or fails.
 
-This candidate checks official Ponytail resources at install time and respects disabled settings. Frontend, backend and UI checks load on demand. Selecting documents for reading leaves project settings alone. Explicitly request project setup to preview any changes. Invoke `lw-experience` to summarize lessons from selected tasks.
+Development tasks can read an existing, verified Ponytail plugin. LW leaves plugin installation, upgrades and shared preferences alone. Frontend, backend and UI checks load on demand. Selecting documents for reading leaves project settings alone. Explicitly request project setup to preview any changes. Invoke `lw-experience` to summarize lessons from selected tasks.
 
 ### Usage
 

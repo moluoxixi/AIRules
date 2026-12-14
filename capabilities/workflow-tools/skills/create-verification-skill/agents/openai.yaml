@@ -1,0 +1,3 @@
+interface:
+  display_name: 生成项目验证技能
+  short_description: 从真实使用路径创建项目专属验证技能并实跑正反两种场景

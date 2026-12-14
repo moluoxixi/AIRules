@@ -10,12 +10,36 @@ ROLES = ("lw-pm", "lw-pm-review", "lw-ui", "lw-developer", "lw-code-reviewer",
          "lw-test-designer", "lw-tester", "lw-bugfix")
 
 
+def project_receipt(root, project, skill):
+    if root != project.resolve(strict=True):
+        raise ValueError("LW 入口与所选项目不一致，请使用目标项目内的技能")
+    receipt = root / ".airules/lite-workflow.json"
+    if receipt.resolve() != receipt or not receipt.is_file():
+        raise ValueError("缺少有效的 LW 项目安装清单")
+    state = json.loads(receipt.read_bytes())
+    if (not isinstance(state, dict) or state.get("format") != 1 or state.get("role") != "lite-workflow"
+            or not isinstance(state.get("version"), str) or not state["version"]
+            or not isinstance(state.get("files"), dict)):
+        raise ValueError("LW 项目安装清单无效")
+    files = state["files"]
+    for name in ("SKILL.md", "scripts/role.py", "references/recovery.md"):
+        asset = skill / name
+        if (asset.resolve() != asset or not asset.is_file()
+                or files.get(asset.relative_to(root).as_posix()) != sha256(asset.read_bytes()).hexdigest()):
+            raise ValueError("LW 项目入口与安装清单不一致")
+    return files
+
+
 def definition(project, name):
-    # The installed skill is a flattened copy. Only trust the matching AIRules
-    # bundle, never a similarly named role supplied by the working directory.
+    if name not in ROLES:
+        raise ValueError("无法识别 LW 角色")
     skill = Path(__file__).resolve().parents[1]
     root = skill.parents[1]
-    if root.name != "lite-workflow" or not (root / "role.yaml").is_file():
+    files = None
+    if root.name == ".agents" and skill.parent.name == "skills":
+        files = project_receipt(root.parent, project, skill)
+        root = root.parent / ".codex"
+    elif root.name != "lite-workflow" or not (root / "role.yaml").is_file():
         # Host links resolve to <AIRules --home>/vendor/skills/lite-workflow.
         if root.name != "vendor" or skill.parent.name != "skills":
             raise ValueError("无法定位 LW 套装的安装目录，请重新安装")
@@ -28,9 +52,11 @@ def definition(project, name):
                 raise ValueError("LW 入口与套装版本不一致，请核对安装来源")
 
     role = root / "agents" / (name + ".toml")
-    if role.resolve().parent != root.resolve() / "agents" or role.is_symlink():
+    if role.resolve() != role or not role.is_file():
         raise ValueError("角色文件超出套装范围")
     data = role.read_bytes()
+    if files is not None and files.get(".codex/agents/" + role.name) != sha256(data).hexdigest():
+        raise ValueError("LW 角色与项目安装清单不一致")
     text = data.decode("utf-8").replace("\r\n", "\n")
     header, _, instructions = text.partition('\ndeveloper_instructions = """')
     if (not header.startswith(f'name = "{name}"\ndescription = "')
@@ -50,12 +76,22 @@ def definition(project, name):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", type=Path, required=True)
+    parser.add_argument("--ownership", action="store_true", help="登记前仅调查需求归属")
     parser.add_argument("--request", help="已登记的本次委派请求号")
     parser.add_argument("--version", help="与请求绑定的版本")
     parser.add_argument("name", choices=ROLES)
     args = parser.parse_args()
     try:
         result = definition(args.project, args.name)
+        if args.ownership:
+            if args.name != "lw-pm" or args.request is not None or args.version is not None:
+                parser.error("--ownership 仅用于登记前的 lw-pm 归属调查")
+            result["assignment"] = {
+                "stage": "ownership",
+                "choices": ["补充已有需求", "新建需求", "独立任务"],
+                "instruction": "只读调查，列依据、推荐和理由。本轮仅问归属，业务规则和后续问题等归属确认后再讨论。"
+                               "不启动完整 grilling，不另派人、不登记，交主会话核实人工①。"
+            }
         if args.request is not None or args.version is not None:
             if not all(x and x.strip() and x.isprintable() for x in (args.request, args.version)):
                 parser.error("--request 和 --version 必须同时给出非空值")

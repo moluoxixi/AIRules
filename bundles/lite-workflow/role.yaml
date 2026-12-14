@@ -1,14 +1,24 @@
 schema_version: 2
 role_id: lite-workflow
-role_version: 0.18.0
+role_version: 0.19.0
 status: experimental
 canonical_root: bundles/lite-workflow
 description: Coordinate independent development roles with human review, project panoramas, task cards and verifiable evidence.
 extends_roles: []
 provides:
-  capabilities: []
+  capabilities:
+    - productivity/grilling
+    - productivity/grill-me
+    - productivity/handoff
+    - engineering/tdd
+    - engineering/codebase-design
+    - task-framing
+    - workflow-tools
 installation:
   hosts: [codex]
+  project:
+    agents: [lw-pm, lw-pm-review, lw-ui, lw-developer, lw-code-reviewer, lw-test-designer, lw-tester, lw-bugfix]
+    commands: [lw-experience]
   assets:
     skills: skills
     commands: commands
@@ -31,9 +41,33 @@ installation:
     bootstrap_manifest: role.yaml
     full_role_path_required: true
     npm_embedded_source: false
-    optional_setup:
-      codex: requirement-flow/scripts/ponytail.py
     required_skill_files:
+      requirement-task:
+        - agents/openai.yaml
+      grilling:
+        - agents/openai.yaml
+      grill-me:
+        - agents/openai.yaml
+      handoff:
+        - agents/openai.yaml
+      reframe: [SKILL.md]
+      sharpen: [SKILL.md]
+      split-tasks:
+        - agents/openai.yaml
+      retro:
+        - agents/openai.yaml
+      create-verification-skill:
+        - agents/openai.yaml
+      review-architecture:
+        - agents/openai.yaml
+      tdd:
+        - agents/openai.yaml
+        - tests.md
+        - mocking.md
+      codebase-design:
+        - agents/openai.yaml
+        - DEEPENING.md
+        - DESIGN-IT-TWICE.md
       backend-review:
         - agents/openai.yaml
       frontend-review:

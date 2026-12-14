@@ -26,6 +26,8 @@ capabilities/
 │   ├── capability.yaml         # Anthropic frontend-design 上游声明
 │   ├── mcps.json               # Playwright
 │   └── README.md
+├── task-framing/capability.yaml # pstack 问题重述与任务深化
+├── workflow-tools/              # AIRules 拆分、复盘、架构和验证技能
 ├── productivity/capability.yaml # Matt Pocock productivity 上游声明
 └── engineering/capability.yaml # Matt Pocock engineering 上游声明
 ```
@@ -43,6 +45,25 @@ AIRules 自有共享 skills 实际存放在 `capabilities/<能力>/skills/`。�
 | [`frontend`](frontend/README.md) | Anthropic `frontend-design` | Playwright |
 | `productivity` | Matt Pocock productivity skills，包括 `grilling` | 无 |
 | `engineering` | Matt Pocock engineering skills | 无 |
+| `task-framing` | pstack 的 `reframe` 和 `sharpen` | 无 |
+| `workflow-tools` | `split-tasks`、`create-verification-skill`、`retro`、`review-architecture` | 无 |
+
+### 选用单个上游技能
+
+只有一个固定版本的上游 `namespace` 且没有额外安装操作的能力，可以在 `capability.yaml` 顶层用 `selectable_skills` 声明允许单选的子目录名。名称必须是小写字母、数字和连接号组成的单段名称。套装可按需选择，例如只引入追问与测试能力。
+
+```yaml
+provides:
+  capabilities: [productivity/grilling, engineering/tdd, engineering/codebase-design]
+```
+
+单选沿用原能力的仓库、固定版本和目录，分发完整技能目录。保留 `productivity`、`engineering` 仍表示整组。继承已有整组时，同组单选会被整组覆盖。未声明的选择直接报错。
+
+快捷入口可用 `name` 和 `requires` 指定必需的同组技能。依赖只能引用本组 `selectable_skills` 中直接列出的字符串。比如单选 [`productivity/grill-me`](productivity/capability.yaml) 会自动带上 `grilling`，两项都选也只分发一次。`grill-me` 和 `handoff` 保留上游的手动调用设置。接口设计未定时 `tdd` 会查阅 `codebase-design`，需要这一能力的套装可一起选择。
+
+共享方法不拥有项目的审批或写入权。目标容易误解时先用一句话复述，报告优先说明用户能看到的变化、证据、限制和待决定事项。拆分与复盘均先交草案。正式登记、改规则和发布沿用项目现有流程。架构评估与验证技能生成按需执行，项目专属的验证步骤留在对应项目。
+
+### 套装组合
 
 | Role | 继承 | 自身 Capabilities |
 |---|---|---|
@@ -51,6 +72,7 @@ AIRules 自有共享 skills 实际存放在 `capabilities/<能力>/skills/`。�
 | `trellis` | `development` | 无，使用模板的共享能力 |
 | `moluoxixi` | `development` | 无，使用模板的共享能力 |
 | `matt` | `development` | `engineering` |
+| `lite-workflow` | 无 | Matt 五个单选技能、`task-framing`、`workflow-tools` |
 
 套装选择示例：
 
@@ -65,6 +87,8 @@ provides:
 
 `bundles/<role>/role.yaml` 把共享能力放在 `provides`，把套装自身的安装设置放在 `installation`。套装自有的 `init-project`、hooks、agents、packages 等仍放在 `bundles/<role>/`，由 `role-assets` 全量远程同步。旧包若仍带有 `constants/skills.ts`，安装器会在没有 `role.yaml` 时兼容读取它；v2 声明不会执行这些旧模块。
 
+声明 `installation.project` 的套装只支持 Codex，安装时必须指定 `--project`。`distribution.required_skill_files` 必须覆盖全部选中技能。只有入口文件时列出 `SKILL.md`。`project.commands` 和 `project.agents` 分别列出手动命令及角色名。共享技能与命令都复制到项目的 `.agents/skills/`，角色放在 `.codex/agents/`。该模式不允许用户级包、MCP 和 setup 动作。
+
 共享能力的上游仓库、固定 commit 和投影路径统一以 `capability.yaml` 的 `vendors` 为准；套装通过 `provides.capabilities` 与 `extends_roles` 引用这些声明。
 
 ## 套装继承
@@ -77,6 +101,7 @@ provides:
 | `installation.role_vendor` | 当前套装的远程资产与专属 setup | 否 |
 | `installation.assets` | 当前套装的私有资产路径 | 否 |
 | `installation.hosts` | 宿主支持范围 | 否 |
+| `installation.project` | 仅安装到指定项目的技能、手动命令及角色 | 否 |
 | `installation.packages` | 套装 CLI 与 npm 安装声明 | 否 |
 | `installation.distribution`、`installation.entrypoints` | 分发约定与初始化入口 | 否 |
 

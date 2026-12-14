@@ -12,6 +12,8 @@ import { buildStagingPlan } from './vendor-staging.js'
 
 /** Use the selected role's source inventory, even if its installed projections were removed. */
 export function verifyInstalledRole(manifest: VendorManifest, moluoHome: string, userHome: string, role: string): void {
+  if (manifest.project)
+    throw new Error(`${role} requires --project for verification`)
   const plan = buildStagingPlan(manifest, moluoHome, role)
   if (plan.roleSource)
     verifyInstalledTree(plan.roleSource, path.join(moluoHome, 'roles', role), role)

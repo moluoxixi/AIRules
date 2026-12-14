@@ -82,7 +82,14 @@ export interface Vendor {
   links: VendorLink[]
 }
 
+export interface ProjectInstallation {
+  version: string
+  agents: string[]
+  commands: string[]
+}
+
 export interface VendorManifest {
+  project?: ProjectInstallation
   hosts?: string[]
   packages?: RolePackageConfig[]
   requiredSkillFiles?: Record<string, string[]>

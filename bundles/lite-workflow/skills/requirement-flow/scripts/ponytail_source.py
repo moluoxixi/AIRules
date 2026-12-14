@@ -12,9 +12,14 @@ NATIVE_FILES = (".agents/plugins/marketplace.json", ".codex-plugin/plugin.json",
                 "hooks/ponytail-mode-tracker.js", "hooks/ponytail-runtime.js", "hooks/ponytail-instructions.js",
                 "hooks/ponytail-config.js", "hooks/ponytail-map.js", "hooks/ponytail-band-import.js")
 CURRENT = "4b36f09c2754e7663f93afe1ee8b79b684e59356"
+NATIVE_UPDATE = "5cc61361772831d090f2f4c37129580d3be692ff"
+# Both verified 5.4.0 builds ship the same Skill texts. Leave either installation in place.
+CURRENT_NATIVE = (CURRENT, NATIVE_UPDATE)
 # Version, native manifests + hook modules, four Skill texts. The marketplace tracks
 # main, so even two official caches labelled 5.3.3 can contain different files.
 RELEASES = {
+    NATIVE_UPDATE: ("5.4.0", "fb7e84564132c7299ccd821ca7872748adbbb51048fc5b0bec72f6dc1acf49ab",
+                    "bf6746620d5ca9f65c6c955550ee38560bff9d378590f330a9352a7d8b6a9e11"),
     CURRENT: ("5.4.0", "647388b06fab9fa240898e922098f84bdaa45ebc8c4c348f87e0cfccd5fe2cd3",
               "bf6746620d5ca9f65c6c955550ee38560bff9d378590f330a9352a7d8b6a9e11"),
     "ebd1742556064e4e87d94a8060ab19626d48bef8": (

@@ -5,12 +5,13 @@ import { cp } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { parse, stringify } from 'yaml'
 import { ensureGlobalSkillLink, ensureInstallRoot, getDefaultInstallPaths, projectHostById } from '../../../scripts/lib/install.js'
 import { resolveRoleInheritance } from '../../../scripts/lib/roles.js'
-import { resolveToolPaths } from '../../../scripts/lib/tool.js'
+import { resolveToolPaths, syncToHosts, uninstallProject, verifyHosts } from '../../../scripts/lib/tool.js'
 import { rebuildVendorAssets } from '../../../scripts/lib/vendor-staging.js'
+import * as vendorSync from '../../../scripts/lib/vendor-sync.js'
 import { loadVendorManifest } from '../../../scripts/lib/vendors.js'
 import { verifyGlobalAgentSkills, verifyHost, verifyInstalledRole } from '../../../scripts/lib/verify.js'
 import { python, pythonIdentity, regressionName, regressionTimeout, runRegression } from './role-regressions.js'
@@ -18,11 +19,77 @@ import { python, pythonIdentity, regressionName, regressionTimeout, runRegressio
 const bundle = 'lite-workflow'
 const flowSkill = 'requirement-flow'
 const checks = ['backend-review', 'frontend-review', 'ui-review']
-const skills = ['lite-workflow', flowSkill, 'requirement-task', ...checks].sort()
+const localSkills = ['lite-workflow', flowSkill, 'requirement-task', ...checks]
+const shared = ['split-tasks', 'create-verification-skill', 'review-architecture', 'retro']
+const external = {
+  'mattpocock': {
+    'skills/productivity': ['grilling', 'grill-me', 'handoff'],
+    'skills/engineering': ['tdd', 'codebase-design'],
+  },
+  'cursor-plugins': { 'pstack/skills': ['reframe', 'sharpen'] },
+}
+const skills = [...localSkills, ...shared, ...Object.values(external).flatMap(group => Object.values(group).flat())].sort()
 const tests = fileURLToPath(new URL('.', import.meta.url))
 const bundleDirectory = path.resolve(tests, '..')
 const repo = path.resolve(bundleDirectory, '../..')
 const skill = path.join('.agents', 'skills', flowSkill)
+
+it('keeps the Orca team aligned with the local LW roles and review steps', () => {
+  const guide = readFileSync(path.join(bundleDirectory, 'ORCA.md'), 'utf8')
+  const roles = [...guide.matchAll(/^\| (LW [^|]+?) \| \[(lw-[a-z-]+)\]\(agents\/\2\.toml\)/gmu)]
+  const names = ['LW 项目负责人', ...roles.map(match => match[1])]
+  expect(names).toHaveLength(9)
+  expect(new Set(names).size).toBe(names.length)
+  expect(roles.map(match => `${match[2]}.toml`).sort()).toEqual(readdirSync(path.join(bundleDirectory, 'agents')).sort())
+  const templates = [...guide.matchAll(/^```text\n([\s\S]*?)\n```$/gmu)].map(match => match[1]!)
+  expect(templates).toHaveLength(3)
+  const [lead, work, group] = templates
+  for (const [, name, slug] of roles)
+    expect(lead).toContain(`${name}（${slug}）`)
+  // Orca treats a job title with an extra suffix as plain text, so nobody receives the handoff.
+  const mentions = (text: string) => [...new Set([...text.matchAll(/@(LW [\p{L}\p{N}-]+)/gu)].map(match => match[1]))].sort()
+  expect(mentions(lead!)).toEqual(names.slice(1).sort())
+  expect(lead).toContain('代码审核员 → @LW 代码审核')
+  expect(mentions(group!)).toEqual(['LW 项目负责人'])
+  for (const step of ['①', '②', '③', '④', 'grilling', 'tdd=true', '单端', '独立复测'])
+    expect(lead).toContain(step)
+  expect(work).toContain('本版角色职责')
+  expect(group).toContain('最终答复')
+  expect(group).toContain('消息 ID')
+  for (const text of templates)
+    expect(text).not.toMatch(/\.(?:agents|codex)\/skills\/|\.local\/share\/airules\//u)
+})
+
+async function stageShared(home: string, manifest: Awaited<ReturnType<typeof loadVendorManifest>>) {
+  const checkout = path.join(home, manifest.vendors['requirement-flow-role'].cloneDir)
+  const directory = 'capabilities/workflow-tools/skills'
+  await cp(path.join(repo, directory), path.join(checkout, directory), { recursive: true })
+  for (const [id, groups] of Object.entries(external)) {
+    const vendor = manifest.vendors[id]
+    expect(vendor.revision).toMatch(/^[a-f0-9]{40}$/u)
+    for (const [source, names] of Object.entries(groups)) {
+      for (const name of [...names, 'unselected']) {
+        const root = path.join(home, vendor.cloneDir, source, name)
+        mkdirSync(path.join(root, 'agents'), { recursive: true })
+        writeFileSync(path.join(root, 'SKILL.md'), `---\nname: ${name}\ndescription: Test ${name}\n---\n`)
+        writeFileSync(path.join(root, 'agents', 'openai.yaml'), 'interface: {}\n')
+        const files = name === 'tdd' ? ['tests.md', 'mocking.md'] : name === 'codebase-design' ? ['DEEPENING.md', 'DESIGN-IT-TWICE.md'] : []
+        for (const file of files)
+          writeFileSync(path.join(root, file), file)
+      }
+    }
+  }
+}
+
+// These fixtures simulate a pre-project installation for reading existing
+// roles. The current bootstrap must never enter the user-level installer.
+function legacyFixture(checkout: string, manifest: Awaited<ReturnType<typeof loadVendorManifest>>) {
+  const file = path.join(checkout, 'role.yaml')
+  const legacy = parse(readFileSync(file, 'utf8'))
+  delete legacy.installation.project
+  writeFileSync(file, stringify(legacy))
+  delete manifest.project
+}
 
 function snapshot(root: string): Record<string, string> {
   const files: Record<string, string> = {}
@@ -45,11 +112,13 @@ it.concurrent('loads roles from the projected --home even when the default bundl
     const userHome = path.join(sandbox, 'user')
     const { moluoHome: homeDir, manifestPath } = resolveToolPaths(repo, path.join(sandbox, '自定义 home'), userHome, bundle)
     const manifest = await loadVendorManifest(manifestPath)
+    await stageShared(homeDir, manifest)
     const checkout = path.join(homeDir, manifest.vendors['requirement-flow-role'].cloneDir, 'bundles', bundle)
     // Prepare the checkout independently of the synchronous installer. Native
     // recursive cpSync on Windows with Node 22 can corrupt a Chinese path.
     for (const name of ['role.yaml', 'skills', 'agents', 'commands'])
       await cp(path.join(bundleDirectory, name), path.join(checkout, name), { recursive: true })
+    legacyFixture(checkout, manifest)
     const review = path.join('skills', 'backend-review', 'SKILL.md')
     const original = readFileSync(path.join(bundleDirectory, review))
     expect(readFileSync(path.join(checkout, review))).toEqual(original)
@@ -110,7 +179,7 @@ it.concurrent('loads roles from the projected --home even when the default bundl
   }
 }, 60_000)
 
-it.concurrent('projects the LW entry and existing Codex skills without changing project documentation or instructions', async () => {
+it.concurrent('checks compatibility of legacy projections for the LW entry and Codex skills without changing project documentation or instructions', async () => {
   const sandbox = mkdtempSync(path.join(os.tmpdir(), 'airules-flow-role-'))
   try {
     const userHome = path.join(sandbox, 'user')
@@ -131,18 +200,21 @@ it.concurrent('projects the LW entry and existing Codex skills without changing 
     const manifest = await loadVendorManifest(manifestPath)
     expect(manifest.hosts).toEqual(['codex'])
     expect(manifest.packages).toEqual([])
-    expect(Object.keys(manifest.vendors)).toEqual(['requirement-flow-role'])
+    expect(Object.keys(manifest.vendors)).toEqual(['requirement-flow-role', ...Object.keys(external)])
+    await stageShared(homeDir, manifest)
     expect(Object.values(manifest.vendors).every(vendor => vendor.setup === undefined)).toBe(true)
     const vendor = manifest.vendors['requirement-flow-role']
     const checkout = path.join(homeDir, vendor.cloneDir, 'bundles', bundle)
     mkdirSync(path.dirname(checkout), { recursive: true })
-    cpSync(bundleDirectory, checkout, { recursive: true })
+    for (const name of ['role.yaml', 'skills', 'agents', 'commands'])
+      await cp(path.join(bundleDirectory, name), path.join(checkout, name), { recursive: true })
+    legacyFixture(checkout, manifest)
     const installPaths = { ...getDefaultInstallPaths(userHome), moluoHome: homeDir }
     async function projectRole() {
       const inventory = await rebuildVendorAssets({ homeDir, role: bundle, manifestPath, manifest })
       expect(inventory.skills).toEqual(skills)
       expect(inventory.commands).toEqual(['lw-experience'])
-      expect(manifest.optionalSetup?.codex).toBe('requirement-flow/scripts/ponytail.py')
+      expect(manifest.optionalSetup).toBeUndefined()
       // LW supplies project-scoped definitions. Installing the bundle must not
       // register them as global Codex roles or drop them on refresh.
       const agents = path.join(homeDir, 'roles', bundle, 'agents')
@@ -190,6 +262,24 @@ it.concurrent('projects the LW entry and existing Codex skills without changing 
     // Use the actual installation layout for role lookup, including the host's
     // flattened skill copy. No user-level or project-level agent is required.
     const source = path.join(homeDir, 'roles', bundle)
+    const ownership = (...args: string[]) => spawnSync(py.command, [
+      ...py.prefix,
+      '-B',
+      path.join(entry, 'scripts', 'role.py'),
+      '--project',
+      projects[0],
+      '--ownership',
+      ...args,
+    ], { encoding: 'utf8', env: { ...process.env, HOME: userHome, USERPROFILE: userHome, PYTHONUTF8: '1' } })
+    const first = ownership('lw-pm')
+    expect(first.status, first.stderr).toBe(0)
+    expect(JSON.parse(first.stdout).assignment).toMatchObject({
+      stage: 'ownership',
+      choices: ['补充已有需求', '新建需求', '独立任务'],
+    })
+    expect(ownership('lw-developer').status).toBe(2)
+    expect(ownership('lw-pm', '--request', 'R1', '--version', 'v1').status).toBe(2)
+    expect(resolveAgent('lw-pm')).not.toHaveProperty('assignment')
     for (const filename of readdirSync(path.join(source, 'agents'))) {
       const name = filename.slice(0, -5)
       expect(resolveAgent(name)).toMatchObject({
@@ -256,13 +346,35 @@ it.concurrent('projects the LW entry and existing Codex skills without changing 
     expect(() => verifyInstalledRole(manifest, homeDir, userHome, bundle)).toThrow('scripts/future.py')
     writeFileSync(upstreamManifest, originalManifest)
 
-    for (const name of skills) {
+    for (const name of localSkills) {
       const entry = path.join(checkout, 'skills', name, 'SKILL.md')
       const original = readFileSync(entry)
       rmSync(entry)
       await expect(rebuildVendorAssets({ homeDir, role: bundle, manifestPath, manifest })).rejects.toThrow(/SKILL.md/u)
       expect(() => verifyInstalledRole(manifest, homeDir, userHome, bundle)).toThrow(/SKILL.md/u)
       writeFileSync(entry, original)
+    }
+
+    const tdd = path.join(homeDir, manifest.vendors.mattpocock.cloneDir, 'skills/engineering/tdd')
+    for (const file of ['tests.md', 'mocking.md']) {
+      rmSync(path.join(tdd, file))
+      await expect(rebuildVendorAssets({ homeDir, role: bundle, manifestPath, manifest })).rejects.toThrow(file)
+      expect(readFileSync(path.join(userHome, '.agents/skills/tdd', file), 'utf8')).toBe(file)
+      writeFileSync(path.join(tdd, file), file)
+    }
+
+    // Losing a manual entry's policy or a shared helper must not replace a healthy installation.
+    for (const name of [...shared, 'grill-me', 'handoff']) {
+      const root = shared.includes(name)
+        ? path.join(homeDir, vendor.cloneDir, 'capabilities/workflow-tools/skills')
+        : path.join(homeDir, manifest.vendors.mattpocock.cloneDir, 'skills/productivity')
+      const asset = path.join(name, 'agents', 'openai.yaml')
+      const upstream = path.join(root, asset)
+      const original = readFileSync(upstream)
+      rmSync(upstream)
+      await expect(rebuildVendorAssets({ homeDir, role: bundle, manifestPath, manifest })).rejects.toThrow('openai.yaml')
+      expect(readFileSync(path.join(userHome, '.agents/skills', asset))).toEqual(original)
+      writeFileSync(upstream, original)
     }
 
     const changed = path.join(checkout, 'skills', flowSkill, 'SKILL.md')
@@ -290,3 +402,128 @@ it.sequential.each(['test_second_projects.py'])(regressionName, runRegression, r
 const readers = process.platform === 'win32' ? it.sequential : it.concurrent
 readers.each(['test_atlas.py', 'test_reader.py'])(regressionName, runRegression, regressionTimeout)
 it.sequential.each(['test_feature_scan.py', 'test_workflow_conflicts.py'])(regressionName, runRegression, regressionTimeout)
+
+it('requires an explicit project for LW before touching a user home or downloading vendors', async () => {
+  const sandbox = mkdtempSync(path.join(os.tmpdir(), 'lw-scope-'))
+  try {
+    const options = {
+      repoRoot: repo,
+      home: path.join(sandbox, 'global'),
+      userHome: path.join(sandbox, 'user'),
+      role: bundle,
+      host: 'codex',
+      skipVendors: true,
+      verify: true,
+    }
+    await expect(syncToHosts(options)).rejects.toThrow(/--project/u)
+    await expect(verifyHosts(options)).rejects.toThrow(/--project/u)
+    await expect(uninstallProject(options)).rejects.toThrow(/--project/u)
+    const manifestPath = path.join(bundleDirectory, 'role.yaml')
+    const manifest = await loadVendorManifest(manifestPath)
+    await expect(rebuildVendorAssets({ homeDir: options.home, role: bundle, manifestPath, manifest })).rejects.toThrow(/--project/u)
+    expect(() => verifyInstalledRole(manifest, options.home, options.userHome, bundle)).toThrow(/--project/u)
+    expect(readdirSync(sandbox)).toEqual([])
+  }
+  finally {
+    rmSync(sandbox, { recursive: true, force: true })
+  }
+})
+
+it('installs all LW assets per project and binds each role to that installation', async () => {
+  const sandbox = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'lw-project-')))
+  const userHome = path.join(sandbox, 'user')
+  const home = path.join(userHome, '.moluoxixi')
+  const upstream = path.join(sandbox, 'remote')
+  const [first, second] = ['first project', '第二项目'].map(name => path.join(sandbox, name))
+  const options = { repoRoot: repo, home, userHome, host: 'codex', role: bundle, project: first, skipVendors: false, verify: true }
+  const fetch = vi.spyOn(vendorSync, 'ensureVendorRepo').mockImplementation((scratch, vendor) => {
+    const clone = path.join(scratch, vendor.cloneDir)
+    cpSync(path.join(upstream, vendor.cloneDir), clone, { recursive: true, filter: () => true })
+    return clone
+  })
+  try {
+    const manifest = await loadVendorManifest(path.join(bundleDirectory, 'role.yaml'))
+    expect(Object.keys(manifest.requiredSkillFiles!).sort()).toEqual(skills)
+    expect(manifest.project?.commands).toEqual(['lw-experience'])
+    expect(manifest.optionalSetup).toBeUndefined()
+    await stageShared(upstream, manifest)
+    const source = path.join(upstream, manifest.vendors['requirement-flow-role'].cloneDir, 'bundles', bundle)
+    for (const name of ['role.yaml', 'skills', 'agents', 'commands'])
+      await cp(path.join(bundleDirectory, name), path.join(source, name), { recursive: true })
+
+    mkdirSync(path.join(userHome, '.agents/skills/grilling'), { recursive: true })
+    writeFileSync(path.join(userHome, '.agents/skills/grilling/SKILL.md'), 'another bundle')
+    const userBefore = snapshot(userHome)
+    for (const project of [first, second]) {
+      mkdirSync(path.join(project, '.codex'), { recursive: true })
+      mkdirSync(path.join(project, '.requirements'))
+      writeFileSync(path.join(project, '.requirements/tasks.json'), '[]')
+      writeFileSync(path.join(project, '.codex/config.toml'), '# keep')
+      writeFileSync(path.join(project, 'AGENTS.md'), '# rules')
+    }
+    const before = snapshot(first)
+    for (const project of [first, second]) {
+      const result = await syncToHosts({ ...options, project })
+      expect(result.project).toBe(project)
+      expect(await verifyHosts({ ...options, project })).toEqual(['codex'])
+      expect(readdirSync(path.join(project, '.agents/skills')).sort()).toEqual([...skills, 'lw-experience'].sort())
+      expect(snapshot(path.join(project, '.codex/agents'))).toEqual(snapshot(path.join(source, 'agents')))
+      const policy = path.join(project, '.agents/skills/lw-experience/agents/openai.yaml')
+      expect(parse(readFileSync(policy, 'utf8')).policy.allow_implicit_invocation).toBe(false)
+      expect(existsSync(path.join(project, '.codex/skills'))).toBe(false)
+      expect(readdirSync(path.join(project, '.airules'))).toEqual(['lite-workflow.json'])
+      expect(snapshot(userHome)).toEqual(userBefore)
+    }
+
+    const py = python()
+    const entry = path.join(first, '.agents/skills/lite-workflow/scripts/role.py')
+    const invoke = (project: string, name: string) => spawnSync(py.command, [
+      ...py.prefix,
+      '-B',
+      entry,
+      '--project',
+      project,
+      name,
+    ], { encoding: 'utf8', env: { ...process.env, HOME: userHome, USERPROFILE: userHome, PYTHONUTF8: '1' } })
+    for (const name of manifest.project!.agents) {
+      const loaded = invoke(first, name)
+      expect(loaded.status, loaded.stderr).toBe(0)
+      expect(JSON.parse(loaded.stdout)).toMatchObject({
+        project_file_matches: true,
+        source: path.join(first, '.codex/agents', `${name}.toml`),
+      })
+    }
+    expect(invoke(second, 'lw-pm').status).toBe(2)
+    const pm = path.join(first, '.codex/agents/lw-pm.toml')
+    const original = readFileSync(pm)
+    appendFileSync(pm, '\n# local change')
+    expect(invoke(first, 'lw-pm').status).toBe(2)
+    await expect(verifyHosts(options)).rejects.toThrow('lw-pm.toml')
+    await expect(syncToHosts(options)).rejects.toThrow('lw-pm.toml')
+    await expect(uninstallProject(options)).rejects.toThrow('lw-pm.toml')
+    expect(readFileSync(pm, 'utf8')).toContain('local change')
+    writeFileSync(pm, original)
+
+    const changed = path.join(source, 'skills/lite-workflow/SKILL.md')
+    const installed = '.agents/skills/lite-workflow/SKILL.md'
+    appendFileSync(changed, '\nnew revision\n')
+    await syncToHosts(options)
+    await syncToHosts(options)
+    expect(readFileSync(path.join(first, installed))).toEqual(readFileSync(changed))
+    expect(readFileSync(path.join(second, installed), 'utf8')).not.toContain('new revision')
+    expect(invoke(first, 'lw-pm').status).toBe(0)
+    for (const project of [first, second]) {
+      expect(await uninstallProject({ ...options, project })).toBe(project)
+      expect(snapshot(project)).toEqual(before)
+      expect(readdirSync(project).sort()).toEqual(['.codex', '.requirements', 'AGENTS.md'])
+      expect(readdirSync(path.join(project, '.codex'))).toEqual(['config.toml'])
+    }
+    expect(snapshot(userHome)).toEqual(userBefore)
+    expect(existsSync(home)).toBe(false)
+    expect(fetch.mock.calls.every(([scratch]) => !existsSync(scratch))).toBe(true)
+  }
+  finally {
+    fetch.mockRestore()
+    rmSync(sandbox, { recursive: true, force: true })
+  }
+}, 60_000)

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { parse } from 'yaml'
 import { updateRepository } from './repository-update.js'
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -30,6 +31,7 @@ function updateBeforeInstall() {
       'home': { type: 'string' },
       'host': { type: 'string' },
       'no-verify': { type: 'boolean' },
+      'project': { type: 'string' },
       'repo-root': { type: 'string' },
       'role': { type: 'string' },
       'skip-vendors': { type: 'boolean' },
@@ -37,7 +39,7 @@ function updateBeforeInstall() {
     },
     strict: true,
   })
-  if (values.help === true)
+  if (values.help === true || values.project !== undefined)
     return
   if (positionals.length !== 1 && values.role === undefined)
     return
@@ -48,6 +50,10 @@ function updateBeforeInstall() {
     return
 
   const repoRoot = path.resolve(optionValue('--repo-root') ?? packageRoot)
+  // Resolve project scope before any checkout update, even on a missing flag.
+  const bootstrap = path.join(repoRoot, 'bundles', role, 'role.yaml')
+  if (existsSync(bootstrap) && parse(readFileSync(bootstrap, 'utf8'))?.installation?.project)
+    throw new Error(`${role} requires --project <directory>`)
   const update = updateRepository(repoRoot, { rebuild: repoRoot === packageRoot })
   if (update.kind === 'package') {
     console.log(`[update] Git checkout unavailable; using packaged AIRules at ${repoRoot}`)

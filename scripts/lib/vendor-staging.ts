@@ -196,6 +196,7 @@ function requireCanonicalRoleContract(roleRoot: string, role: string, vendorId: 
     skillsRoot,
     commandsRoot,
     requiredSkillFiles: requiredSkillFiles(contract),
+    project: contract.project,
     skillsOnly: assets?.skills !== undefined && Object.keys(assets).length === 1,
     mcp: requireRoleAssetRoot(assets, 'mcp', roleManifest),
   }
@@ -462,6 +463,8 @@ export function buildStagingPlan(
     roleSource = resolveRoleSource(homeDir, role, roleDeclaration.vendorId, roleDeclaration.source)
     roleVendorId = roleDeclaration.vendorId
     const roots = requireCanonicalRoleContract(roleSource, role, roleVendorId, roleDeclaration.source)
+    if (Boolean(roots.project) !== Boolean(manifest.project))
+      throw new Error(`Project installation scope mismatch for "${role}". Update the AIRules installer and distribution together.`)
     sourceRequiredFiles = roots.requiredSkillFiles
     roleAssets = expandRoleAssets(roleSource, roots.skillsRoot, roots.commandsRoot, roleVendorId, roleDeclaration.setup, roleDeclaration.origin)
     if (roots.skillsOnly && !roleAssets.some(asset => asset.kind === 'skill') && !uniqueOrdinary.some(asset => asset.kind === 'skill'))
@@ -902,6 +905,8 @@ export function cleanupEmptyVendorSkillDirectories(homeDir: string, rollback?: P
 export async function rebuildVendorAssets(options: RebuildVendorAssetsOptions): Promise<VendorAssetInventory> {
   const role = requireRoleName(options.role)
   const manifest = options.manifest ?? await loadVendorManifest(options.manifestPath)
+  if (manifest.project)
+    throw new Error(`${role} requires --project and cannot be staged in a user installation`)
   const plan = buildStagingPlan(manifest, options.homeDir, role)
   const { buildRoot, stagingRoot, roleStagingRoot } = materializePlan(plan, role)
   const finalVendorRoot = path.resolve(options.homeDir, 'vendor')

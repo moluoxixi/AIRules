@@ -328,7 +328,7 @@ class LifecycleFixture(unittest.TestCase):
         return row["id"], row["version"], row["history"][-1]["at"]
 
     def stage(self, stage, report, key="T1", more=()):
-        self.create(key, stage, report, more=more)
+        opened = self.create(key, stage, report, more=more)
         report = self.threads["t" + str(self.n)]["answer"]["report"]
         pending = self.dispatch(key, stage, action="receipt", data=report)
         self.assertEqual(pending["effect"], "relay")
@@ -336,6 +336,7 @@ class LifecycleFixture(unittest.TestCase):
         if pending["request"]["owner"] != pending["request"]["main"]:
             self.dispatch(key, stage, action="ack", more=("--by", "owner"))
         self.assertEqual(self.dispatch(key, stage, action="ack")["effect"], "advance")
+        return opened
 
     def receive(self, pending):
         row = pending["request"]
@@ -413,6 +414,174 @@ class LifecycleFixture(unittest.TestCase):
 
 
 class LifecycleTest(LifecycleFixture):
+    def test_tdd_opt_out_is_the_ordinary_round_in_either_order(self):
+        self.start()
+        prepare = ("prepare", "T1", "--round", 1)
+        self.cmd(*prepare, data=self.params)
+        before = self.snapshot()
+        self.cmd(*prepare, data=dict(self.params, tdd=False))
+        self.assertEqual(self.snapshot(), before)
+        self.reject(*prepare, data=dict(self.params, tdd=True), message="轮次冲突")
+        self.cmd("prepare", "T1", "--round", 2, data=dict(self.params, tdd=False))
+        self.assertNotIn("tdd", self.model()["tasks"][0]["rounds"][-1])
+        self.cmd("prepare", "T1", "--round", 2, data=self.params)
+
+    def test_tdd_split_selects_only_the_assigned_end_and_does_not_leak_the_other_entry(self):
+        self.params["tdd"] = True
+        only_pc = {"case": "C1", "entry": "撤回按钮", "observe": "显示撤回", "scope": ["PC"]}
+        api = {"case": "C2", "entry": "withdraw", "observe": "跨店被拒绝"}
+        self.target["acceptance"].append("跨店拒绝")
+        self.target["acceptanceScope"] = {"跨店拒绝": ["服务端"]}
+        self.design["cases"].append(dict(CASE, id="C2", rule="跨店拒绝", expected=brief(DENIED)))
+        self.design["tdd"] = [only_pc, api]
+        self.split_round()
+        first = self.dispatch("T1", "develop", request="front", data={**SPLIT, "part": "front"})
+        second = self.dispatch("T1", "develop", request="back", data={"part": "back"})
+        self.assertEqual(first["tdd"], [only_pc])
+        self.assertEqual(second["tdd"], [api])
+        self.assertEqual(first["template"]["report"], {"tdd": [only_pc]})
+        self.assertEqual(second["template"]["report"], {"tdd": [api]})
+        self.assertEqual(self.model()["tasks"][0]["rounds"][0]["cases"]["tdd"], [only_pc, api])
+        self.part_writer(first, {**self.code("front"), "tdd": [api]})
+        with self.assertRaisesRegex(ValueError, "TDD"):
+            self.part_ack("front")
+
+    def test_tdd_empty_repair_list_is_not_missing_or_another_ends_work(self):
+        self.params["tdd"] = True
+        api = {"case": "C1", "entry": "withdraw", "observe": "回读状态", "scope": ["服务端"]}
+        self.design["tdd"] = [api]
+        self.target["scope"] = ["PC", "服务端"]
+        self.params.update(scope=self.target["scope"], integration="required")
+        self.start()
+        self.plan_round()
+        self.stage("develop", {**self.code(), "tdd": [api]})
+        self.stage("pre", self.defect("B1"))
+        self.create("T1", "fix", lambda: {**self.code(value="fixed"), "rootCause": "遗漏", "fixedAt": AT},
+                    more=("--bug", "B1"))
+        original = self.threads["t" + str(self.n)]["answer"]["report"]
+        for key in ({}, {"tdd": [api]}):
+            original.update(key)
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "TDD"):
+                self.dispatch("T1", "fix", action="receipt", data=original)
+        original["tdd"] = []
+        self.assertEqual(self.dispatch("T1", "fix", action="receipt", data=original)["effect"], "relay")
+
+    def test_tdd_writer_must_return_exactly_the_dispatched_checklist(self):
+        self.start()
+        self.params["tdd"] = True
+        entry = {"case": "C1", "entry": "withdraw", "observe": "回读状态"}
+        self.design["tdd"] = [entry]
+        self.plan_round()
+        code = self.code()
+        self.create("T1", "develop", {**code, "tdd": [entry]})
+        original = self.threads["t" + str(self.n)]["answer"]
+        for wrong in [{}, {"tdd": True}, {"tdd": []}, {"tdd": [dict(entry, entry="another")]}]:
+            original["report"] = {**code, **wrong}
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "TDD"):
+                self.dispatch("T1", "develop", action="receipt", data=original["report"])
+        self.assertNotIn("candidate", self.model()["tasks"][0]["rounds"][0])
+        original["report"] = {**code, "tdd": [entry]}
+        self.dispatch("T1", "develop", action="receipt", data=original["report"])
+        self.assertEqual(self.dispatch("T1", "develop", action="ack")["effect"], "advance")
+
+    def test_tdd_review_gets_the_checklist_and_repair_excludes_unrelated_ends(self):
+        self.params["tdd"] = True
+        api = {"case": "C1", "entry": "withdraw", "observe": "状态变为已撤回", "scope": ["服务端"]}
+        self.design["tdd"] = [api]
+        self.target["scope"] = ["PC", "服务端"]
+        self.params.update(scope=self.target["scope"], integration="required")
+        self.start()
+        self.plan_round()
+        self.stage("develop", {**self.code(), "tdd": [api]})
+        reviewed = self.stage("pre", self.defect("B1"))
+        self.assertEqual(reviewed["tdd"], [api])
+        repair = self.stage("fix", lambda: {**self.code(value="fixed"), "rootCause": "页面遗漏", "fixedAt": AT, "tdd": []},
+                            more=("--bug", "B1"))
+        self.assertEqual(repair["request"]["batch"]["scope"], ["PC"])
+        self.assertEqual(repair["tdd"], [])
+        self.assertEqual(repair["template"]["report"], {"tdd": []})
+        self.assertEqual(self.stage("pre", PASS)["tdd"], [api])
+        self.stage("integration", self.observations())
+        self.assertEqual(self.stage("post", PASS)["tdd"], [api])
+        final = self.stage("test", {**self.observations(), "regression": "跨店", "retested": ["B1"]})
+        self.assertNotIn("tdd", final)
+        task = self.model()["tasks"][0]
+        self.assertEqual(task["bugs"][0]["status"], "closed")
+        self.assertEqual(task["rounds"][0]["delivery"]["candidate"], "fixed")
+
+    def test_tdd_cannot_expand_a_case_beyond_its_reviewed_scope(self):
+        rd = {"tdd": True, "scope": ["PC", "服务端"], "acceptance": [CASE["rule"]],
+              "acceptanceScope": {CASE["rule"]: ["PC"]}}
+        check = self.tools["life"]["dispatcher"]()["checks"]
+        entry = {"case": "C1", "entry": "withdraw", "observe": "回读状态"}
+        for scope in ("PC", [], ["PC", "PC"], ["手机"], ["PC", "服务端"]):
+            with self.subTest(scope=scope), self.assertRaises(ValueError):
+                check(dict(self.design, tdd=[dict(entry, scope=scope)]), rd)
+
+    def test_tdd_uses_reviewed_cases_and_both_existing_decisions(self):
+        self.start()
+        self.params["tdd"] = True
+        boundaries = [{"case": "C1", "entry": "can_withdraw", "observe": "返回是否允许撤回"}]
+        self.design["tdd"] = boundaries
+        self.plan_round(authorize=False)
+        preview = self.permit("approve", "T1", "both", "--round", 1)
+        self.assertEqual(len(preview["decisions"]), 2)
+        self.assertIn("TDD", preview["decisions"][0])
+        self.assertEqual(preview["selected"]["tdd"], boundaries)
+        self.cmd("approve", "T1", "cases", "--round", 1)
+        with self.assertRaisesRegex(ValueError, "人工决定"):
+            self.dispatch("T1", "develop", request="early")
+        self.cmd("approve", "T1", "start", "--round", 1)
+        opened = self.dispatch("T1", "develop", request="ready")
+        self.assertEqual(opened["tdd"], boundaries)
+        self.assertEqual(opened["effect"], "create")
+
+    def test_tdd_missing_or_unrelated_boundary_never_advances_design(self):
+        self.start()
+        self.params["tdd"] = True
+        self.cmd("prepare", "T1", "--round", 1, data=self.params)
+        good = {"case": "C1", "entry": "can_withdraw", "observe": "允许撤回"}
+        check = self.tools["life"]["dispatcher"]()["checks"]
+        for wrong in [None, [], [dict(good, entry=" ")], [dict(good, observe="")],
+                      [dict(good, case="C2")], [good, good], [dict(good, approved=True)]]:
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                check(dict(self.design, tdd=wrong), self.params | {"acceptance": self.target["acceptance"]})
+        with self.assertRaisesRegex(ValueError, "TDD"):
+            self.stage("design", self.design)
+        self.assertNotIn("cases", self.model()["tasks"][0]["rounds"][0])
+
+    def test_tdd_cannot_be_enabled_by_an_unreviewed_design_or_truthy_string(self):
+        self.start()
+        self.reject("prepare", "T1", "--round", 1, data=dict(self.params, tdd="true"), message="tdd")
+        self.cmd("prepare", "T1", "--round", 1, data=self.params)
+        self.design["tdd"] = [{"case": "C1", "entry": "can_withdraw", "observe": "允许撤回"}]
+        with self.assertRaisesRegex(ValueError, "TDD"):
+            self.stage("design", self.design)
+
+    def test_tdd_revision_requires_new_review_and_only_renews_cases(self):
+        self.start()
+        self.params["tdd"] = True
+        self.design["tdd"] = [{"case": "C1", "entry": "withdraw", "observe": "回读状态"}]
+        self.plan_round()
+        original = self.model()["tasks"][0]["rounds"][0]["approvals"]
+        self.cmd("revise", "T1", "cases", "--round", 1)
+        self.design["tdd"][0]["entry"] = "withdraw_v2"
+        self.stage("design", self.design)
+        self.reject("approve", "T1", "cases", "--round", 1, "--preview")
+        self.stage("cases", PASS)
+        with self.assertRaisesRegex(ValueError, "人工决定"):
+            self.dispatch("T1", "develop", request="too-early")
+        self.approved("approve", "T1", "cases", "--round", 1)
+        current = self.model()["tasks"][0]["rounds"][0]["approvals"]
+        self.assertNotEqual(original["cases"], current["cases"])
+        self.assertEqual(original["start"], current["start"])
+        self.stage("develop", {**self.code(), "tdd": self.design["tdd"]})
+        self.stage("pre", self.defect("B1"))
+        opened = self.dispatch("T1", "fix", request="fix", more=("--bug", "B1"))
+        self.assertEqual(opened["tdd"], self.design["tdd"])
+        self.assertEqual(opened["template"]["report"], {"tdd": self.design["tdd"]})
+        self.assertEqual(opened["effect"], "create")
+
     def split_round(self, authorize=True, *, dependency=False):
         self.target["scope"] = ["PC", "服务端"]
         if self.card.exists():

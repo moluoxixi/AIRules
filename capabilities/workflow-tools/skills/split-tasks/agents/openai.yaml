@@ -1,0 +1,3 @@
+interface:
+  display_name: 拆分任务
+  short_description: 按可验收的业务结果拆分任务并标出依赖、风险和可并行项

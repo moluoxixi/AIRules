@@ -1,0 +1,3 @@
+interface:
+  display_name: 复盘开发过程
+  short_description: 从已验证的工作记录中提取可以阻止错误复发的改进建议

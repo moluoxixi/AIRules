@@ -1,5 +1,10 @@
 schema_version: 1
 capability_id: productivity
+selectable_skills:
+  - grilling
+  - name: grill-me
+    requires: [grilling]
+  - handoff
 description: Matt Pocock productivity skills.
 vendors:
   - name: mattpocock

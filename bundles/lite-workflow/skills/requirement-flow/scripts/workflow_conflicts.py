@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Read-only inventory of project workflow settings that may conflict with RF + Ponytail full."""
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -457,6 +458,22 @@ def add_finding(report, *, path, line=None, severity, status, category, evidence
     report["findings"].append(finding)
 
 
+def bundled_guide(project, relpath, content, report):
+    # The guide quotes legacy directives as examples. Still scan local edits.
+    if relpath != ".agents/skills/requirement-flow/references/workflow-conflicts.md":
+        return False
+    receipt = ".airules/lite-workflow.json"
+    if not (project / receipt).is_file():
+        return False
+    try:
+        state = json.loads(read_candidate(project, receipt, report) or "{}")
+        return (isinstance(state, dict) and state.get("format") == 1 and state.get("role") == "lite-workflow"
+                and isinstance(state.get("files"), dict)
+                and state["files"].get(relpath) == sha256(content.encode("utf-8")).hexdigest())
+    except (ValueError, OSError):
+        return False
+
+
 def scan_project(project):
     report = {
         "format": FORMAT_VERSION,
@@ -476,7 +493,7 @@ def scan_project(project):
 
     for relpath, kind in candidates:
         content = read_candidate(project, relpath, report)
-        if content is None:
+        if content is None or bundled_guide(project, relpath, content, report):
             continue
         report["scanned_files"] += 1
 
