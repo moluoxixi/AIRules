@@ -41,18 +41,18 @@ WORKFLOW_FILES = ["role-workflow.test.ts"]
 VITEST_FILES = READER_FILES + WORKFLOW_FILES
 READER_SUITES = [
     ("test_evidence.py", 29), ("test_panorama.py", 17), ("test_second_projects.py", 6),
-    ("test_feature_scan.py", 21), ("test_reader.py", 101), ("test_ponytail.py", 33),
-    ("test_workflow_conflicts.py", 32), ("test_atlas.py", 111), ("test_codex_host.py", 71),
+    ("test_feature_scan.py", 21), ("test_reader.py", 101), ("test_ponytail.py", 37),
+    ("test_workflow_conflicts.py", 33), ("test_atlas.py", 111), ("test_codex_host.py", 71),
     ("test_lw_connect.py", 37),
 ]
 WORKFLOW_SUITES = [
-    ("test_lifecycle.py", 93), ("test_archive.py", 17), ("test_lw_dispatch.py", 13),
+    ("test_lifecycle.py", 103), ("test_archive.py", 17), ("test_lw_dispatch.py", 13),
     ("test_project.py", 26), ("test_recovery.py", 44),
 ]
 PYTHON_SUITES = READER_SUITES + WORKFLOW_SUITES
 GROUPS = {
-    "full": (VITEST_FILES, 322, PYTHON_SUITES),
-    "reader": (READER_FILES, 317, READER_SUITES),
+    "full": (VITEST_FILES, 325, PYTHON_SUITES),
+    "reader": (READER_FILES, 320, READER_SUITES),
     "workflow": (WORKFLOW_FILES, 5, WORKFLOW_SUITES),
 }
 BROWSER_ATLAS_MINIMUM = 32
