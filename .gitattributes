@@ -1,3 +1,6 @@
+# LW includes shared skill policies in the distribution fingerprint.
+capabilities/*/skills/**/agents/openai.yaml text eol=lf
+
 # Preserve the selected Moluoxixi role files byte-for-byte on every platform.
 bundles/moluoxixi/.agents/** -text whitespace=-trailing-space
 bundles/moluoxixi/.claude/** -text whitespace=-trailing-space
