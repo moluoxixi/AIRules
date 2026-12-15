@@ -1,0 +1,7 @@
+schema_version: 1
+capability_id: agent-orchestration
+description: Maintain project Skill triggers and refresh installed agents offline.
+role_projections:
+  - kind: namespace
+    source_dir: skills
+    output: agent-orchestration

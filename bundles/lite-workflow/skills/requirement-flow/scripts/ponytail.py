@@ -12,7 +12,7 @@ import sys
 
 sys.dont_write_bytecode = True
 SCRIPTS = Path(__file__).resolve().parent
-PROJECT_INSTALL = SCRIPTS.parents[2].name == ".agents" and SCRIPTS.parents[1].name == "skills"
+PROJECT_INSTALL = SCRIPTS.parents[2].name in (".agents", ".claude") and SCRIPTS.parents[1].name == "skills"
 console = run_path(str(SCRIPTS / "cli_output.py"))
 source = run_path(str(SCRIPTS / "ponytail_source.py"))
 rpc = run_path(str(SCRIPTS / "codex_host.py"))["rpc"]
@@ -80,11 +80,13 @@ def default_mode(environment, expected=None, session=None):
         folder = environment.get("APPDATA") or Path.home() / "AppData/Roaming"
     config = Path(folder or Path.home() / ".config") / "ponytail/config.json"
     override = normalized(environment.get("PONYTAIL_DEFAULT_MODE"))
-    try:
-        data = json.loads(config.read_text(encoding="utf-8-sig"))
-    except (FileNotFoundError, ValueError):
-        data = {}
-    configured = normalized(data.get("defaultMode")) if isinstance(data, dict) else None
+    configured = None
+    if not session and not override:
+        try:
+            data = json.loads(config.read_text(encoding="utf-8-sig"))
+        except (FileNotFoundError, ValueError):
+            data = {}
+        configured = normalized(data.get("defaultMode")) if isinstance(data, dict) else None
     mode = session or override or configured or "full"
     return {"expected": expected, "effective": mode, "config_path": str(config),
             "source": "session" if session else "environment" if override else "config_file" if configured else "builtin_default",
@@ -151,16 +153,20 @@ def scoped_text(skill, text, mode):
     return f"仅用于当前 LW 研发任务，档位 {mode}。本任务结束或退出 LW 时停止。\n\n{body}"
 
 
+def disabled_enhancement(report):
+    report.update(enhancement="disabled", next_step="已按用户选择关闭，本次不加载 LW 增强。")
+    return report
+
+
 def lw(report, args, cwd, home, environment, plugin):
+    if plugin and plugin.get("enabled") is not True:
+        return disabled_enhancement(report)
     setting, market = checked_config(cwd, environment, args.timeout)
-    mode = default_mode(environment, session=args.session_mode)
-    report["default_mode"] = mode
+    if setting is not None and setting.get("enabled") is False:
+        return disabled_enhancement(report)
+    mode = report["default_mode"]
     report["enhancement"] = "unavailable"
     report["next_step"] = RETRY
-    if (mode["effective"] == "off" or setting is not None and setting.get("enabled") is False
-            or plugin and plugin.get("enabled") is not True):
-        report.update(enhancement="disabled", next_step="已按用户选择关闭，本次不加载 LW 增强。")
-        return report
     # A pending snapshot survives a killed upgrade and is separate from private installs.
     backup = home / "lite-workflow" / "ponytail-previous.json"
     retained = None if PROJECT_INSTALL else source["cached_bundle"](backup)
@@ -234,6 +240,10 @@ def inspect(args):
               "skill": {"status": "not_read"}, "warnings": [], "problems": []}
     next_steps = []
     try:
+        if args.lw:
+            report["default_mode"] = default_mode(environment, session=args.session_mode)
+            if report["default_mode"]["effective"] == "off":
+                return disabled_enhancement(report)
         plugin = installed_plugin(environment, args.timeout)
         report["plugin"] = ({"status": "installed", "enabled": plugin.get("enabled") is True, "version": plugin["version"]}
                             if plugin else {"status": "missing"})

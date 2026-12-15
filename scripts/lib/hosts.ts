@@ -16,6 +16,8 @@ export const HOST_IDS: string[] = HOST_CONFIGS.map(host => host.id)
 /** 从源码或 npm 包自身读取声明，不依赖 CLI 的工作目录。 */
 export function resolveHostDeclarationPath(): string {
   const moduleDirectory = path.dirname(fileURLToPath(import.meta.url))
+  if (path.basename(fileURLToPath(import.meta.url)) === 'airules.mjs')
+    return path.join(moduleDirectory, 'hosts', 'hosts.yaml')
   const candidates = [
     path.resolve(moduleDirectory, '..', '..', 'hosts', 'hosts.yaml'),
     path.resolve(moduleDirectory, '..', '..', '..', 'hosts', 'hosts.yaml'),

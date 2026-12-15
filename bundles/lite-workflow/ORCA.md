@@ -10,7 +10,9 @@ LW 原有分工是主会话加八个专业角色。Codex 里的主会话本身�
 
 ## 1. 核对来源、环境和范围
 
-以下路径相对于本文件所在的 LW 套装根目录。安装时从**同一版本**的套装取材。不要从本机全局安装目录补齐缺失角色。先读 [role.yaml](role.yaml)、[主会话规则](skills/lite-workflow/SKILL.md)、[修复与复验](skills/lite-workflow/references/recovery.md) 和下表的角色文件。主会话规则决定阶段与权限，文末模板负责适配 Orca。若上游已改动，先核对受影响的分工和模板。
+以下路径相对于同一版 LW 分发目录。表中的 `agents/` 保存标准岗位职责，适用于只同步职责的群。用户要求带上某个项目的专业能力时，先在对应 Codex 项目运行 `node .airules/lite-workflow.runtime/compose.mjs --check`，用该项目 `.codex/agents/` 中完整的八份 TOML，确认成员可读同版项目技能。只为明确指定的项目使用这份编排，避免把个人或行业方法带到其他群。项目更新后需按授权重新核对群内角色。
+
+安装时从**同一版本**的套装取材。不要从本机全局安装目录补齐缺失角色。先读 [role.yaml](role.yaml)、[主会话规则](skills/lite-workflow/SKILL.md)、[常见场景](skills/lw-scenarios/SKILL.md)、[改动验证](skills/lw-changes/SKILL.md)、[修复与复验](skills/lite-workflow/references/recovery.md) 和下表的角色文件。主会话规则决定阶段与权限，文末模板负责适配 Orca。若上游已改动，先核对受影响的分工和模板。
 
 | Orca 中的完整名称 | 角色来源 | 新建时的职责简介 |
 | --- | --- | --- |
@@ -65,7 +67,9 @@ orca bot set --environment local --bot 'LW 项目负责人' --model 'ccs-ai/gpt-
 from pathlib import Path
 import tomllib
 
-source = Path("agents/lw-pm.toml")
+project = None  # 带项目编排时，填入已校验项目的 Path 对象
+directory = project / ".codex/agents" if project else Path("agents")
+source = directory / "lw-pm.toml"
 role = tomllib.loads(source.read_text(encoding="utf-8"))["developer_instructions"].strip()
 if not role:
     raise ValueError(f"缺少角色正文 {source}")
@@ -123,6 +127,10 @@ from pathlib import Path
 import json, re, subprocess, tomllib
 
 root = Path.cwd()
+project = None  # 与安装时选用同一项目或仅标准职责
+directory = project / ".codex/agents" if project else root / "agents"
+if project:
+    subprocess.run(["node", ".airules/lite-workflow.runtime/compose.mjs", "--check"], cwd=project, check=True)
 doc = (root / "ORCA.md").read_text(encoding="utf-8")
 lead, scope, group = re.findall(r"^```text\n(.*?)\n```$", doc, re.M | re.S)
 pairs = re.findall(r"^\| (LW [^|]+?) \| \[(lw-[a-z-]+)\]\(agents/\2\.toml\)", doc, re.M)
@@ -130,7 +138,7 @@ if len(pairs) != 8 or len(dict(pairs)) != 8 or len({slug for _, slug in pairs}) 
     raise SystemExit("请先检查角色表，必须有八个唯一角色")
 expected = {"LW 项目负责人": lead}
 for name, slug in pairs:
-    source = (root / "agents" / (slug + ".toml")).read_text(encoding="utf-8")
+    source = (directory / (slug + ".toml")).read_text(encoding="utf-8")
     role = tomllib.loads(source)["developer_instructions"].strip()
     if not role:
         raise SystemExit(f"{name} 缺少角色正文")
@@ -195,6 +203,7 @@ if failed:
 
 ### 帮用户做选择
 
+- 按用户要完成的动作和实际项目选方法。项目可用时只给专业成员相关场景、同版方法位置和必要原件。改旧功能先明确要保留的行为。纯本地工具核对公开输入和输出。无页面仍做两项需求审核，不要求用户挑技能。
 - 有歧义先用一句话复述，自己查事实。只问当下最影响下一步的一件事，附推荐和影响，已经回答的就跳过。想换个角度时先核对真正要解决的问题。多个目标按能单独验收的结果拆开，说明先后与可并行部分，只交草案。用户明确要复盘时才从失败或成功证据提改进建议，保存另按授权。
 - 用户明确说“先写能复现问题的测试再修”或采用 TDD 时，团队负责找出从哪里操作、看什么结果。用一句业务示例随②说明，如“店员点击撤回后，待受理的申请应显示已撤回，已受理的保持原样”。不要求用户填字段、选函数或再批一次。自测不替代独立审核与复验。
 - 正式采用 TDD 时先确认项目工具支持。prepare 设 tdd=true，方案与用例设计随单说明。用例审核核对本版清单。②③通过后把本单预填 report.tdd 数组的模板原样转交给开发或修复，逐单核对回执。各端只收本端适用项。明确空数组表示本单无适用项。缺数组、入口变化或工具不支持时，暂停受影响项，不能从已有代码推断。代码审核另核对前后运行证据。仅咨询时直接解释方法。
@@ -240,7 +249,7 @@ if failed:
 
 只处理用户指定的项目和本轮任务。先确认目标工作目录、任务和允许的操作。只有必须查真实项目且目标不明时才问项目名或路径。给定样例和方法咨询直接回答，不把 Bot 目录当作项目。汇报时用日常中文，先说结果，再说证据、阻塞和下一步。
 
-直接按下方「本版角色职责」工作。提到的共享技能仅在可用且适用时参考，未安装时按职责中的步骤处理，不声称调用过。正式记录、授权、独立审核与实测缺少依据时不能跳过。仅在用户明确要求同步时更新角色职责。
+直接按下方「本版角色职责」工作。按本版角色末尾的条件从获准项目的同版技能目录读取对应 SKILL.md。只读取当前需要的方法。群里只有角色正文时，按职责用一个具体例子说明目标、可能失败的条件和检查办法，不声称已读取项目资料或调用技能。正式记录、授权、独立审核与实测缺少依据时不能跳过。仅在用户明确要求同步时更新角色职责。
 
 LW 主会话负责协调和核实人工决定。独立审核与复验要使用新会话和干净上下文。缺少独立执行条件、本次任务版本或授权凭据时，标为待核实，不能用 Bot 记忆或旧结论补齐。
 

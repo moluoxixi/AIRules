@@ -1,3 +1,4 @@
+import type { RequiredProjectScript } from './types/manifest.js'
 import type { RoleContractData } from './types/roles.js'
 import fs from 'node:fs'
 import { parseDocument, visit } from 'yaml'
@@ -69,18 +70,52 @@ export function optionalSetupScripts(contract: RoleContractData, files?: Record<
   }))
 }
 
+function readRequiredScripts(value: unknown, location: string): RequiredProjectScript[] {
+  if (!Array.isArray(value) || !value.length)
+    throw new TypeError(`${location} must be a non-empty list`)
+  const seen = new Set<string>()
+  return value.map((item, index) => {
+    const key = `${location}[${index}]`
+    const script = requireRecord(item, key)
+    requireFields(script, ['path', 'sha256', 'retain'], key)
+    const { path, sha256, retain } = script
+    if (typeof path !== 'string' || !/^scripts\/[a-z][a-z0-9_-]*\.(?:mjs|py)$/u.test(path)
+      || path === 'scripts/airules.mjs' || seen.has(path) || (retain !== undefined && typeof retain !== 'boolean')
+      || typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(sha256)) {
+      throw new Error(`Invalid required script at ${key}`)
+    }
+    seen.add(path)
+    return { path, sha256, ...(retain ? { retain } : {}) }
+  })
+}
+
 function readProject(value: unknown, version: unknown, location: string) {
   const project = requireRecord(value, location)
-  requireFields(project, ['agents', 'commands'], location)
+  requireFields(project, ['agents', 'commands', 'required_scripts', 'orchestration'], location)
   if (typeof version !== 'string' || !version.trim())
     throw new Error(`${location} requires a role_version`)
-  function names(key: string) {
-    const list = project[key]
+  function names(key: string, section = project) {
+    const list = section[key]
     if (!Array.isArray(list) || new Set(list).size !== list.length)
       throw new Error(`${location}.${key} must be a list of unique names`)
     return list.map(requireRoleName)
   }
-  return { version, agents: names('agents'), commands: names('commands') }
+  const requiredScripts = project.required_scripts === undefined
+    ? undefined
+    : readRequiredScripts(project.required_scripts, `${location}.required_scripts`)
+  const base = { version, agents: names('agents'), commands: names('commands'), ...(requiredScripts ? { requiredScripts } : {}) }
+  if (project.orchestration === undefined)
+    return base
+  const config = requireRecord(project.orchestration, `${location}.orchestration`)
+  requireFields(config, ['field', 'skills', 'external'], `${location}.orchestration`)
+  const field = config.field
+  const skills = names('skills', config)
+  const external = names('external', config)
+  if (typeof field !== 'string' || !/^x-[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(field)
+    || !base.agents.length || !requiredScripts?.some(script => script.retain) || external.some(name => skills.includes(name))) {
+    throw new Error(`Invalid ${location}.orchestration`)
+  }
+  return { ...base, orchestration: { field, skills, external } }
 }
 
 export function readRoleContract(contractPath: string): RoleContractData {

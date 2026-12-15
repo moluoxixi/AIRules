@@ -1,6 +1,7 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
+    "allowJs": true,
     "rootDir": ".",
     "declaration": true,
     "declarationMap": false,
@@ -11,7 +12,8 @@
   "include": [
     "bundles/*/constants/**/*.ts",
     "bundles/*/runtime/**/*.ts",
-    "scripts/**/*.ts"
+    "scripts/**/*.ts",
+    "scripts/lib/agent-rules.mjs"
   ],
   "exclude": [
     ".git",

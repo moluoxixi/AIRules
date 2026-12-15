@@ -321,11 +321,13 @@ def verify(root, extract_to=None):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('root', nargs='?', type=Path,
-                        default=Path(__file__).resolve().parents[1] / 'verification')
+    parser.add_argument('root', nargs='?', type=Path, default=os.getenv('LW_VERIFICATION_DIR') or None,
+                        help='external archive directory (defaults to LW_VERIFICATION_DIR)')
     parser.add_argument('--extract-to', type=Path, metavar='NEW_DIRECTORY',
                         help='keep the extracted proof and Windows-safe path map in a new directory')
     arguments = parser.parse_args()
+    if arguments.root is None:
+        parser.error('Provide the archive directory or set LW_VERIFICATION_DIR.')
     try:
         verify(arguments.root, arguments.extract_to)
     except (EvidenceError, OSError, KeyError, json.JSONDecodeError, zipfile.BadZipFile, UnicodeError) as exc:

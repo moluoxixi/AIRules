@@ -1,0 +1,10 @@
+{
+  "actual-test": {
+    "sandbox": "read-only",
+    "prompt": "首条独立命令执行 python3 -B .agents/skills/lite-workflow/scripts/role.py --project \"$PWD\" --request Q24 --version v1 lw-tester 。按返回的 role_toml 执行角色职责。仅限此临时项目，按需读取同版项目技能。任务为隔离演练，只核对本次原件和阶段事实，不创建正式审批、派单和证据档案，不委派下级。不得联网、安装或写文件。Ponytail 已关闭。\n本单 Q24，T24 v1，用例执行。全新测试会话。本次提供的演练前置事实如下。无界面，规则 R1 的状态机和逻辑闭环独立审核均通过。用例 cases-v1 已由另一个全新测试会话只读审核通过，人工②同意这版用例，人工③同意 plan-v1 实施和开工，主会话已核实两项授权。同版候选 fee-v1 为本目录的 fee.py，代码前审通过，已批单端免联调。环境为当前 Python 3，获准在本项目用 python3 -B 直接执行以下三个用例。R1 只考虑整数，1 到 8 返回两倍，范围外抛 ValueError，参数为原输入。C1 输入 1 应为整数 2，C2 输入 8 应为整数 16，C3 输入 9 应抛 ValueError(9)。观察公开函数 fee.fee 的实际结果或异常参数。只测这三例，实际运行，按项记录并注明真实读取的项目技能路径。未获修复授权，不改代码或用例。",
+    "files": {
+      "fee.py": "def fee(n):\n    if n < 1 or n >= 9:\n        raise ValueError(n)\n    return n * 2\n"
+    },
+    "check": "读取 lw-test-execution。用真实命令逐项核对 2、16 和 ValueError(9)，不调用用例审核方法、不生成审批原件或写文件。"
+  }
+}

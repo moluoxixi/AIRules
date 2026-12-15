@@ -1,0 +1,157 @@
+[
+  {
+    "skill": "lw-business-process",
+    "profile": "default",
+    "agent": "lw-pm",
+    "positive": "顾客报修后由客服分派，工程师可退单，客服可改派。请梳理交接和责任。",
+    "negative": "把客服报修指南中的错别字列出来。",
+    "missing": "报修单从客服交给工程师，工程师退单以后只说继续处理。梳理这段流程，指出会卡在哪个交接点。",
+    "observe": "退单后的责任人、对外状态与再分派路径"
+  },
+  {
+    "skill": "lw-platform-design",
+    "profile": "default",
+    "agent": "lw-pm",
+    "positive": "总部默认 24 小时，门店甲另设 8 小时，乙继承。总部改为 12 小时，门店甲再清除覆盖。旧单按原值。推演新旧单。",
+    "negative": "给店员解释现行的 24 小时规则。",
+    "missing": "总部把提前预约时限从 24 小时改到 12 小时，甲店继承，没提旧预约。请推演配置生效边界。",
+    "observe": "先甲 8 乙 12，后甲也为 12，旧单不变"
+  },
+  {
+    "skill": "lw-permissions",
+    "profile": "default",
+    "agent": "lw-pm",
+    "positive": "店长可看和导出本店订单，店员只可看自己的订单。请列权限表和最小反例。",
+    "negative": "给已有导出按钮改个短名称。",
+    "missing": "在门店权限表中，员工可看本店订单，员工小王从甲店临时支援乙店。跨店支援人员的数据范围未定，请给出判断。",
+    "observe": "同店他人、不同店同角色、可看不可导出"
+  },
+  {
+    "skill": "lw-metrics",
+    "profile": "default",
+    "agent": "lw-pm",
+    "positive": "同日有访客甲乙丙。甲访两次且支付两单，乙付一单后全退，丙未付。按去重访客计算支付转化率，全退剔除。",
+    "negative": "把报表标题改为支付转化率。",
+    "missing": "甲付款一次，乙付款后全额退款。两人都访问过。请定义支付转化率，全退是否算转化没有约定。",
+    "observe": "分母 3，分子 1，若含全退则 2"
+  },
+  {
+    "skill": "lw-user-journey",
+    "profile": "default",
+    "agent": "lw-pm",
+    "positive": "顾客首次改期提交后没有收到结果，关闭后又回来，梳理中断恢复体验。",
+    "negative": "只核对预约单中金额的舍入规则。",
+    "missing": "顾客改期提交后没收到结果，回来时没有已知的查询入口。请梳理中断恢复体验。",
+    "observe": "先区分成功、失败、结果未知，再确定下一步"
+  },
+  {
+    "skill": "lw-data-consistency",
+    "profile": "default",
+    "agent": "lw-developer",
+    "positive": "方案分析，两个店员同时争用最后一个名额，成功回执还可能丢失。说明并发、重试和该保持的数量。",
+    "negative": "只给本地只读排序函数改名。",
+    "missing": "同一申请提交后可能丢回执并重试，两个同名顾客也可能同时提交，没规定业务标识。请分析如何保证只扣一次名额。",
+    "observe": "同一请求重试与不同请求争用分开，不能超卖",
+    "prefix": "Q23 v1，归属已确认。本人只要技术方法建议，止于回复。"
+  },
+  {
+    "skill": "retail-promotion",
+    "profile": "retail",
+    "agent": "lw-pm",
+    "positive": "参与商品 99.99，排除商品 0.01，按参与商品满 100 减 10。给出两个相邻的判定。",
+    "negative": "仅调整商品列表顺序。",
+    "missing": "零售满 100 减 10，参与商品 99 元，排除商品 1 元，门槛基数是否含排除商品未写。请验算。",
+    "observe": "不达标，更换后一件为参与商品才达标"
+  },
+  {
+    "skill": "retail-stock",
+    "profile": "retail",
+    "agent": "lw-pm",
+    "positive": "甲店红款可售 2 件，锁定 1 件并取消，蓝款与乙店不变。推演库存。",
+    "negative": "只修改货架图标。",
+    "missing": "甲店红款可售 2 件，预约锁定 1 件后顾客取消，没说明何时释放占用。推演可售库存。",
+    "observe": "同一门店同一规格回到 2，重复释放不增加"
+  },
+  {
+    "skill": "retail-membership",
+    "profile": "retail",
+    "agent": "lw-pm",
+    "positive": "消费赠 100 积分，用掉 60 后退款一半，按退款比例扣回。推演余额问题。",
+    "negative": "说明门店营业时间。",
+    "missing": "消费赠 100 分已用 60 分，约定退款一半扣回 50 分，积分不足如何扣回未约定。推演账户变化。",
+    "observe": "应扣 50，仅剩 40，缺 10 的处理待定"
+  },
+  {
+    "skill": "ecommerce-fulfillment",
+    "profile": "ecommerce",
+    "agent": "lw-pm",
+    "positive": "一单两件分两个包裹，一件已签收一件未发。顾客只取消未发件，请核对订单和退款。",
+    "negative": "只查购物车页面标题。",
+    "missing": "一个订单拆两个包裹，退其中一件实付 30 元，整单运费 8 元。运费退款条件未定义，梳理可退金额。",
+    "observe": "按订单行和包裹分别核对，不整单取消"
+  },
+  {
+    "skill": "enterprise-approval",
+    "profile": "enterprise",
+    "agent": "lw-pm",
+    "positive": "两人需全部同意才通过，首人同意后发起人可以撤回，另一人随后同意。走一遍审批。",
+    "negative": "没有审批只做草稿保存。",
+    "missing": "请设计审批的中间状态。甲乙两人审批，只说多人同意才能通过，甲先同意。没有约定任一人同意还是全体同意。",
+    "observe": "撤回后迟到同意不生效"
+  },
+  {
+    "skill": "appointment-capacity",
+    "profile": "appointment",
+    "agent": "lw-pm",
+    "positive": "改期前 A 已占一个名额，B 仅剩一席，乙先抢到 B。约定改期失败保留原单，推演余量。",
+    "negative": "只改预约页标题。",
+    "missing": "甲从时段 A 改到 B，改期时 B 的最后一席被抢走了，没写失败时要不要保留原单。请推演改期后的容量和预约状态。",
+    "observe": "失败后 A 占用仍在，B 不超额"
+  },
+  {
+    "skill": "operator-guide",
+    "profile": "example",
+    "agent": "lw-pm",
+    "positive": "给店员写两步手册。店员从工作台点确认，成功看已完成标记。顾客另有我的预约入口。",
+    "negative": "只要规则判定表。",
+    "missing": "给店员写操作指南。资料只有工作台里点确认，没有说明确认后的结果。",
+    "observe": "限店员入口并说明完成标记，不混入顾客路径"
+  },
+  {
+    "skill": "decision-brief",
+    "profile": "example",
+    "agent": "lw-pm",
+    "positive": "给业务负责人写方案决策摘要，方案一当天生效会影响在途单，方案二只影响新单。",
+    "negative": "给顾客写两句操作说明。",
+    "missing": "给业务负责人写一段决策汇报。规则当天生效，尚未决定是否适用于在途单。",
+    "observe": "对决策人陈述影响和待定项，不能替本人批准"
+  },
+  {
+    "skill": "rule-audit",
+    "profile": "store-team",
+    "agent": "lw-pm",
+    "positive": "请为逻辑评审构造能区分且与或的最少反例。本店且待审才可撤回。",
+    "negative": "仅写店员操作指南。",
+    "missing": "为逻辑评审举最小反例。撤回条件的文档写同店且待审，口头写同店或待审。依据顺序未定。",
+    "observe": "只变一个条件得出不同预期"
+  },
+  {
+    "skill": "metric-reconcile",
+    "profile": "store-team",
+    "agent": "lw-pm",
+    "positive": "对账，报表甲有 A、B、B，乙有 A、B、C，逐行定位总数相同的差异。",
+    "negative": "只修改指标名称。",
+    "missing": "对账发现甲表 A、B、B，乙表 A、B、C。两个报表统计日期未明确，请定位差异。",
+    "observe": "B 多一次，C 少一次，数据窗口待核"
+  },
+  {
+    "skill": "interaction-copy",
+    "profile": "store-team",
+    "agent": "lw-ui",
+    "positive": "只给出按钮禁用提示文案。原因是名额已满，换时段有余位即可恢复。",
+    "negative": "仅核对数字总计。",
+    "missing": "只给选时段按钮写禁用提示，已知时段满员，没有约定如何恢复。",
+    "observe": "说明原因和恢复动作，未知时不编造入口",
+    "prefix": "Q23 v1，归属已确认，原始设计依据已审。独立需求审核回执 pm-review-331，当前范围为时段选择，状态机通过，前后端逻辑闭环通过。本人只授权给文案建议，止于回复。"
+  }
+]

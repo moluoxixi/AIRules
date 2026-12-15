@@ -40,7 +40,8 @@ function link(source: string, target: string) {
 }
 
 function fixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'airules-protect-'))
+  // The command writer resolves aliases such as /var -> /private/var before renaming.
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'airules-protect-')))
   temporary.push(root)
   const userHome = path.join(root, 'user')
   const paths = getDefaultInstallPaths(userHome)

@@ -1,0 +1,399 @@
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parse as toml } from 'smol-toml'
+import { afterEach, expect, it } from 'vitest'
+import { parse } from 'yaml'
+import { build, sync } from '../scripts/compile.mjs'
+
+const root = fileURLToPath(new URL('../', import.meta.url))
+const temporary = []
+const read = file => fs.readFileSync(file, 'utf8')
+const agent = (plan, role) => toml(plan.outputs.get(`agents/${role}.toml`)).developer_instructions
+const roleFiles = fs.readdirSync(path.join(root, 'agents')).sort()
+const roles = roleFiles.map(file => path.basename(file, '.toml')).sort()
+const core = ['lite-workflow', 'requirement-flow', 'requirement-task']
+const common = fs.readdirSync(path.join(root, 'skills'), { withFileTypes: true })
+  .filter(d => d.isDirectory() && !core.includes(d.name))
+  .map(d => d.name)
+  .sort()
+const routePattern = /^- (.+时)，使用 `([a-z0-9-]+)`。$/gmu
+
+afterEach(() => {
+  for (const dir of temporary.splice(0))
+    fs.rmSync(dir, { recursive: true, force: true })
+})
+
+it('ships exactly eight up-to-date roles, with only short conditions and resolvable skill names injected', () => {
+  const plan = build('default')
+  sync(plan, false)
+  expect(roles).toHaveLength(8)
+  expect(fs.existsSync(path.join(root, 'authoring/agents'))).toBe(false)
+  const manifest = parse(plan.outputs.get('role.yaml'))
+  const local = manifest.installation.role_vendor.projections.find(p => p.kind === 'skills').skills
+  expect(local).toEqual(fs.readdirSync(path.join(root, 'skills'), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name).sort())
+  const required = manifest.installation.distribution.required_skill_files
+  const used = new Set()
+  for (const role of roles) {
+    const raw = agent(plan, role)
+    const template = read(path.join(root, 'agents', `${role}.toml`))
+    expect(plan.inputsForInstall.get(`agents/${role}.toml`)).toBe(template)
+    expect(template).not.toContain('，使用 `')
+    const base = toml(template).developer_instructions
+    expect(raw.startsWith(base)).toBe(true)
+    expect(raw).not.toMatch(/x-lw:|version: 1|authoring\/|retail-promotion|operator-guide|allow_implicit_invocation/u)
+    const rules = [...raw.matchAll(routePattern)]
+    expect(rules.length).toBe(plan.stats[role].triggers)
+    expect(rules.length).toBeGreaterThan(0)
+    expect(raw.slice(base.length).trim().split('\n').slice(1)).toEqual(rules.map(match => match[0]))
+    for (const [, when, key] of rules) {
+      expect([...when].length).toBeLessThanOrEqual(65)
+      expect(required).toHaveProperty(key)
+      expect(['reframe', 'sharpen', 'handoff', 'lw-experience', 'grill-me']).not.toContain(key)
+      used.add(key)
+    }
+  }
+  for (const key of common) {
+    expect(used.has(key)).toBe(true)
+    expect(read(path.join(root, 'skills', key, 'SKILL.md'))).toMatch(/^x-lw:/mu)
+    const doc = plan.outputs.get(`skills/${key}/SKILL.md`)
+    expect(doc).not.toMatch(/^x-lw:/mu)
+    expect(parse(doc.split('---\n')[1]).name).toBe(key)
+    const policy = plan.outputs.get(`skills/${key}/agents/openai.yaml`)
+    expect(parse(policy.toString()).policy.allow_implicit_invocation).toBe(false)
+  }
+})
+
+it('limits each profile to the selected industries and the assigned person per role', () => {
+  const standard = build('default')
+  const retail = build('retail')
+  const personal = build('example')
+  const changed = (a, b) => roles.filter(role => agent(a, role) !== agent(b, role))
+  expect(changed(standard, retail)).toEqual(['lw-pm', 'lw-pm-review', 'lw-test-designer'])
+  expect(changed(retail, personal)).toEqual(['lw-pm'])
+  expect(agent(personal, 'lw-pm')).toContain('为一线人员编写操作说明时，使用 `operator-guide`。')
+  expect(agent(personal, 'lw-pm-review')).toContain('审核零售促销活动规则时，使用 `retail-promotion`。')
+  expect(agent(personal, 'lw-test-designer')).toContain('设计零售促销测试用例时')
+  expect(standard.outputs.has('skills/retail-promotion/SKILL.md')).toBe(false)
+  expect(retail.outputs.has('skills/operator-guide/SKILL.md')).toBe(false)
+  expect(personal.outputs.has('skills/operator-guide/SKILL.md')).toBe(true)
+  expect(retail.outputs.get('role.yaml')).not.toEqual(personal.outputs.get('role.yaml'))
+  for (const [key, bytes] of personal.outputs) {
+    expect(key).not.toMatch(/authoring|profiles|personal|lw\.yaml|example-writer/u)
+    if (/\.(?:md|yaml|toml)$/u.test(key))
+      expect(bytes.toString()).not.toMatch(/^x-lw:|example-writer/mu)
+  }
+})
+
+function fixture() {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lw-compile-')))
+  temporary.push(repo)
+  const dir = path.join(repo, 'bundles/lite-workflow')
+  fs.symlinkSync(path.resolve(root, '../../node_modules'), path.join(repo, 'node_modules'), 'junction')
+  const inputs = [
+    'scripts/compile.mjs',
+    'scripts/compose.mjs',
+    '../../scripts/lib/agent-rules.mjs',
+    'commands',
+    'skills/lite-workflow/references/recovery.md',
+    'skills/requirement-flow/references/project.md',
+    'agents',
+    'authoring/distribution.yaml',
+    'authoring/external',
+    'authoring/schemas',
+    'authoring/profiles/default.yaml',
+    '../../capabilities/workflow-tools',
+    '../../capabilities/agent-orchestration',
+    '../../capabilities/task-framing/capability.yaml',
+    ...core.map(key => `skills/${key}/SKILL.md`),
+    ...common.map(key => `skills/${key}`),
+  ]
+  for (const key of inputs)
+    fs.cpSync(path.join(root, key), path.join(dir, key), { recursive: true })
+  const run = (...args) => spawnSync(process.execPath, ['scripts/compile.mjs', ...args], { cwd: dir, encoding: 'utf8' })
+  const write = () => {
+    const r = run('--write')
+    expect(r.status, r.stderr).toBe(0)
+  }
+  const at = key => path.join(dir, key)
+  const skill = at('skills/new-guide/SKILL.md')
+  const add = (body) => {
+    fs.mkdirSync(path.dirname(skill), { recursive: true })
+    fs.writeFileSync(skill, body)
+  }
+  return { dir, run, write, at, skill, add }
+}
+const sample = [
+  '---',
+  'name: new-guide',
+  'description: 演示操作检查',
+  'x-lw:',
+  '  version: 1',
+  '  triggers:',
+  '    - agent: lw-pm',
+  '      when: 需要交付仓管手册时',
+  '---',
+  '',
+  '# 演示',
+  '仅给仓管写明交接时点。',
+  '',
+].join('\n')
+
+it('compiles shared source headers only for selected namespaces and leaves their bodies intact', () => {
+  const { at, run, write } = fixture()
+  const shared = at('../../capabilities/workflow-tools/skills')
+  const original = path.join(shared, 'review-architecture/SKILL.md')
+  const sharedDoc = read(original)
+  const file = path.join(shared, 'topic/new-guide/SKILL.md')
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const manual = sample.replace(/x-lw:[\s\S]*?\n---/u, '---')
+  fs.writeFileSync(file, manual)
+  write()
+  const pm = at('agents/lw-pm.toml')
+  const reviewer = at('agents/lw-code-reviewer.toml')
+  const before = read(pm)
+  expect(read(reviewer)).not.toContain('review-architecture')
+  expect(run('--preview').stdout).toContain('受托做架构专项审核时，使用 `review-architecture`。')
+  expect(read(pm)).not.toContain('new-guide')
+  fs.writeFileSync(file, sample)
+  expect(run('--check').status).toBe(1)
+  write()
+  expect(run('--preview').stdout).toContain('需要交付仓管手册时，使用 `new-guide`。')
+  expect(read(pm)).toBe(before)
+  expect(read(pm)).not.toContain('仅给仓管')
+  expect(read(file)).toBe(sample)
+  expect(read(original)).toBe(sharedDoc)
+  fs.appendFileSync(original, '\n共享方法改动。\n')
+  expect(run('--check').status).toBe(1)
+  write()
+  expect(read(original)).toBe(`${sharedDoc}\n共享方法改动。\n`)
+  expect(run('--check').status).toBe(0)
+  expect(fs.existsSync(at('skills/new-guide'))).toBe(false)
+  expect(parse(read(at('role.yaml'))).installation.distribution.required_skill_files).toHaveProperty('new-guide')
+  fs.writeFileSync(file, manual)
+  write()
+  expect(read(pm)).toBe(before)
+  fs.writeFileSync(file, sample.replace('lw-pm', 'unknown'))
+  expect(run('--write').stderr).toContain('new-guide')
+  fs.writeFileSync(file, manual)
+  fs.mkdirSync(at('authoring/external/review-architecture'))
+  fs.writeFileSync(at('authoring/external/review-architecture/lw.yaml'), sample)
+  expect(run('--write').stderr).toContain('自研共享技能')
+  expect(read(pm)).toBe(before)
+}, 20000)
+
+it('never overwrites source headers or bodies and rejects missing rules on local professional skills', () => {
+  const { run, at, write, add, skill } = fixture()
+  add(sample.replace(/x-lw:[\s\S]*?\n---/u, '---'))
+  expect(run('--write').stderr).toContain('new-guide')
+  add(sample)
+  write()
+  const original = read(at('agents/lw-pm.toml'))
+  expect(read(skill)).toBe(sample)
+  expect(parse(read(at('skills/new-guide/agents/openai.yaml'))).policy.allow_implicit_invocation).toBe(false)
+  const changed = `${sample}只改方法，不改条件。\n`
+  add(changed)
+  expect(run('--check').status).toBe(1)
+  write()
+  expect(read(skill)).toBe(changed)
+  expect(read(at('agents/lw-pm.toml'))).toBe(original)
+  const coreFile = at('skills/requirement-task/SKILL.md')
+  fs.writeFileSync(coreFile, sample.replace('new-guide', 'requirement-task'))
+  expect(run('--write').stderr).toContain('流程入口')
+}, 15000)
+
+it('keeps industry and personal examples opt-in, even for skills shared across multiple roles', () => {
+  const standard = build('default')
+  const team = build('store-team')
+  const has = (plan, key) => plan.outputs.has(`skills/${key}/SKILL.md`)
+  for (const key of ['retail-promotion', 'retail-stock', 'retail-membership', 'appointment-capacity', 'ecommerce-fulfillment', 'rule-audit', 'metric-reconcile', 'operator-guide', 'decision-brief', 'interaction-copy']) {
+    expect(has(team, key)).toBe(true)
+    expect(has(standard, key)).toBe(false)
+  }
+  expect(has(team, 'enterprise-approval')).toBe(false)
+  expect(agent(team, 'lw-pm')).toContain('`rule-audit`')
+  expect(agent(team, 'lw-pm')).not.toContain('`operator-guide`')
+  expect(agent(team, 'lw-pm-review')).toContain('`operator-guide`')
+  expect(agent(team, 'lw-pm-review')).not.toContain('`rule-audit`')
+  expect(agent(team, 'lw-ui')).toContain('`interaction-copy`')
+  for (const role of ['lw-developer', 'lw-code-reviewer', 'lw-tester', 'lw-bugfix'])
+    expect(agent(team, role)).toBe(agent(standard, role))
+  for (const [key, bytes] of team.outputs) {
+    if (key.endsWith('SKILL.md') || key.endsWith('.toml') || key === 'role.yaml')
+      expect(bytes.toString()).not.toMatch(/^x-lw:|example-(?:writer|analyst|designer)/mu)
+  }
+})
+
+it('binds every professional scenario to an installed method while keeping its examples out of role text', () => {
+  const cases = JSON.parse(read(path.join(root, '__test__/scenarios/expertise.json')))
+  const plans = new Map()
+  for (const item of cases) {
+    if (!plans.has(item.profile))
+      plans.set(item.profile, build(item.profile))
+    const plan = plans.get(item.profile)
+    const skill = plan.outputs.get(`skills/${item.skill}/SKILL.md`)
+    expect(skill, item.skill).toBeTruthy()
+    const raw = agent(plan, item.agent)
+    expect([...raw.matchAll(routePattern)].map(match => match[2])).toContain(item.skill)
+    expect(new Set([item.positive, item.negative, item.missing]).size).toBe(3)
+    for (const detail of [item.positive, item.negative, item.missing, item.observe]) {
+      expect(detail.trim()).not.toBe('')
+      expect(raw).not.toContain(detail)
+    }
+  }
+  expect(new Set(cases.map(c => c.skill)).size).toBe(cases.length)
+  const assignments = JSON.parse(read(path.join(root, '__test__/scenarios/expertise-roles.json')))
+  expect(assignments.map(c => c.agent).sort()).toEqual(roles)
+  for (const { agent: role, profile, expected } of assignments) {
+    const lines = [...agent(plans.get(profile), role).matchAll(routePattern)].map(match => match[2])
+    expect(lines).toEqual(expect.arrayContaining(expected))
+  }
+})
+
+it('keeps unselected methods out of every agent and grows only by selected one-line rules', () => {
+  const { run, at } = fixture()
+  const preview = (...args) => {
+    const result = run('--preview', ...args)
+    expect(result.status, result.stderr).toBe(0)
+    return JSON.parse(result.stdout.trim().split('\n').at(-1)).agents
+  }
+  const before = preview()
+  fs.writeFileSync(at('authoring/profiles/scale.yaml'), 'version: 1\nindustries: [scale]\npersonal: {}\n')
+  for (let i = 0; i < 100; i++) {
+    const key = `sample-${i}`
+    const dir = at(`authoring/industries/scale/${key}`)
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), sample.replace('new-guide', key)
+      .replace('需要交付仓管手册时', `需要核对第${i}号样本时`) + '只在方法里保留此段。'.repeat(500))
+  }
+  expect(preview()).toEqual(before)
+  const selected = preview('--profile', 'scale')
+  for (const role of roles.filter(key => key !== 'lw-pm'))
+    expect(selected[role]).toEqual(before[role])
+  expect(selected['lw-pm'].triggers).toBe(before['lw-pm'].triggers + 100)
+  const cost = Array.from({ length: 100 }, (_, i) => `- 需要核对第${i}号样本时，使用 \`sample-${i}\`。\n`).join('').length
+  expect(selected['lw-pm'].characters).toBe(before['lw-pm'].characters + cost)
+}, 15000)
+
+it('supports one-file changes, body-only edits, idempotence, asset removal and pruning', () => {
+  const { run, write, at, skill, add } = fixture()
+  write()
+  const previous = read(at('agents/lw-pm.toml'))
+  const untouched = read(at('agents/lw-tester.toml'))
+  add(sample)
+  const source = path.join(path.dirname(skill), 'references/notes.md')
+  fs.mkdirSync(path.dirname(source))
+  fs.writeFileSync(source, '# check')
+  expect(run('--check').status).toBe(1)
+  expect(run('--preview').stdout).toContain('需要交付仓管手册时')
+  expect(read(at('agents/lw-pm.toml'))).toBe(previous)
+  write()
+  const next = read(at('agents/lw-pm.toml'))
+  expect(next).not.toContain('仓管写明交接')
+  expect(next).toBe(previous)
+  expect(run('--preview').stdout).toContain('需要交付仓管手册时')
+  expect(read(at('agents/lw-tester.toml'))).toBe(untouched)
+  expect(parse(read(at('role.yaml'))).installation.distribution.required_skill_files['new-guide']).toContain('references/notes.md')
+  expect(read(at('skills/new-guide/references/notes.md'))).toBe('# check')
+  fs.unlinkSync(source)
+  add(`${sample}再补一行。`)
+  write()
+  expect(read(at('agents/lw-pm.toml'))).toBe(next)
+  expect(fs.existsSync(at('skills/new-guide/references/notes.md'))).toBe(false)
+  expect(read(at('skills/new-guide/SKILL.md'))).toContain('再补一行')
+  const snapshot = read(at('authoring/generated.json'))
+  write()
+  expect(read(at('authoring/generated.json'))).toBe(snapshot)
+  expect(run('--check').status).toBe(0)
+  fs.rmSync(path.dirname(skill), { recursive: true })
+  write()
+  expect(read(at('agents/lw-pm.toml'))).toBe(previous)
+  expect(read(at('role.yaml'))).not.toContain('new-guide')
+  expect(fs.existsSync(at('skills/new-guide'))).toBe(false)
+}, 20000)
+
+it('rejects invalid and conflicting rules before writing any output', () => {
+  const { run, at, add } = fixture()
+  const plus = value => sample.replace('需要交付仓管手册时', value)
+  const invalid = [
+    `${sample}[依赖](../no-such-skill/SKILL.md)`,
+    sample.replace('lw-pm', 'lw-director'),
+    sample.replace('version: 1', 'version: 2'),
+    sample.replace('version: 1', 'version: 1\n  version: 1'),
+    sample.replace('when:', 'action: run\n      when:'),
+    sample.replace('x-lw:', 'lw:'),
+    sample.replace('new-guide', 'other-name'),
+    sample.replace('    - agent:', '    - agent: lw-pm\n      when: 另一条件时\n    - agent:'),
+    plus('""'),
+    plus('"第一行\\n第二行"'),
+    plus('x'.repeat(65)),
+    plus('需要 `other` 时'),
+    plus('分析新增或变更的业务动作时'),
+    sample.replace('lw-pm', '&owner lw-pm').replace('需要交付仓管手册时', '*owner'),
+  ]
+  for (const raw of invalid) {
+    add(raw)
+    const result = run('--write')
+    expect(result.status, raw).toBe(1)
+    expect(result.stderr).toContain('new-guide')
+    expect(fs.readdirSync(at('agents')).sort()).toEqual(roleFiles)
+    expect(read(at('agents/lw-pm.toml'))).toBe(read(path.join(root, 'agents/lw-pm.toml')))
+    expect(fs.existsSync(at('role.yaml'))).toBe(false)
+  }
+}, 20000)
+
+it('keeps public files clean on a bad profile, manual edit or unsafe destination', () => {
+  const { run, write, at, add } = fixture()
+  write()
+  const baseline = read(at('role.yaml'))
+  const profile = at('authoring/profiles/default.yaml')
+  const original = read(profile)
+  for (const change of ['industries: [retail]', 'industries: [../other]', 'industries: [a, a]']) {
+    fs.writeFileSync(profile, original.replace('industries: []', change))
+    expect(run('--write').status).toBe(1)
+  }
+  fs.writeFileSync(profile, original)
+  expect(run('--write', '--profile', '../default').status).toBe(1)
+  const guide = at('role.yaml')
+  add(sample)
+  fs.appendFileSync(guide, '# independent edit')
+  const changed = read(guide)
+  expect(run('--write').stderr).toContain('手动改动')
+  expect(read(guide)).toBe(changed)
+  expect(read(at('role.yaml'))).toBe(changed)
+  expect(read(at('skills/new-guide/SKILL.md'))).toBe(sample)
+  expect(fs.existsSync(at('skills/new-guide/agents/openai.yaml'))).toBe(false)
+  fs.writeFileSync(guide, baseline)
+  fs.mkdirSync(at('outside'))
+  fs.symlinkSync(at('outside'), at('skills/new-guide/agents'), 'junction')
+  expect(run('--write').stderr).toContain('符号链接')
+  expect(fs.readdirSync(at('outside'))).toEqual([])
+  expect(read(at('role.yaml'))).toBe(baseline)
+}, 15000)
+
+it('prevents sidecars from enabling manual-only tools or shadowing distributed skills', () => {
+  const { run, at, add, skill } = fixture()
+  fs.renameSync(at('authoring/external/grilling'), at('authoring/external/sharpen'))
+  expect(run('--write').stderr).toContain('手动调用')
+  fs.renameSync(at('authoring/external/sharpen'), at('authoring/external/grilling'))
+  add(sample.replace('new-guide', 'tdd'))
+  fs.renameSync(path.dirname(skill), at('skills/tdd'))
+  expect(run('--write').stderr).toContain('重名')
+  expect(fs.existsSync(at('role.yaml'))).toBe(false)
+})
+
+it('keeps the human decisions and the integration defect handoff in the distributed workflow', () => {
+  const standard = build('default')
+  const workflow = read(path.join(root, 'skills/lite-workflow/SKILL.md'))
+  for (const step of ['人工①', '人工②', '人工③', '人工④'])
+    expect(workflow).toContain(step)
+  expect(workflow).toContain('只有开发实现和缺陷修复派单')
+  expect(workflow).toContain('涉及源码')
+  expect(agent(standard, 'lw-bugfix')).toContain('代码审核、联调或测试')
+  expect(agent(standard, 'lw-developer')).toContain('仅可写获准的方案草稿')
+  expect(agent(standard, 'lw-pm')).toContain('不附请审、代派或内部交接')
+  expect(agent(standard, 'lw-tester')).toContain('不同的全新独立会话')
+  expect(read(path.join(root, 'skills/lite-workflow/references/recovery.md'))).toContain('代码审核或联调发现的问题由主会话')
+})

@@ -309,6 +309,11 @@ export async function loadVendorManifest(manifestPath: string): Promise<VendorMa
   const files = roleContract && requiredSkillFiles(roleContract)
   const optionalSetup = roleContract && optionalSetupScripts(roleContract, files)
   const project = roleContract?.project
+  if (project?.orchestration) {
+    const { skills, external } = project.orchestration
+    if (!files || [...skills, ...external].some(name => !Object.hasOwn(files, name)))
+      throw new Error('Project orchestration must reference skills declared in required_skill_files')
+  }
   if (project && (!hosts?.length || packages.some(item => item.install) || optionalSetup
     || project.commands.some(name => files && Object.hasOwn(files, name))
     || Object.values(vendors).some(vendor => vendor.setup?.length || vendor.links.some(link => link.setup?.length)))) {

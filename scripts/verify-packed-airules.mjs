@@ -87,6 +87,9 @@ try {
   for (const relativePath of [
     'capabilities/common/capability.yaml',
     'capabilities/productivity/capability.yaml',
+    'capabilities/agent-orchestration/skills/compose-agents/SKILL.md',
+    'dist/scripts/project-runtime.mjs',
+    'dist/scripts/lib/agent-rules.mjs',
     'capabilities/common/skills/hindsight-memory/SKILL.md',
     'capabilities/common/skills/hindsight-memory/references/visualization.md',
     'capabilities/common/skills/hindsight-memory/assets/compose.yaml',

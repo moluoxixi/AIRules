@@ -672,7 +672,7 @@ class TestDesktop(unittest.TestCase):
         source = home / "roles/lite-workflow"
         skills = home / "vendor/skills"
         entry = skills / "lite-workflow"
-        for name in ("SKILL.md", "scripts/role.py", "references/recovery.md"):
+        for name in run_path(str(SCRIPTS.parents[1] / "lite-workflow/scripts/role.py"))["ENTRY_ASSETS"]:
             original = SCRIPTS.parents[1] / "lite-workflow" / name
             for dst in (entry / name, source / "skills/lite-workflow" / name):
                 dst.parent.mkdir(exist_ok=True, parents=True)

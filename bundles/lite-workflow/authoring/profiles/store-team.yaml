@@ -1,0 +1,6 @@
+version: 1
+industries: [retail, ecommerce, appointment]
+personal:
+  lw-pm: example-analyst
+  lw-pm-review: example-writer
+  lw-ui: example-designer

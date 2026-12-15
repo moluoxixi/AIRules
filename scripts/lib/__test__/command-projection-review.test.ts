@@ -25,7 +25,8 @@ function write(filename: string, contents: string): string {
 }
 
 function fixture(host = 'codex') {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'airules-command-review-'))
+  // Match the canonical destination observed by the rename failure fixture on macOS.
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'airules-command-review-')))
   temporaryRoots.push(root)
   const userHome = path.join(root, 'user')
   const moluoHome = path.join(root, 'airules')

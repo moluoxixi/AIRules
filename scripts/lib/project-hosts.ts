@@ -8,7 +8,7 @@ import { parse, stringify } from 'yaml'
 import { renderCommandFiles } from './command-projection.js'
 import { HOST_CONFIGS, resolveHostDeclarationPath } from './hosts.js'
 import { readRoleContract } from './role-contract.js'
-import { copyStagedAsset } from './vendor-staging.js'
+import { copyStagedSkill } from './vendor-staging.js'
 
 export interface ProjectHost {
   id: string
@@ -89,6 +89,8 @@ export interface ProjectAssets {
   commands: string[]
   resources: string[]
   packages?: boolean
+  runtime?: boolean
+  localSkills?: string[]
 }
 
 function checkNames(names: unknown): asserts names is string[] {
@@ -101,11 +103,13 @@ function checkNames(names: unknown): asserts names is string[] {
 export function projectTargets(host: ProjectHost, assets: ProjectAssets) {
   for (const names of [assets.skills, assets.agents, assets.commands, assets.resources])
     checkNames(names)
-  checkNames([...assets.skills, ...assets.commands])
+  const local = assets.localSkills ?? []
+  checkNames(local)
+  checkNames([...assets.skills, ...assets.commands, ...local])
   if (assets.resources.some(name => !assets.commands.includes(name)))
     throw new Error('Invalid project command resources')
   return [
-    ...assets.skills.map(name => `${host.skills}/${name}`),
+    ...[...assets.skills, ...local].map(name => `${host.skills}/${name}`),
     ...assets.agents.map(name => host.agent(name)),
     ...(host.command.format === 'skill'
       ? assets.commands.map(name => `${host.skills}/${name}`)
@@ -123,6 +127,8 @@ export function declaredAssets(manifest: ProjectManifest): ProjectAssets {
     commands: [...manifest.project.commands].sort(),
     resources: [],
     ...(manifest.packages?.length ? { packages: true } : {}),
+    ...(manifest.project.requiredScripts?.some(script => script.retain) ? { runtime: true } : {}),
+    ...(manifest.project.orchestration ? { localSkills: [] } : {}),
   }
 }
 
@@ -139,6 +145,7 @@ export function projectSources(plan: VendorStagingPlan, manifest: ProjectManifes
   const skills = plan.assets.filter(asset => asset.kind === 'skill').map(asset => ({
     name: path.basename(asset.target),
     source: asset.source,
+    owned: asset.vendorId === plan.roleVendorId,
   }))
   const declared = declaredAssets(manifest)
   const assets = {
@@ -155,30 +162,47 @@ export function projectSources(plan: VendorStagingPlan, manifest: ProjectManifes
   const initializer = entrypoints?.initialize_project_skill
   if (initializer && !assets.skills.includes(initializer))
     throw new Error(`Missing project initializer: ${initializer}`)
-  return { assets, commands, skills, initializer, roleSource: plan.roleSource }
+  return { assets, commands, skills, initializer, roleSource: plan.roleSource, field: manifest.project.orchestration?.field }
+}
+
+function projectSkillPolicy(host: ProjectHost, destination: string, name: string) {
+  const policy = path.join(destination, 'agents/openai.yaml')
+  const target = host.command.invocationPolicy
+  const hasPolicy = fs.existsSync(policy)
+  const toCodex = target === 'codex' && !hasPolicy
+  const toFrontmatter = target === 'frontmatter' && hasPolicy
+    && parse(fs.readFileSync(policy, 'utf8'))?.policy?.allow_implicit_invocation === false
+  if (!toCodex && !toFrontmatter)
+    return
+
+  const skill = path.join(destination, 'SKILL.md')
+  const text = fs.readFileSync(skill, 'utf8')
+  const front = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(text)
+  if (toCodex) {
+    // Preserve the upstream Markdown and never replace native Codex metadata.
+    if (front?.[1].includes('disable-model-invocation') && parse(front[1])?.['disable-model-invocation'] === true) {
+      fs.mkdirSync(path.dirname(policy), { recursive: true })
+      fs.writeFileSync(policy, stringify({ policy: { allow_implicit_invocation: false } }), { flag: 'wx' })
+    }
+    return
+  }
+  if (!front)
+    throw new Error(`Missing project skill frontmatter: ${name}`)
+  fs.writeFileSync(skill, `---\n${stringify({ ...parse(front[1]), 'disable-model-invocation': true })}---\n${text.slice(front[0].length)}`)
 }
 
 export function stageHost(host: ProjectHost, root: string, next: string, sources: ReturnType<typeof projectSources>) {
   const { assets, commands, skills, roleSource } = sources
   projectTargets(host, assets)
-  for (const { name, source } of skills) {
+  for (const { name, source, owned } of skills) {
     const destination = path.join(next, host.skills, name)
-    copyStagedAsset(source, destination, true)
+    copyStagedSkill(source, destination, owned, sources.field)
     if (name === sources.initializer) {
       const directory = path.join(destination, 'scripts')
       fs.mkdirSync(directory, { recursive: true })
       fs.copyFileSync(layoutFile, path.join(directory, 'airules-hosts.json'), fs.constants.COPYFILE_EXCL)
     }
-    const policy = path.join(destination, 'agents/openai.yaml')
-    if (host.command.invocationPolicy === 'frontmatter' && fs.existsSync(policy)
-      && parse(fs.readFileSync(policy, 'utf8'))?.policy?.allow_implicit_invocation === false) {
-      const skill = path.join(destination, 'SKILL.md')
-      const text = fs.readFileSync(skill, 'utf8')
-      const front = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(text)
-      if (!front)
-        throw new Error(`Missing project skill frontmatter: ${name}`)
-      fs.writeFileSync(skill, `---\n${stringify({ ...parse(front[1]), 'disable-model-invocation': true })}---\n${text.slice(front[0].length)}`)
-    }
+    projectSkillPolicy(host, destination, name)
   }
   const { files } = renderCommandFiles(path.join(root, host.base), host.command, commands)
   for (const [relative, file] of files) {
@@ -186,6 +210,9 @@ export function stageHost(host: ProjectHost, root: string, next: string, sources
     fs.mkdirSync(path.dirname(destination), { recursive: true })
     fs.writeFileSync(destination, file.content, { flag: 'wx', mode: file.mode })
   }
+  // Composed agents are staged once, from the validated script output.
+  if (sources.field)
+    return
   for (const name of assets.agents) {
     const filename = path.join(roleSource, 'agents', `${name}.toml`)
     if (!fs.lstatSync(filename).isFile() || fs.realpathSync(filename) !== path.join(fs.realpathSync(roleSource), 'agents', `${name}.toml`))

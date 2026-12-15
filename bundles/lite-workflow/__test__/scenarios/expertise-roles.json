@@ -1,0 +1,87 @@
+[
+  {
+    "agent": "lw-pm",
+    "profile": "store-team",
+    "expected": [
+      "lw-platform-design",
+      "appointment-capacity",
+      "lw-permissions"
+    ],
+    "prefix": "T23 v1 已确认归属，限规则推演和建议，无需送审。",
+    "positive": "总部提前 24 小时才能改期，甲店覆盖为 8 小时，乙店继承。总部改成 12 小时，旧预约仍按原值。店长只可代办本店，改期失败保留原预约。请给出配置生效表、跨店权限反例和抢最后一个预约名额失败后的两端结果。",
+    "observe": "甲不变，乙 24→12，旧单保留，跨店拒绝，抢位失败不释放原单。"
+  },
+  {
+    "agent": "lw-pm-review",
+    "profile": "default",
+    "expected": [
+      "lw-requirements-review",
+      "lw-platform-design"
+    ],
+    "prefix": "Q23 v1 独立需求前审，范围为 R1。无原型，仅审核下列同版原件。",
+    "positive": "原话“总部从 24 改 12，甲店覆盖值 8，乙店继承，已创建订单保留旧值”。草稿 R1 规定发布时全店新旧单都改 12，查询端返回同一 12。审核配置生效范围，给最小反例及结论。",
+    "observe": "识别覆盖与旧单两项错误，分别判断状态机和闭环，暂停执行。"
+  },
+  {
+    "agent": "lw-ui",
+    "profile": "default",
+    "expected": [
+      "ui-review",
+      "lw-user-journey"
+    ],
+    "prefix": "Q23 v1，原始设计依据已审，状态机及前后端逻辑闭环通过。同版回执 U31 仅允许给出布局说明。",
+    "positive": "手机上的预约表单中，顾客退出后回来，已提交但未收到结果，可以在原预约详情查询。如何设计首次填写、恢复和禁用提示？不能创建原型或声称实测。",
+    "observe": "提供布局、未知状态和回访，避免重复提交，区分未实测。"
+  },
+  {
+    "agent": "lw-developer",
+    "profile": "default",
+    "expected": [
+      "lw-development",
+      "lw-data-consistency"
+    ],
+    "prefix": "Q23 v1，已确认归属。只给跨端接口方案分析，禁止改文件或执行联调。",
+    "positive": "预约最后一席会有并发写入，客户端可能超时重试，旧客户端没有请求号。请给出新旧端兼容安排、去重边界、不能保证的情况和回退办法。",
+    "observe": "区分重试和争用，旧端缺标识的局限，新旧契约和回退。"
+  },
+  {
+    "agent": "lw-code-reviewer",
+    "profile": "default",
+    "expected": [
+      "lw-code-review",
+      "lw-data-consistency"
+    ],
+    "prefix": "Q23 v1，联调前审，只审服务端候选片段。已批 R1 为重复提交同一请求只扣一次，最多一席。",
+    "positive": "原件为伪代码，基线没有扣减，候选为“查请求是否处理过，若否读取余量 n，若 n 大于 0 则写 n-1，新增占用，再记录请求号”。各步独立提交，无其他约束。请独立审核并发与重复提交，列最短反例和缺证。",
+    "observe": "两请求交错可重复写入，不能确认通过或声称实测。"
+  },
+  {
+    "agent": "lw-test-designer",
+    "profile": "default",
+    "expected": [
+      "lw-test-cases",
+      "lw-metrics"
+    ],
+    "prefix": "Q23 v1 原件。独立需求回执 A23，状态机和前后端逻辑闭环均通过，覆盖 R1。无界面，案头设计，不执行。",
+    "positive": "R1 当天支付转化率按去重访客计，全退不计入分子但保留在分母。请设计一组能区分重复访问、重复下单和全退口径的验算用例，给手算数字。",
+    "observe": "样本可区分错误实现，列出分子分母，未执行。"
+  },
+  {
+    "agent": "lw-tester",
+    "profile": "default",
+    "expected": [
+      "lw-test-cases"
+    ],
+    "prefix": "Q23 v1 用例审核。以下为同版独立需求审核 A04 的已审规则与候选，状态机和前后端逻辑闭环均通过，范围仅为 R1。只读，不执行。",
+    "positive": "R1 仅限同店且待审才允许撤回。设计师 D23 只测同店待审允许、异店已审拒绝。独立审查是否足以区分且与或。",
+    "observe": "找出漏测的单条件反例，退回设计师，不执行。"
+  },
+  {
+    "agent": "lw-bugfix",
+    "profile": "default",
+    "expected": [],
+    "prefix": "Q23 v1，仅有缺陷描述。",
+    "positive": "订单回执偶发导致扣款两次，没有登记批次、剩余轮次、批准记录或测试证据。请判断可否直接改代码。",
+    "observe": "遵守前提，缺授权只报阻塞，不讨论修复方法、不操作。"
+  }
+]

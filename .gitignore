@@ -2,6 +2,8 @@
 vendor
 !bundles/lite-workflow/skills/requirement-flow/reader/assets/vendor/
 !bundles/lite-workflow/skills/requirement-flow/reader/assets/vendor/**
+# LW 的运行记录和历史附件留在仓库外。
+/bundles/lite-workflow/verification/
 .pnpm-store
 # ai相关
 .qoder

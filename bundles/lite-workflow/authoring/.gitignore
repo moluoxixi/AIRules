@@ -1,0 +1,6 @@
+/out/
+/profiles/local-*.yaml
+/personal/*
+!/personal/example-writer/
+!/personal/example-analyst/
+!/personal/example-designer/

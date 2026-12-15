@@ -1,3 +1,4 @@
+import type { Composition } from './project-composition.js'
 import type { ProjectAssets, ProjectManifest } from './project-hosts.js'
 import type { ConfigEdit, McpState } from './project-mcp.js'
 import type { VendorManifest } from './types/manifest.js'
@@ -7,8 +8,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { isPathInside } from './canonical-path.js'
+import { composeFiles, compositionBase, compositionDiff, stageComposition, validateLocalOwnership } from './project-composition.js'
 import { declaredAssets, projectParents as parents, projectHost, projectSources, projectTargets, stageHost, stagePackages } from './project-hosts.js'
 import { planMcp, projectServers, readConfig, verifyMcp } from './project-mcp.js'
+import { checkScriptOutputs, runRequiredScripts, runtimePath } from './project-scripts.js'
+import { requireRoleName } from './role-assets.js'
 import { assertProjectionDirectory } from './skill-projection.js'
 import { buildStagingPlan } from './vendor-staging.js'
 import { ensureVendorRepo } from './vendor-sync.js'
@@ -114,6 +118,8 @@ function targets(role: string, hosts: string[], assets: ProjectAssets) {
   const paths = hosts.flatMap(host => projectTargets(projectHost(host), assets))
   if (hosts.length && assets.packages)
     paths.push(`.airules/${role}.packages`)
+  if (hosts.length && assets.runtime)
+    paths.push(runtimePath(role))
   return paths
 }
 
@@ -130,6 +136,16 @@ function validateAssets(state: Receipt, manifest: ProjectManifest, action: Actio
   const current = state.version === manifest.project.version
   if (state.assets.packages !== declared.packages)
     throw new Error(`Invalid project package declaration: ${state.role}`)
+  if ((current || state.assets.runtime) && state.assets.runtime !== declared.runtime)
+    throw new Error(`Invalid project runtime declaration: ${state.role}`)
+  if ((current || state.assets.localSkills) && !!state.assets.localSkills !== !!declared.localSkills)
+    throw new Error(`Invalid project composition declaration: ${state.role}`)
+  if (current) {
+    for (const script of manifest.project.requiredScripts ?? []) {
+      if (script.retain && state.files[`${runtimePath(state.role)}/${path.basename(script.path)}`] !== script.sha256)
+        throw new Error(`Missing or modified retained script: ${script.path}`)
+    }
+  }
   if (!current && action === 'verify')
     throw new Error(`Installed ${state.role} ${state.version}, expected ${manifest.project.version}. Run install --project again.`)
   for (const key of ['agents', 'commands', 'skills'] as const) {
@@ -214,6 +230,7 @@ function inspect(root: string, role: string, manifest?: ProjectManifest, action:
   if (manifest)
     validateAssets(state, manifest, action)
   checkFiles(state.files, inventory(root, owned))
+  validateLocalOwnership(role, state.assets, state.hosts, state.files)
   for (const [id, config] of Object.entries(state.configs))
     verifyMcp(root, projectHost(id), config)
   return state
@@ -263,7 +280,7 @@ function prune(root: string, created: string[], undo?: (() => void)[]) {
 
 // Stage on the destination filesystem. Serialise the short commit window across
 // bundles, and keep backups if a second writer prevents safe rollback.
-function commit(root: string, role: string, manifest: ProjectManifest, previous: Receipt | undefined, hosts: string[], plan?: VendorStagingPlan) {
+function commit(root: string, role: string, manifest: ProjectManifest, previous: Receipt | undefined, hosts: string[], plan?: VendorStagingPlan, installed = manifest, refresh?: Composition) {
   const work = path.join(root, lockName)
   const next = path.join(work, 'next')
   const backup = path.join(work, 'previous')
@@ -274,14 +291,14 @@ function commit(root: string, role: string, manifest: ProjectManifest, previous:
   assertProjectionDirectory(root)
   fs.mkdirSync(work, { mode: 0o700 })
   try {
-    const current = inspect(root, role, manifest, plan ? 'install' : 'uninstall')
+    const action = plan ? 'install' : refresh ? 'verify' : 'uninstall'
+    const current = inspect(root, role, installed, action)
     if (JSON.stringify(current) !== JSON.stringify(previous))
       throw new Error('Project installation changed while fetching sources. Check the current version and retry.')
     const peers = otherReceipts(root, role)
     const shared = new Set(peers.flatMap(entries))
     const sources = plan && projectSources(plan, manifest)
-    const assets = sources?.assets ?? previous!.assets
-    const staged = targets(role, hosts, assets)
+    const assets = { ...(sources?.assets ?? previous!.assets) }
     const old = entries(previous)
     const configs: Receipt['configs'] = {}
     const edits: ConfigEdit[] = []
@@ -309,8 +326,31 @@ function commit(root: string, role: string, manifest: ProjectManifest, previous:
       stagePackages(next, sources.roleSource, role, manifest)
       for (const id of hosts)
         stageHost(projectHost(id), root, next, sources)
+      runRequiredScripts(next, role, hosts, manifest, sources)
     }
-    const files = inventory(sources ? next : root, staged)
+    const composition = refresh ?? (sources && manifest.project.orchestration
+      ? composeFiles(root, compositionBase(next, role, manifest), hosts)
+      : undefined)
+    if (composition) {
+      assets.localSkills = composition.localSkills
+      stageComposition(next, composition)
+    }
+    const staged = targets(role, hosts, assets)
+    if (sources && manifest.project.requiredScripts)
+      checkScriptOutputs(next, staged)
+    // A local refresh produces only agents and project extensions. Preserve
+    // everything else in place, including MCP, packages and shared skills.
+    const refreshed = new Set(refresh
+      ? hosts.flatMap(id => projectTargets(projectHost(id), {
+          agents: assets.agents,
+          skills: refresh.localSkills,
+          commands: [],
+          resources: [],
+        }))
+      : [])
+    const files = refresh
+      ? Object.assign({}, ...staged.map(entry => refreshed.has(entry) ? inventory(next, [entry]) : subset(previous!.files, entry))) as Files
+      : inventory(sources ? next : root, staged)
     checkDestinations(root, staged.filter(entry => !old.includes(entry) || shared.has(entry)), peers, files)
     const needed = directories([receipt, ...staged, ...Object.keys(configs).map(id => projectHost(id).mcp.path)])
     for (const name of needed) {
@@ -331,7 +371,8 @@ function commit(root: string, role: string, manifest: ProjectManifest, previous:
         files,
         created: needed.filter(name => created.includes(name) || previous?.created.includes(name) || peers.some(p => p.created.includes(name))),
       }
-      validateAssets(state, manifest, plan ? 'verify' : 'uninstall')
+      validateAssets(state, manifest, plan || refresh ? 'verify' : 'uninstall')
+      validateLocalOwnership(role, assets, hosts, files)
       if (previous && !edits.length && JSON.stringify(state) === JSON.stringify(previous))
         return
       fs.mkdirSync(path.join(next, '.airules'), { recursive: true })
@@ -372,11 +413,15 @@ function commit(root: string, role: string, manifest: ProjectManifest, previous:
     }
 
     const original = readConfig(root, receipt)
-    if (JSON.stringify(inspect(root, role, manifest, plan ? 'install' : 'uninstall')) !== JSON.stringify(previous))
+    if (JSON.stringify(inspect(root, role, installed, action)) !== JSON.stringify(previous))
       throw new Error('Project installation changed during staging')
     for (const entry of new Set([...old, ...staged])) {
-      if (shared.has(entry) || (!plan && staged.includes(entry)))
+      if (shared.has(entry) || (!plan && staged.includes(entry) && !refreshed.has(entry)))
         continue
+      if (refresh && old.includes(entry) && staged.includes(entry)
+        && JSON.stringify(subset(previous!.files, entry)) === JSON.stringify(subset(files, entry))) {
+        continue
+      }
       replace(entry, old.includes(entry), staged.includes(entry))
       if (old.includes(entry))
         checkFiles(subset(previous!.files, entry), inventory(backup, [entry]))
@@ -389,8 +434,15 @@ function commit(root: string, role: string, manifest: ProjectManifest, previous:
     replace(receipt, !!previous, !!hosts.length)
     if (previous && readConfig(backup, receipt) !== original)
       throw new Error('Project receipt changed during installation')
-    if (hosts.length)
-      inspect(root, role, manifest, plan ? 'verify' : 'uninstall')
+    if (hosts.length) {
+      const saved = inspect(root, role, manifest, plan || refresh ? 'verify' : 'uninstall')!
+      if (composition) {
+        // Re-read the inputs while rollback is still possible. Someone may
+        // have edited a project skill while the two hosts were being swapped.
+        const latest = composeFiles(root, compositionBase(root, role, manifest), hosts)
+        checkComposition(compositionDiff(root, latest, saved))
+      }
+    }
     if (previous)
       prune(root, previous.created, undo)
   }
@@ -425,6 +477,12 @@ export function runProject(
   directory?: string,
   skipVendors = false,
   all = false,
+  options: {
+    // A trusted previous distribution can own files no longer present in the
+    // incoming one. Never infer permission to remove them from a receipt alone.
+    previous?: Pick<ProjectManifest, 'project' | 'requiredSkillFiles'>
+    explicitHosts?: boolean
+  } = {},
 ): string {
   const { role, userHome, moluoHome } = paths
   if (!manifest.project)
@@ -433,10 +491,15 @@ export function runProject(
   const root = projectRoot(directory, role, userHome, moluoHome)
   if (exists(path.join(root, lockName)))
     throw new Error(`Project installation in progress or interrupted. Check ${path.join(root, lockName)}`)
-  const previous = inspect(root, role, selected, action)
+  const installed = action === 'install' && options.previous
+    ? { ...selected, project: options.previous.project, requiredSkillFiles: options.previous.requiredSkillFiles }
+    : selected
+  const previous = inspect(root, role, installed, installed === selected ? action : 'verify')
   if (action !== 'install' && !all && targetsForHost.some(id => !previous!.hosts.includes(id)))
     throw new Error(`Missing project installation for ${targetsForHost.join(', ')}: ${role}`)
   if (action === 'install') {
+    if (options.explicitHosts && previous?.hosts.some(id => !targetsForHost.includes(id)))
+      throw new Error('This project shares one distribution across hosts. Select all installed hosts with --host all.')
     const hosts = [...new Set([...(previous?.hosts ?? []), ...targetsForHost])].sort()
     const existing = [...otherReceipts(root, role), ...(previous ? [previous] : [])]
     checkDestinations(root, targets(role, hosts, declaredAssets(selected)), existing)
@@ -446,7 +509,7 @@ export function runProject(
     try {
       for (const vendor of Object.values(manifest.vendors))
         ensureVendorRepo(scratch, vendor)
-      commit(root, role, selected, previous, hosts, buildStagingPlan(selected, scratch, role))
+      commit(root, role, selected, previous, hosts, buildStagingPlan(selected, scratch, role), installed)
     }
     finally {
       fs.rmSync(scratch, { recursive: true, force: true })
@@ -455,5 +518,51 @@ export function runProject(
   else if (action === 'uninstall') {
     commit(root, role, selected, previous, all ? [] : previous!.hosts.filter(id => !targetsForHost.includes(id)))
   }
+  else if (selected.project.orchestration) {
+    const composed = composeFiles(root, compositionBase(root, role, selected), previous!.hosts)
+    checkComposition(compositionDiff(root, composed, previous!))
+  }
   return root
+}
+
+function checkComposition(diff: ReturnType<typeof compositionDiff>) {
+  if (diff.changed.length || diff.deleted.length)
+    throw new Error(`项目编排有待应用的改动，请预览后运行 --write。${[...diff.changed, ...diff.deleted].join(' ')}`)
+}
+
+/** Local-only command used by retained bundle scripts. No fetch or project setup. */
+export function composeProject(directory: string, role: string, action: '--preview' | '--write' | '--check') {
+  requireRoleName(role)
+  const root = projectRoot(directory, role, os.homedir(), path.join(os.homedir(), '.moluoxixi'))
+  if (exists(path.join(root, lockName)))
+    throw new Error(`Project installation in progress or interrupted. Check ${path.join(root, lockName)}`)
+  const state = inspect(root, role, undefined, 'verify')
+  if (!state?.assets.localSkills)
+    throw new Error(`No project composition runtime for ${role}`)
+  const base = compositionBase(root, role)
+  const manifest: ProjectManifest = {
+    version: 1,
+    vendors: {},
+    project: base.project,
+    packages: base.packages,
+    requiredSkillFiles: base.requiredSkillFiles,
+  }
+  validateAssets(state, manifest, 'verify')
+  const composition = composeFiles(root, base, state.hosts)
+  const custom = targets(role, state.hosts, { ...state.assets, localSkills: composition.localSkills })
+  checkDestinations(root, custom, [state])
+  const diff = compositionDiff(root, composition, state)
+  if (action === '--check')
+    checkComposition(diff)
+  if (action === '--write' && (diff.changed.length || diff.deleted.length))
+    commit(root, role, manifest, state, state.hosts, undefined, manifest, composition)
+  return {
+    action,
+    role,
+    hosts: state.hosts,
+    source: `.airules/${role}`,
+    field: base.project.orchestration!.field,
+    availableAgents: base.project.agents,
+    ...diff,
+  }
 }

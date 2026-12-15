@@ -931,6 +931,7 @@ class AtlasTest(unittest.TestCase):
         for data, expected in (({"HTTP状态": 200}, "未验证"), ({"HTTP 请求状态": 200, "字节数": 34}, "未验证"),
                                ({"网络响应耗时": 20}, "未验证"), ({"未知字段": 0}, "未验证"),
                                ({"状态": "待处理"}, "已满足"), ({"业务": {"批次可用": False}}, "已满足"),
+                               ({"business": {"inputValid": False}}, "已满足"),
                                ({"business": {"credit_total": 0}}, "已满足")):
             with self.subTest(data=data):
                 self.clause["evidence"].clear()

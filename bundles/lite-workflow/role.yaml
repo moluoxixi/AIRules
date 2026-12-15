@@ -1,6 +1,6 @@
 schema_version: 2
 role_id: lite-workflow
-role_version: 0.19.0
+role_version: 0.22.0
 status: experimental
 canonical_root: bundles/lite-workflow
 description: Coordinate independent development roles with human review, project panoramas, task cards and verifiable evidence.
@@ -14,11 +14,54 @@ provides:
     - engineering/codebase-design
     - task-framing
     - workflow-tools
+    - agent-orchestration
 installation:
-  hosts: [codex, claude]
+  hosts:
+    - codex
+    - claude
   project:
-    agents: [lw-pm, lw-pm-review, lw-ui, lw-developer, lw-code-reviewer, lw-test-designer, lw-tester, lw-bugfix]
-    commands: [lw-experience]
+    agents:
+      - lw-pm
+      - lw-pm-review
+      - lw-ui
+      - lw-developer
+      - lw-code-reviewer
+      - lw-test-designer
+      - lw-tester
+      - lw-bugfix
+    commands:
+      - lw-experience
+    required_scripts:
+      - path: scripts/compose.mjs
+        retain: true
+        sha256: 5bb3195d9f50d4a2a61f2172e5b86adef5a466d78b6bd4d9a34c2f69e06fa232
+    orchestration:
+      field: x-lw
+      skills:
+        - backend-review
+        - frontend-review
+        - lw-business-process
+        - lw-changes
+        - lw-code-review
+        - lw-data-consistency
+        - lw-development
+        - lw-metrics
+        - lw-permissions
+        - lw-platform-design
+        - lw-product
+        - lw-requirements-review
+        - lw-rules
+        - lw-scenarios
+        - lw-test-cases
+        - lw-test-execution
+        - lw-user-journey
+        - lw-writing
+        - ui-review
+        - review-architecture
+      external:
+        - codebase-design
+        - grilling
+        - tdd
   assets:
     skills: skills
     commands: commands
@@ -34,6 +77,22 @@ installation:
           - backend-review
           - frontend-review
           - lite-workflow
+          - lw-business-process
+          - lw-changes
+          - lw-code-review
+          - lw-data-consistency
+          - lw-development
+          - lw-metrics
+          - lw-permissions
+          - lw-platform-design
+          - lw-product
+          - lw-requirements-review
+          - lw-rules
+          - lw-scenarios
+          - lw-test-cases
+          - lw-test-execution
+          - lw-user-journey
+          - lw-writing
           - requirement-flow
           - requirement-task
           - ui-review
@@ -50,8 +109,10 @@ installation:
         - agents/openai.yaml
       handoff:
         - agents/openai.yaml
-      reframe: [SKILL.md]
-      sharpen: [SKILL.md]
+      reframe:
+        - SKILL.md
+      sharpen:
+        - SKILL.md
       split-tasks:
         - agents/openai.yaml
       retro:
@@ -68,12 +129,6 @@ installation:
         - agents/openai.yaml
         - DEEPENING.md
         - DESIGN-IT-TWICE.md
-      backend-review:
-        - agents/openai.yaml
-      frontend-review:
-        - agents/openai.yaml
-      ui-review:
-        - agents/openai.yaml
       lite-workflow:
         - agents/openai.yaml
         - references/connection.md
@@ -123,3 +178,44 @@ installation:
         - reader/assets/vendor/minisearch.umd.js
         - reader/assets/vendor/parse5.cjs
         - reader/assets/vendor/purify.min.js
+      compose-agents:
+        - agents/openai.yaml
+      backend-review:
+        - agents/openai.yaml
+      frontend-review:
+        - agents/openai.yaml
+      lw-business-process:
+        - agents/openai.yaml
+      lw-changes:
+        - agents/openai.yaml
+      lw-code-review:
+        - agents/openai.yaml
+      lw-data-consistency:
+        - agents/openai.yaml
+      lw-development:
+        - agents/openai.yaml
+      lw-metrics:
+        - agents/openai.yaml
+      lw-permissions:
+        - agents/openai.yaml
+      lw-platform-design:
+        - agents/openai.yaml
+      lw-product:
+        - agents/openai.yaml
+      lw-requirements-review:
+        - agents/openai.yaml
+      lw-rules:
+        - agents/openai.yaml
+      lw-scenarios:
+        - agents/openai.yaml
+      lw-test-cases:
+        - agents/openai.yaml
+      lw-test-execution:
+        - agents/openai.yaml
+      lw-user-journey:
+        - agents/openai.yaml
+      lw-writing:
+        - agents/openai.yaml
+      ui-review:
+        - agents/openai.yaml
+        - references/screen-design.md

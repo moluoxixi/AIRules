@@ -382,6 +382,9 @@ export const roleInstallScenarios = [
     fs.mkdirSync(project)
     const roleDir = 'bundles/project-demo'
     const remote = createGitRemote(sandbox, 'project-demo', (seed, source) => {
+      const script = 'import fs from "node:fs"\nconst { role } = JSON.parse(fs.readFileSync(0, "utf8"))\nfs.appendFileSync(".agents/skills/note/SKILL.md", role)\n'
+      writeFile(path.join(seed, roleDir, 'scripts/index.mjs'), script)
+      writeFile(path.join(seed, roleDir, '.gitattributes'), '*.mjs text eol=lf\n')
       writeYaml(path.join(seed, roleDir, 'role.yaml'), {
         schema_version: 2,
         role_id: 'project-demo',
@@ -389,7 +392,11 @@ export const roleInstallScenarios = [
         provides: { capabilities: [] },
         installation: {
           hosts: 'all',
-          project: { agents: [], commands: [] },
+          project: {
+            agents: [],
+            commands: [],
+            required_scripts: [{ path: 'scripts/index.mjs', sha256: createHash('sha256').update(script).digest('hex'), retain: true }],
+          },
           assets: { skills: 'skills' },
           role_vendor: { name: 'project-demo', source, projections: [{ kind: 'role-assets', source_dir: roleDir }] },
         },
@@ -408,6 +415,8 @@ export const roleInstallScenarios = [
       assert.deepEqual(installedSnapshot(sandbox), before)
       assert.equal(fs.existsSync(sandbox.home), false)
       if (action === 'install') {
+        assert.ok(fs.readFileSync(path.join(project, '.agents/skills/note/SKILL.md'), 'utf8').endsWith('project-demo'))
+        assert.ok(fs.existsSync(path.join(project, '.airules/project-demo.runtime/index.mjs')))
         for (const dir of ['.agents', '.claude'])
           assert.ok(fs.existsSync(path.join(project, dir, 'skills/note/SKILL.md')))
         assert.match(fs.readFileSync(path.join(project, '.codex/config.toml'), 'utf8'), /mcp_servers\.notes/u)

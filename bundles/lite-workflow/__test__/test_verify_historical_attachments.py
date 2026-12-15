@@ -446,9 +446,25 @@ class IntegrationTests(unittest.TestCase):
     def test_normal_subprocess_can_verify(self):
         root = make_fixture(self.base)
         process = subprocess.run([sys.executable, '-B', str(SCRIPT), str(root)],
+                                 env={**os.environ, 'LW_VERIFICATION_DIR': str(self.base / 'missing')},
                                  capture_output=True, text=True)
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertEqual(json.loads(process.stdout)['collected'], 1)
+
+    def test_external_archive_can_be_selected_by_environment(self):
+        root = make_fixture(self.base / 'external archive')
+        process = subprocess.run([sys.executable, '-B', str(SCRIPT)],
+                                 env={**os.environ, 'LW_VERIFICATION_DIR': str(root)},
+                                 capture_output=True, text=True)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(json.loads(process.stdout)['collected'], 1)
+
+    def test_missing_archive_reports_how_to_select_it(self):
+        process = subprocess.run([sys.executable, '-B', str(SCRIPT)],
+                                 env={**os.environ, 'LW_VERIFICATION_DIR': ''},
+                                 capture_output=True, text=True)
+        self.assertEqual(process.returncode, 2)
+        self.assertIn('LW_VERIFICATION_DIR', process.stderr)
 
     def test_duplicate_zip_member_does_not_overwrite(self):
         import warnings

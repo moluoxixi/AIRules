@@ -54,7 +54,7 @@ function printHelp() {
   airules --version
 
 Commands:
-  install        从远程安装或更新项目套装并校验
+  install        从远程安装或更新项目套装，执行声明的必需脚本并校验
   verify         校验一套已安装套装的宿主投影
   uninstall      校验并卸载项目套装，保留项目资料和其他技能
   sync           install 的兼容别名；套装名称仍为必填

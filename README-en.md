@@ -37,14 +37,14 @@ Use `$requirement-flow` to open a read-only business map in Codex. Follow a feat
 
 ### Install
 
-LW 0.19.0 is a local candidate. Use the commands below from the target project root once both the installer and remote bundle support project installation. Check that `airules --help` lists `--project` first. Older releases may install LW for the entire user account.
+LW 0.22.0 is a local candidate. Use the commands below from the target project root after the matching installer and remote bundle ship. Check that `airules --help` lists `--project` and mentions required scripts (必需脚本). Older releases may install LW for the entire user account.
 
 ```bash
 airules install lite-workflow --project . --host codex
 airules verify lite-workflow --project . --host codex
 ```
 
-LW shares 17 skills, eight roles and one manual command. Claude Code supports project skills, roles, the manual command and read-only inspection. Formal onboarding, approvals and independent review receipts still require a Codex desktop session.
+LW ships 34 skills, eight roles and one manual command by default. Use [compose-agents](capabilities/agent-orchestration/skills/compose-agents/SKILL.md) to add a project skill. Its YAML header selects roles and trigger conditions. The installed tool can preview, apply and verify changes offline for both hosts. Claude Code supports project skills, roles, the manual command and read-only inspection. Formal onboarding, approvals and independent review receipts still require a Codex desktop session.
 
 ### Features
 

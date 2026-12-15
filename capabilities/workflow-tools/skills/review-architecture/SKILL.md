@@ -1,6 +1,11 @@
 ---
 name: review-architecture
 description: 用户要求架构专项评估、定位模块耦合或比较重构边界时，沿实际调用链分析复杂度并提出可验证的改进。
+x-lw:
+  version: 1
+  triggers:
+    - agent: lw-code-reviewer
+      when: 受托做架构专项审核时
 ---
 
 # 评估模块边界

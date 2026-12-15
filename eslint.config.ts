@@ -16,9 +16,7 @@ export default eslintConfig({
     'bundles/**/packages/**',
     'bundles/lite-workflow/skills/requirement-flow/reader/assets/vendor/**',
     // Preserve machine-written receipt bytes; evidence.py validates their structure and digests.
-    'bundles/lite-workflow/verification/*-check.json',
     'bundles/lite-workflow/__test__/scenarios/reservation/project/evidence/local-cancel.json',
-    'bundles/lite-workflow/verification/*-check-*.json',
     'vendor',
 
     // other

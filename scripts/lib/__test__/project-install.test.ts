@@ -1,4 +1,5 @@
 import type { TestContext } from 'vitest'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -62,6 +63,24 @@ function fixture({ onTestFinished }: TestContext) {
   })
   return { options, base, project, userHome, home, contract, bootstrap, receipt, source, skill, role, publish, download }
 }
+
+it('projects an explicit manual flag only when native Codex metadata is absent', async (ctx) => {
+  const { options, source, skill } = fixture(ctx)
+  const original = path.join(source, 'skills/note')
+  const policy = 'agents/openai.yaml'
+  const markdown = (flag: string) => `---\r\nname: note\r\ndisable-model-invocation: ${flag}\r\n---\r\ndisable-model-invocation: true\r\n`
+  for (const flag of ['false', '"true"', 'true']) {
+    write(path.join(original, 'SKILL.md'), markdown(flag))
+    await syncToHosts(options)
+    expect(fs.readFileSync(path.join(skill, 'SKILL.md'), 'utf8')).toBe(markdown(flag))
+    expect(fs.existsSync(path.join(skill, policy))).toBe(flag === 'true')
+    expect(fs.existsSync(path.join(original, policy))).toBe(false)
+  }
+  const native = 'interface:\n  display_name: Note\npolicy:\n  allow_implicit_invocation: true\n'
+  write(path.join(original, policy), native)
+  await syncToHosts(options)
+  expect(fs.readFileSync(path.join(skill, policy), 'utf8')).toBe(native)
+})
 
 it('rejects ambiguous or global destinations before fetching a project bundle', async (ctx) => {
   const { options, base, userHome, project, home, download } = fixture(ctx)
@@ -268,6 +287,109 @@ function dual(ctx: TestContext) {
   write(upstream, JSON.stringify({ mcpServers: servers }))
   return { ...f, servers, upstream, toml, json }
 }
+
+function stagedScript(source: string, file: string, script: string, retain = false) {
+  write(path.join(source, file), script)
+  return { path: file, retain, sha256: createHash('sha256').update(script).digest('hex') }
+}
+
+it('runs pinned bundle scripts once in order for a dual-host stage and retains only requested entries', async (ctx) => {
+  const { options, source, contract, project, publish, receipt, skill, download } = dual(ctx)
+  const first = stagedScript(source, 'scripts/first.mjs', [
+    'import fs from "node:fs"',
+    'const request = JSON.parse(fs.readFileSync(0, "utf8"))',
+    'if (request.format !== 1 || request.role !== "demo" || request.hosts.length !== 2) process.exit(1)',
+    'fs.appendFileSync(".agents/skills/note/SKILL.md", " staged")',
+  ].join('\n'))
+  const second = stagedScript(source, 'scripts/finish.py', [
+    'from pathlib import Path',
+    'import sys, json',
+    'assert json.load(sys.stdin)["role"] == "demo"',
+    'source = Path(".agents/skills/note/SKILL.md")',
+    'assert source.read_text() == "first staged"',
+    'Path(".claude/skills/note/SKILL.md").write_bytes(source.read_bytes())',
+  ].join('\n'), true)
+  Object.assign(contract.installation.project, { required_scripts: [first, second] })
+  publish()
+  await syncToHosts(options)
+  const runtime = path.join(project, '.airules/demo.runtime')
+  expect(fs.readdirSync(runtime)).toEqual(['finish.py'])
+  expect(JSON.parse(fs.readFileSync(receipt, 'utf8')).files['.airules/demo.runtime/finish.py']).toBe(second.sha256)
+  expect(fs.readFileSync(path.join(skill, 'SKILL.md'), 'utf8')).toBe('first staged')
+  expect(fs.readFileSync(path.join(project, '.claude/skills/note/SKILL.md'), 'utf8')).toBe('first staged')
+  expect(fs.readFileSync(path.join(source, 'skills/note/SKILL.md'), 'utf8')).toBe('first')
+  fs.rmSync(path.join(source, 'scripts'), { recursive: true })
+  download.mockClear()
+  await verifyHosts(options)
+  await uninstallProject({ ...options, host: 'claude' })
+  expect(fs.existsSync(runtime)).toBe(true)
+  await uninstallProject(options)
+  expect(fs.readdirSync(project)).toEqual([])
+  expect(download).not.toHaveBeenCalled()
+})
+
+it('keeps the previous projection and receipt when a required script is invalid, missing, redirected or fails', async (ctx) => {
+  const { options, project, source, contract, publish, receipt, skill } = fixture(ctx)
+  await syncToHosts(options)
+  const before = fs.readFileSync(receipt)
+  const entry = 'scripts/validate.mjs'
+  const script = stagedScript(source, entry, 'throw new Error("invalid staged asset")')
+  Object.assign(contract.installation.project, { required_scripts: [script] })
+  contract.role_version = '2.0'
+  publish()
+  write(path.join(source, 'skills/note/SKILL.md'), 'changed')
+  const rejected = async (error: RegExp) => {
+    await expect(syncToHosts(options)).rejects.toThrow(error)
+    expect(fs.readFileSync(receipt)).toEqual(before)
+    expect(fs.readFileSync(path.join(skill, 'SKILL.md'), 'utf8')).toBe('first')
+    expect(fs.existsSync(path.join(project, '.airules-install.lock'))).toBe(false)
+  }
+  await rejected(/invalid staged asset/u)
+  const file = path.join(source, entry)
+  write(file, 'process.exit(0)')
+  await rejected(/differs from installer/u)
+  fs.unlinkSync(file)
+  await rejected(/regular file/u)
+  fs.symlinkSync(path.join(source, 'skills/note/SKILL.md'), file)
+  await rejected(/regular file|link|outside/u)
+  fs.unlinkSync(file)
+  const changed = structuredClone(contract)
+  Object.assign(changed.installation.project, { required_scripts: [stagedScript(source, entry, 'process.exit(0)')] })
+  write(path.join(source, 'role.yaml'), stringify(changed))
+  await rejected(/differs from installer/u)
+})
+
+it('rejects malformed or unsourced required scripts at the bootstrap boundary', async (ctx) => {
+  const { options, source, contract, publish, download } = fixture(ctx)
+  const script = stagedScript(source, 'scripts/entry.mjs', 'process.exit(0)')
+  for (const list of [
+    [],
+    [script, { ...script }],
+    [{ ...script, path: '../entry.mjs' }],
+    [{ ...script, path: 'scripts/run.sh' }],
+    [{ ...script, path: 'scripts/airules.mjs' }],
+    [{ ...script, retain: 'yes' }],
+    [{ ...script, sha256: 'bad' }],
+    [{ path: script.path }],
+    [{ ...script, command: 'untrusted' }],
+  ]) {
+    Object.assign(contract.installation.project, { required_scripts: list })
+    publish()
+    await expect(syncToHosts(options)).rejects.toThrow(/required.script/iu)
+  }
+  expect(download).not.toHaveBeenCalled()
+})
+
+it('rejects undeclared script outputs without changing the project', async (ctx) => {
+  const { options, project, source, contract, publish } = fixture(ctx)
+  const script = stagedScript(source, 'scripts/extra.mjs', 'import fs from "node:fs"\nfs.writeFileSync("AGENTS.md", "unexpected")')
+  Object.assign(contract.installation.project, { required_scripts: [script] })
+  publish()
+  write(path.join(project, 'AGENTS.md'), 'keep')
+  await expect(syncToHosts(options)).rejects.toThrow(/Unexpected required script output: AGENTS.md/u)
+  expect(fs.readdirSync(project)).toEqual(['AGENTS.md'])
+  expect(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8')).toBe('keep')
+})
 
 it('adds a platform, retains unrelated settings, then uninstalls each independently offline', async (ctx) => {
   const { options, project, toml, json, receipt, download } = dual(ctx)

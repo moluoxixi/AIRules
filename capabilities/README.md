@@ -28,6 +28,7 @@ capabilities/
 │   └── README.md
 ├── task-framing/capability.yaml # pstack 问题重述与任务深化
 ├── workflow-tools/              # AIRules 拆分、复盘、架构和验证技能
+├── agent-orchestration/         # 在已安装的项目中维护岗位和技能的触发关系
 ├── productivity/capability.yaml # Matt Pocock productivity 上游声明
 └── engineering/capability.yaml # Matt Pocock engineering 上游声明
 ```
@@ -47,6 +48,7 @@ AIRules 自有共享 skills 实际存放在 `capabilities/<能力>/skills/`。�
 | `engineering` | Matt Pocock engineering skills | 无 |
 | `task-framing` | pstack 的 `reframe` 和 `sharpen` | 无 |
 | `workflow-tools` | `split-tasks`、`create-verification-skill`、`retro`、`review-architecture` | 无 |
+| [`agent-orchestration`](agent-orchestration/README.md) | `compose-agents`，按项目离线维护技能编排 | 无 |
 
 ### 选用单个上游技能
 
@@ -72,7 +74,7 @@ provides:
 | `trellis` | `development` | 无，使用模板的共享能力 |
 | `moluoxixi` | `development` | 无，使用模板的共享能力 |
 | `matt` | `development` | `engineering` |
-| `lite-workflow` | 无 | Matt 五个单选技能、`task-framing`、`workflow-tools` |
+| `lite-workflow` | 无 | Matt 五个单选技能、`task-framing`、`workflow-tools`、`agent-orchestration` |
 
 套装选择示例：
 

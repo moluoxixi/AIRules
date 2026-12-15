@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { capabilityRegistry } from '../capabilities.js'
 import { readInstalledMcpServers, runSkillSetupCommands } from '../install.js'
-import { cleanupEmptyVendorSkillDirectories, rebuildVendorAssets } from '../vendor-staging.js'
+import { cleanupEmptyVendorSkillDirectories, copyStagedSkill, rebuildVendorAssets } from '../vendor-staging.js'
 import { loadVendorManifest } from '../vendors.js'
 
 const commonCapability = capabilityRegistry.common
@@ -30,6 +30,27 @@ function writeFile(filePath: string, contents: string) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true })
   fs.writeFileSync(filePath, contents)
 }
+
+it('omits build-only skill metadata in owned copies without changing upstream headers, the source or examples', () => {
+  const { root } = createFixture()
+  const source = path.join(root, 'source')
+  const body = '# Guide\r\n---\r\nx-lw: example\r\n'
+  const header = '---\r\nname: demo\r\ndescription: Demo\r\nx-lw:\r\n  version: 1\r\nmetadata:\r\n  test: true\r\n---\r\n'
+  const original = header + body
+  writeFile(path.join(source, 'SKILL.md'), original)
+  writeFile(path.join(source, 'references/intro.md'), original)
+  const read = (dir: string, file = 'SKILL.md') => fs.readFileSync(path.join(root, dir, file), 'utf8')
+  copyStagedSkill(source, path.join(root, 'owned'), true)
+  copyStagedSkill(source, path.join(root, 'remote'), false)
+  expect(read('owned')).toBe(`---\nname: demo\ndescription: Demo\nmetadata:\n  test: true\n---\n${body}`)
+  expect(read('owned', 'references/intro.md')).toBe(original)
+  expect(read('remote')).toBe(original)
+  expect(read('source')).toBe(original)
+  const vanilla = header.replace('x-lw:\r\n  version: 1\r\n', '') + body
+  writeFile(path.join(source, 'SKILL.md'), vanilla)
+  copyStagedSkill(source, path.join(root, 'vanilla'), true)
+  expect(read('vanilla')).toBe(vanilla)
+})
 
 function writeManifest(root: string, name: string, vendors: unknown[]) {
   const manifestPath = path.join(root, `${name}.mjs`)

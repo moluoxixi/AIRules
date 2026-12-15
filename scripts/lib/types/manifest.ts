@@ -82,10 +82,22 @@ export interface Vendor {
   links: VendorLink[]
 }
 
+export interface RequiredProjectScript {
+  path: string
+  sha256: string
+  retain?: boolean
+}
+
 export interface ProjectInstallation {
   version: string
   agents: string[]
   commands: string[]
+  requiredScripts?: RequiredProjectScript[]
+  orchestration?: {
+    field: string
+    skills: string[]
+    external: string[]
+  }
 }
 
 export interface VendorManifest {

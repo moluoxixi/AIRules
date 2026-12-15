@@ -37,14 +37,14 @@ airules uninstall development --project . --host codex
 
 ### 安装
 
-LW 0.19.0 是本地候选版。等安装器和远程套装都支持项目安装后，先确认 `airules --help` 列出 `--project`，再在目标项目根目录运行以下命令。旧版安装器可能把 LW 装到用户目录。
+LW 0.22.0 是本地候选版。等配套的安装器和远程套装发布后，先确认 `airules --help` 列出 `--project` 和「必需脚本」，再在目标项目根目录运行以下命令。旧版安装器可能把 LW 装到用户目录。
 
 ```bash
 airules install lite-workflow --project . --host codex
 airules verify lite-workflow --project . --host codex
 ```
 
-LW 共用 17 个技能、8 个角色和 1 个手动命令。Claude Code 提供项目技能、角色、手动命令与只读核对。正式接入、人工审批和独立审核凭据仍须由 Codex 桌面会话核实。
+LW 默认提供 34 个技能、8 个角色和 1 个手动命令。用 [compose-agents](capabilities/agent-orchestration/skills/compose-agents/SKILL.md) 给当前项目扩展专业技能。同一份 `SKILL.md` 的 YAML 头决定哪些岗位在什么场景使用，正文保存方法。安装后可[在项目内离线更新](bundles/lite-workflow/authoring/README.md#给已安装的项目扩展能力)。Claude Code 提供项目技能、角色、手动命令与只读核对。正式接入、人工审批和独立审核凭据仍须由 Codex 桌面会话核实。
 
 ### 功能
 
@@ -454,6 +454,8 @@ Plan 阶段创建并确认 PRD，复杂任务补齐 design/implement 后 `task.p
 共享技能、命令和 MCP 清单位于 [capabilities](capabilities/README.md)。每个套装在 `bundles/<role>/role.yaml` 中选择公共能力并声明自己的入口。继承只组合能力，安装范围由选中的套装决定。安装器拉取远程套装与固定版本的供应商资源，不把本机工作区、同步镜像或项目数据作为分发源。
 
 [平台配置](hosts/README.md)限定可用的宿主。适配层把同一份技能、手动命令、角色和 MCP 定义生成到各自的项目目录。工作流套装在用户发起初始化时才写项目规则和钩子。单纯安装 LW 不会改写规则或项目配置。
+
+套装可以在 `installation.project.required_scripts` 声明[安装必需脚本](capabilities/agent-orchestration/README.md)。安装器验证脚本摘要，按顺序执行，失败时保留原安装。指定 `retain: true` 的脚本随项目交付。未声明的套装沿用原流程。
 
 ### Commands
 

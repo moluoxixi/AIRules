@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LW 编排选择",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "industries", "personal"],
+  "properties": {
+    "version": { "const": 1 },
+    "industries": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/name" } },
+    "personal": {
+      "type": "object",
+      "propertyNames": { "$ref": "urn:lite-workflow:triggers:1#/$defs/agent" },
+      "additionalProperties": { "$ref": "#/$defs/name" }
+    }
+  },
+  "$defs": {
+    "name": { "type": "string", "maxLength": 64, "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$" }
+  }
+}

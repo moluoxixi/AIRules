@@ -15,6 +15,7 @@ import type {
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { parse, stringify } from 'yaml'
 import { BUNDLE_SOURCE_DIRECTORIES } from './bundle-layout.js'
 import { isPathInside } from './canonical-path.js'
 import { discoverCommandSources } from './command-source.js'
@@ -22,7 +23,6 @@ import { loadMcpCatalog, mergeMcpServer, readMcpServerFile, setupIdentity } from
 import { requireRoleName } from './role-assets.js'
 import { readRoleContract, requiredSkillFiles } from './role-contract.js'
 import { collectFlattenedSkillSources } from './skill-projection.js'
-import { loadVendorManifest } from './vendors.js'
 
 export type { RebuildVendorAssetsOptions, VendorAssetInventory } from './types/vendor-staging.js'
 
@@ -502,9 +502,27 @@ export function copyStagedAsset(source: string, target: string, dereference: boo
   })
 }
 
+/** Compile the distribution copy only. Upstream checkouts and their headers are immutable. */
+export function copyStagedSkill(source: string, target: string, owned: boolean, field = 'x-lw'): void {
+  copyStagedAsset(source, target, true)
+  if (!owned)
+    return
+  const file = path.join(target, 'SKILL.md')
+  const input = fs.readFileSync(file, 'utf8')
+  const front = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(input)
+  if (!front || !front[1].includes(field))
+    return
+  const meta = parse(front[1])
+  if (isRecord(meta) && Object.hasOwn(meta, field)) {
+    delete meta[field]
+    fs.writeFileSync(file, `---\n${stringify(meta, { lineWidth: 0 })}---\n${input.slice(front[0].length)}`)
+  }
+}
+
 function copyPlannedAsset(
   stagingRoot: string,
   asset: PlannedAsset,
+  roleVendorId: string | undefined,
   mcpServers?: Record<string, unknown>,
 ): void {
   const target = path.join(stagingRoot, asset.target)
@@ -513,7 +531,10 @@ function copyPlannedAsset(
     fs.writeFileSync(target, `${JSON.stringify({ mcpServers }, null, 2)}\n`, 'utf8')
     return
   }
-  copyStagedAsset(asset.source, target, true)
+  if (asset.kind === 'skill')
+    copyStagedSkill(asset.source, target, asset.vendorId === roleVendorId)
+  else
+    copyStagedAsset(asset.source, target, true)
 }
 
 function materializePlan(plan: VendorStagingPlan, role: string): MaterializedPlan {
@@ -534,7 +555,7 @@ function materializePlan(plan: VendorStagingPlan, role: string): MaterializedPla
           servers[name] = server
         }
       }
-      copyPlannedAsset(stagingRoot, asset, servers)
+      copyPlannedAsset(stagingRoot, asset, plan.roleVendorId, servers)
     }
     if (plan.roleMcpPath && fs.existsSync(plan.roleMcpPath)) {
       for (const [name, server] of Object.entries(readMcpServerFile(plan.roleMcpPath))) {
@@ -904,7 +925,9 @@ export function cleanupEmptyVendorSkillDirectories(homeDir: string, rollback?: P
 
 export async function rebuildVendorAssets(options: RebuildVendorAssetsOptions): Promise<VendorAssetInventory> {
   const role = requireRoleName(options.role)
-  const manifest = options.manifest ?? await loadVendorManifest(options.manifestPath)
+  // Manifest loading discovers the entire distribution registry. Local-only
+  // project tools reuse staging utilities without shipping that registry.
+  const manifest = options.manifest ?? await (await import('./vendors.js')).loadVendorManifest(options.manifestPath)
   if (manifest.project)
     throw new Error(`${role} requires --project and cannot be staged in a user installation`)
   const plan = buildStagingPlan(manifest, options.homeDir, role)

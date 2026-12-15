@@ -47,6 +47,42 @@ for line in sys.stdin:
 """
 
 
+class ProjectPonytailTest(unittest.TestCase):
+    def test_project_setup_and_opt_out_need_no_native_host(self):
+        with tempfile.TemporaryDirectory(dir=os.environ.get("AIRULES_TEST_TMPDIR")) as temp:
+            root = Path(temp).resolve()
+            home = root / "home"
+            home.mkdir()
+            # No CLI in PATH. Reaching plugin discovery would fail even for an explicit opt-out.
+            env = dict(os.environ, PATH=str(home), HOME=str(home), USERPROFILE=str(home),
+                       CODEX_HOME=str(home / ".codex"), XDG_CONFIG_HOME=str(home),
+                       PYTHONUTF8="1", PONYTAIL_DEFAULT_MODE="full")
+            for host in (".agents", ".claude"):
+                scripts = root / host / "skills/requirement-flow/scripts"
+                scripts.mkdir(parents=True)
+                for filename in ("ponytail.py", "ponytail_source.py", "cli_output.py", "codex_host.py"):
+                    shutil.copyfile(SCRIPT.with_name(filename), scripts / filename)
+
+                def invoke(*args, **settings):
+                    proc = subprocess.run([sys.executable, "-B", str(scripts / "ponytail.py"), *args],
+                                          cwd=root, env={**env, **settings}, capture_output=True, check=False)
+                    return proc.returncode, json.loads(proc.stdout)
+
+                with self.subTest(host=host, operation="setup"):
+                    status, result = invoke("setup")
+                    self.assertEqual(status, 1)
+                    self.assertIn("项目安装不支持", result["problems"][0])
+                with self.subTest(host=host, operation="off"):
+                    for status, result in (invoke("use", "--skill", "ponytail", "--session-mode", "off"),
+                                           invoke("doctor", "--lw", PONYTAIL_DEFAULT_MODE="off")):
+                        self.assertEqual(status, 0, result)
+                        self.assertEqual(result["enhancement"], "disabled")
+                        self.assertEqual(result["plugin"]["status"], "not_checked")
+                        self.assertEqual(result["skill"], {"status": "not_read"})
+                        self.assertFalse(result["configuration_ready"])
+                self.assertEqual(list(home.iterdir()), [])
+
+
 class PonytailTest(unittest.TestCase):
     def setUp(self):
         if not shutil.which("node"):
@@ -176,6 +212,29 @@ class PonytailTest(unittest.TestCase):
             self.download.assert_not_called()
             self.assertEqual(self.config.read_bytes(), before)
             self.assertTrue(all(cmd[:3] == ["codex", "plugin", "list"] for cmd, _ in self.commands))
+
+    def test_explicit_off_precedes_an_unreadable_settings_path(self):
+        self.environment["XDG_CONFIG_HOME"] = str(self.config)  # A file, not a directory.
+        with patch.object(ponytail, "PROJECT_INSTALL", True):
+            for origin in ("session", "environment"):
+                if origin == "environment":
+                    self.environment["PONYTAIL_DEFAULT_MODE"] = "off"
+                args = ["--session-mode", "off"] if origin == "session" else []
+                code, report = self.cli("doctor", *args)
+                self.assertEqual(code, 0, report)
+                self.assertEqual(report["default_mode"]["source"], origin)
+                self.assertEqual(report["enhancement"], "disabled")
+            self.assertFalse(self.commands)
+
+    def test_disabled_project_plugin_requires_no_host_rpc(self):
+        self.plugin["enabled"] = False
+        with patch.object(ponytail, "PROJECT_INSTALL", True), patch.object(ponytail, "checked_config") as config:
+            config.side_effect = ValueError("Codex session verification unavailable")
+            code, report = self.cli("doctor")
+            self.assertEqual(code, 0, report)
+            self.assertEqual(report["enhancement"], "disabled")
+            self.assertEqual(report["skill"], {"status": "not_read"})
+            config.assert_not_called()
 
     def test_project_copy_only_reads_existing_plugin_and_respects_disablement(self):
         with patch.object(ponytail, "PROJECT_INSTALL", True):

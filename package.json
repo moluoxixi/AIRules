@@ -29,7 +29,7 @@
   ],
   "scripts": {
     "airules": "node bin/airules.js",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/build-project-runtime.mjs",
     "verify:packed-airules": "node scripts/verify-packed-airules.mjs",
     "verify:remote-role-install": "node scripts/verify-remote-role-install.mjs",
     "prebuild": "node scripts/clean-dist.mjs",

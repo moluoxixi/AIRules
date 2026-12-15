@@ -1,0 +1,5 @@
+x-lw:
+  version: 1
+  triggers:
+    - agent: lw-developer
+      when: 拟定方案遇到模块边界或接口取舍时

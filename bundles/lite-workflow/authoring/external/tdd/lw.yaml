@@ -1,0 +1,7 @@
+x-lw:
+  version: 1
+  triggers:
+    - agent: lw-developer
+      when: 本轮已选 TDD 且有核准的适用条目时
+    - agent: lw-bugfix
+      when: 本批已选 TDD 且有核准的适用条目时

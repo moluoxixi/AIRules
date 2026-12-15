@@ -115,13 +115,19 @@ lw_project dispatch T01 requirements --round 1 --request req-1 --action ack --by
 
 ### 各阶段回执
 
-回执中的 `source` 使用工作根内的相对路径，`sha256` 按原文件字节计算。结论对象含 `verdict`（`pass` 或 `fail`）、`basis`（依据）、`issues`（未决项数组）。未通过时说明 `kind`（`rule`、`revision`、`environment`、`code`）及具体问题。业务冲突交本人，环境缺口待验。时间使用含时区的 ISO 8601。
+有派单模板时，最终答复只交一个完整 JSON 对象。原样保留外层字段和预填内容，只补 `report`，对象前后不加说明或代码围栏。把反例、依据位置、影响、交接和复审条件写进对应结论。缺少原件时按实际情况报告阻塞，不编造回执。
+
+- 每项审核结论用 `verdict`（`pass` 或 `fail`）、`basis`（非空文字）、`issues`（非空文字组成的数组，无问题写 `[]`）。每个问题写成一条能复查的描述，不放对象。只有证据充分且无未决项才能通过。
+- 需求与归档复核的 `report` **只有** `state` 和 `logic` 两项，各自含结论和下表规定的 `coverage`。各覆盖项填非空文字。即使未通过也不在两项旁另加总评、`kind` 或交接字段。只核实本项目的入口、状态及可观察结果。没有页面或持久化时写明调用者收到什么、哪些副作用不应发生。
+- 用例、代码、联调及执行审核直接在 `report` 填结论。失败时另填 `kind`，区分规则冲突 `rule`、稿件需修订 `revision`、环境受阻 `environment`。已证实的代码缺陷用 `code`，另按[修复与复验](#修复与复验)提交 `bugs`。核实缺陷时立即读取带时区的当前时间填 `foundAt`，保留取时原件。不得用审查前的时间、派单时间或文件时间代填。只读审用例不执行，也不派修复。
+
+`source` 用工作根内的相对路径，`sha256` 按原文件字节计算。时间使用带时区的 ISO 8601。
 
 | 阶段和执行者 | 原件需要说明 |
 | --- | --- |
 | `pm` 产品经理、`ui` 设计师 | 产物的 `version, detail, source, sha256`。调研或只交设计时在指定成果处停止 |
 | `requirements` 独立需求审核员 | 分别给 `state` 与 `logic` 两个结论，各含 `coverage` 逐项依据。前者逐项说明 `success, refusal, failure, cancel, duplicate, concurrency`，后者说明 `trigger, authority, write, readback, feedback, recovery`。只读或无页面也写清保持现状、禁止写入或结果送达条件 |
-| `plan` 开发与 `design` 用例设计师 | 各给 `version, detail, source, sha256`。用例另给 `gaps` 和 `cases` 数组，每项含 `id, rule, precondition, steps, expected, risk`，其中 `rule` 对应验收条款，`expected` 使用[可核对字段](atlas.md#怎样记录预期和实测)，如 `申请状态：已撤回；通知次数：1` |
+| `plan` 开发与 `design` 用例设计师 | 只写派单授权的方案或用例草稿，项目代码与测试此时只读。各给 `version, detail, source, sha256`。缺获准原件时先补齐，不编路径或摘要。用例另给 `gaps` 和 `cases` 数组，每项含 `id, rule, precondition, steps, expected, risk`，其中 `rule` 对应验收条款，`expected` 使用[可核对字段](atlas.md#怎样记录预期和实测)，如 `申请状态：已撤回；通知次数：1` |
 | `cases` 全新测试工程师 | 只读审核用例，提交结论，不执行。退回或人工要求修改后用 `revise T01 cases --round 1 --generation 1` 再做 `design` 与 `cases`。修改方案用 `revise T01 plan --round 1 --generation 1` 后重做 `plan`。从当前轮次的 `generation.design` 或 `generation.plan` 取被退回的稿次。省略只对应首稿。重试保持原稿次，不会撤回后来的新稿 |
 | `develop` 开发 | `candidate, before, after, methods, interface, data, choices` 各填非空字符串，`files` 填数组，每项含 `source, sha256`。保留模板中已有的 `tdd` 数组。由指定人汇总各端版本、接口约定与责任范围 |
 | `pre`、`post` 代码审核员 | 联调前后分别用全新会话提交独立结论。前者核接口和权限等，后者核实际交互与改动。单端可只做 `pre` |
@@ -131,7 +137,7 @@ lw_project dispatch T01 requirements --round 1 --request req-1 --action ack --by
 
 每次观察各留一份项目内的 JSON 原件。其 `task, round, stage, version` 取本次派单模板，`dispatch` 取模板的 `request`，`candidate` 是实际实现的候选版本，`candidateKey` 取本次开单输出，`baseline` 是本轮基线数组。`observation` 保存本条观察除 `source, sha256` 以外的全部字段，写好原件后把路径与字节摘要填回对应观察。时间须在本次派单后、原件收讫前，修复前的实测不能替代复测。
 
-每条观察原样沿用对应审核用例的 `expected`。`expected, actual, readback` 各用一段字段文本或 JSON 对象文本，分别与 `assertion` 中相应字段逐项核对。联调的 `write, feedback` 分别列实际写入和反馈对应的字段，可各取 `actual` 的一部分。`response` 仅含请求结果时保留为上下文，包含业务结果时按同样规则核对。详见[示例](atlas.md#怎样记录预期和实测)。例如 `"assertion":{"expected":{"status":"withdrawn"},"actual":{"status":"withdrawn"},"readback":{"status":"withdrawn"}}`。三组字段一致且值相符才支持通过。预期甲收到通知，实测无人收到时，预期写 `{"recipients":["甲"]}`，实际与回读各写 `{"recipients":[]}`，按失败登记。操作成功、退出码、HTTP 状态、模拟或未执行都不能证明业务结果。
+每条观察原样沿用对应审核用例的 `expected`。`expected, actual, readback` 各用一段字段文本或 JSON 对象文本，分别与 `assertion` 中相应字段逐项核对。联调的 `write, feedback` 分别列实际写入和反馈对应的字段，可各取 `actual` 的一部分。`response` 仅含请求结果时保留为上下文，包含业务结果时按同样规则核对。详见[示例](atlas.md#怎样记录预期和实测)。例如 `"assertion":{"expected":{"status":"withdrawn"},"actual":{"status":"withdrawn"},"readback":{"status":"withdrawn"}}`。三组字段一致且值相符才支持通过。预期甲收到通知，实测无人收到时，预期写 `{"recipients":["甲"]}`，实际与回读各写 `{"recipients":[]}`，按失败登记。单凭操作成功、退出码或 HTTP 状态不能证明业务结果，模拟或未执行不得作为实测。若已审核的静默校验命令明确约定 0 表示输入合法、1 表示不合法，保留原始进程结果和约定，用正反输入核验调用方实际得到的判定，如 `{"business":{"inputValid":false}}`。回读由调用方重新取得并对照结果，另核对无输出与无写入。缺业务约定、环境报错或进程异常时不得把失败码改写成业务判定。
 
 部署和业务验收各留一份 JSON 原件，沿用本次测试的上述顶层字段，将 `observation` 换成 `milestone`，保存本条记录除 `source, sha256` 以外的全部字段。记录内的 `candidateKey` 与顶层相同。发生时间 `at` 可早于测试派单，须在当前候选登记后、测试回执收讫前。未部署或未验收时省略相应记录。模拟环境、测试桩、只写请求成功的记录不能证明已经部署或通过业务验收。前轮部署日志仅供追溯。
 

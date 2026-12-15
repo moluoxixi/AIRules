@@ -3,11 +3,13 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import sys
 
 
 ROLES = ("lw-pm", "lw-pm-review", "lw-ui", "lw-developer", "lw-code-reviewer",
          "lw-test-designer", "lw-tester", "lw-bugfix")
+ENTRY_ASSETS = ("SKILL.md", "scripts/role.py", "references/recovery.md")
 
 
 def project_receipt(root, project, skill):
@@ -22,7 +24,7 @@ def project_receipt(root, project, skill):
             or not isinstance(state.get("files"), dict)):
         raise ValueError("LW 项目安装清单无效")
     files = state["files"]
-    for name in ("SKILL.md", "scripts/role.py", "references/recovery.md"):
+    for name in ENTRY_ASSETS:
         asset = skill / name
         if (asset.resolve() != asset or not asset.is_file()
                 or files.get(asset.relative_to(root).as_posix()) != sha256(asset.read_bytes()).hexdigest()):
@@ -48,7 +50,7 @@ def definition(project, name):
         if root.resolve() != root:
             raise ValueError("角色套装超出安装目录")
         source = root / "skills" / "lite-workflow"
-        for asset in ("SKILL.md", "scripts/role.py", "references/recovery.md"):
+        for asset in ENTRY_ASSETS:
             if (skill / asset).read_bytes() != (source / asset).read_bytes():
                 raise ValueError("LW 入口与套装版本不一致，请核对安装来源")
 
@@ -59,6 +61,21 @@ def definition(project, name):
     if files is not None and files.get(role.relative_to(root.parent).as_posix()) != sha256(data).hexdigest():
         raise ValueError("LW 角色与项目安装清单不一致")
     text = data.decode("utf-8").replace("\r\n", "\n")
+    # Check this role's local methods against the same host receipt. Reading a
+    # digest never injects skill text or authoring metadata into the handoff.
+    if files is not None:
+        for key in re.findall(r"^- [^\n]+时，使用 `([a-z][a-z0-9-]*)`。$", text, re.MULTILINE):
+            directory = skill.parent / key
+            prefix = directory.relative_to(root.parent).as_posix() + "/"
+            if prefix + "SKILL.md" not in files:
+                raise ValueError(f"LW 岗位技能与安装清单不一致 {key}")
+            for path, expected in files.items():
+                if not path.startswith(prefix):
+                    continue
+                item = root.parent / path
+                if (item.resolve() != item or directory not in item.parents or not item.is_file()
+                        or sha256(item.read_bytes()).hexdigest() != expected):
+                    raise ValueError(f"LW 岗位技能与安装清单不一致 {key} ({item.name})")
     if claude:
         header, separator, instructions = text.partition("\n---\n")
         if not header.startswith(f"---\nname: {name}\ndescription:") or not separator or not instructions.strip():

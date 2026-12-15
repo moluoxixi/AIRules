@@ -1,0 +1,22 @@
+# 维护 Lite Workflow
+
+本文件供维护套装的 AI 阅读。日常任务从[主会话](skills/lite-workflow/SKILL.md)进入。用户只问设计、影响或预览时保持只读。
+
+如果用户要给已安装的某个项目增加方法，使用 [compose-agents](../../capabilities/agent-orchestration/skills/compose-agents/SKILL.md)。在那个项目维护 `.airules/lite-workflow/skills/<名称>/SKILL.md`。不要改本仓库或项目中的受管文件。
+
+## 先找唯一的修改位置
+
+- 增加或调整专业能力，先读 [Skill 编写规则](authoring/AGENTS.md)。通用能力直接改 `skills/<名称>/SKILL.md`。行业、个人、共享和第三方能力的入口见[维护指南](authoring/README.md)。不要让用户为每次任务选能力。
+- 调整标准流程，查[主会话](skills/lite-workflow/SKILL.md)、[业务资料](skills/requirement-flow/SKILL.md)和[任务入口](skills/requirement-task/SKILL.md)。只改一个入口时核对另外两个的分工。
+- 调整岗位职责或交接，改 [agents/](agents/)。这里是八个岗位的唯一原件。产品经理写需求，需求审核员独立复核，设计师做界面，开发工程师实现，代码审核员独立审查，用例设计师设计用例，测试工程师分会话审核和执行，修复工程师处理已登记缺陷。专业方法留在 Skill。
+- 调整分发来源或版本，改 [authoring/distribution.yaml](authoring/distribution.yaml)。[项目脚本](scripts/compose.mjs)在安装时与 AIRules 运行库一同落到项目。改脚本后重新生成分发清单中的摘要。`role.yaml`、`authoring/generated.json` 和 `authoring/out/` 由生成器维护，勿手改。遇到手改差异先核对并保留。
+
+## 交付前
+
+保留四处人工决定、独立会话、状态机和前后端逻辑闭环两项审核、授权范围、停止与交接条件以及默认共享两轮修复。修改专业能力不改变这些约束。
+
+在本目录运行 `node scripts/compile.mjs --preview`，核对哪些岗位多了什么。获准实现后运行 `--write` 和 `--check`，自选配置在上述命令后加 `--profile 配置名`。从仓库根运行 `pnpm exec vitest run bundles/lite-workflow/__test__/orchestration.test.mjs`，按影响范围加测安装和业务场景。套装测试放 [__test__/](__test__/)。
+
+`__test__/` 只保留可复用的测试和必要样例。[验证记录](VERIFICATION.md)只写当前结论、范围和复跑方法。日志、截图、原始对话和附件包放临时目录，需保留时归档到仓库外，不在套装内重建 `verification/`。
+
+交付说明受影响岗位、验证结果和未验证范围。未经用户授权不改真实安装、不发布、不远程同步。
