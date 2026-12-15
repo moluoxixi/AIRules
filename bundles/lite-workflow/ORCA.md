@@ -1,6 +1,6 @@
 # 把 LW 安装到 Orca
 
-让安装用的 AI 在完整的 LW 套装目录中读这份文件。可以直接对它说「按 ORCA.md 把 LW 安装到本机 Orca，建好研发群，验证能交接。已装的先核对，保留我的设置。」
+把完整的 LW 套装目录交给安装用的 AI。可以直接说「按 ORCA.md 安装到本机 Orca。复用已有研发群，为八个岗位绑定默认 Skills，保留我的设置。不发测试消息，不启用巡视。」
 
 **目标体验**　用户在「LW 研发团队」直接说需求。LW 项目负责人先接话，需要谁才安排谁。成员交回实际结果，负责人汇总进度、证据和下一步，在需要用户决定时停下。
 
@@ -10,7 +10,9 @@ LW 原有分工是主会话加八个专业角色。Codex 里的主会话本身�
 
 ## 1. 核对来源、环境和范围
 
-以下路径相对于同一版 LW 分发目录。表中的 `agents/` 保存标准岗位职责，适用于只同步职责的群。用户要求带上某个项目的专业能力时，先在对应 Codex 项目运行 `node .airules/lite-workflow.runtime/compose.mjs --check`，用该项目 `.codex/agents/` 中完整的八份 TOML，确认成员可读同版项目技能。只为明确指定的项目使用这份编排，避免把个人或行业方法带到其他群。项目更新后需按授权重新核对群内角色。
+**默认安装包括岗位、触发条件和可读取的 Skill。** 表中 `agents/` 的八份 TOML 只保存标准职责。先用第 3 节的临时项目生成带触发条件的岗位，再按岗位安装技能。直接复制源 TOML 会漏掉全部触发条件。负责人继续使用模板 A，不接收八个岗位的技能合集。
+
+本次默认只装通用方法。用户明确指定项目时，先在该项目核对 `node .airules/lite-workflow.runtime/compose.mjs --check`。个人、行业和项目扩展留在对应项目，只对获准任务使用，不把它们装进跨项目复用的 Bot。不要把临时项目接入 Orca。
 
 安装时从**同一版本**的套装取材。不要从本机全局安装目录补齐缺失角色。先读 [role.yaml](role.yaml)、[主会话规则](skills/lite-workflow/SKILL.md)、[常见场景](skills/lw-scenarios/SKILL.md)、[改动验证](skills/lw-changes/SKILL.md)、[修复与复验](skills/lite-workflow/references/recovery.md) 和下表的角色文件。主会话规则决定阶段与权限，文末模板负责适配 Orca。若上游已改动，先核对受影响的分工和模板。
 
@@ -27,8 +29,8 @@ LW 原有分工是主会话加八个专业角色。Codex 里的主会话本身�
 | LW 缺陷修复 | [lw-bugfix](agents/lw-bugfix.toml) | 只处理本轮已授权的代码缺陷，说明改动和风险，交独立审核与复测。 |
 
 - 范围限本机这九个 Bot 和本群。用户指定的模型是**鸣鸣很忙 AI 模型网关的 GPT-6.3-Astra**，本次核对的模型 ID 为 `ccs-ai/gpt-6.3-astra`，执行器为 Codex。不同网关的同名模型不能混用。若用户另有明确选择，按其最新要求。
-- 先列出现状，分成复用、缺失、需要更新和冲突。只读检查无需安装。实际安装或同步按用户授权进行，不顺带接入业务项目、改仓库、推送、关联外部账号、创建定时任务或调整全局权限。
-- 本文按 Orca 1.4.308 与 1.4.309 的本机界面编写。优先使用本机提供的 Orca CLI、Bot 操作和电脑操作指南。先核实当前命令帮助。需要占用前台键鼠时遵守当前会话的操作授权，已有授权不重复询问。
+- 先列出现状，分成复用、缺失、需要更新和冲突。只读检查无需安装。实际安装或同步按用户授权进行，默认不接入业务项目、不改仓库和全局安装、不关联外部账号、不启用巡视或定时任务。
+- 本文覆盖 Orca 1.4.308 至 1.4.310 的本机界面。优先使用本机提供的 Orca CLI、Bot 操作和电脑操作指南。先核实当前命令帮助。需要占用前台键鼠时遵守当前会话的操作授权，已有授权不重复询问。
 
 ```sh
 orca --version
@@ -52,32 +54,49 @@ orca orchestration reply --help
 orca bot set --environment local --bot 'LW 项目负责人' --model 'ccs-ai/gpt-6.3-astra' --json
 ```
 
-## 3. 将角色正文直接写入 Bot
+## 3. 安装岗位和默认 Skills
 
-本机 Bot 通常在 `~/.orca/bots/` 下。以 Orca 实际返回和各自目录里只读的 `bot.json` 身份为准，核对 ID、名称、执行器。按本机版本的约定在 Bot 自己的 `SOUL.md` 中设置规则。**只写被授权的职责段**。保留原有标题、首段、`## Never`、用户的自定义约束和记忆。不改 Orca 生成的 `AGENTS.md`、`CLAUDE.md`、`bot.json`，不编辑内部数据库。
+### 3.1 生成同版的安装内容
 
-| 对象 | 写入方式 |
-| --- | --- |
-| 负责人 | 在既有简介与约束之后写入本文模板 A 的完整正文。把主会话的协调职责适配到 Orca，保留人工决定、隔离和证据要求。 |
-| 八位专业成员 | 每位依次写入模板 B、模板 C、标题 `## 本版角色职责` 和对应 TOML 的 `developer_instructions` 完整原文。段落用空行分开，每段只出现一次。 |
+以下命令由安装用的 AI 在完整套装目录执行，后续步骤沿用同一个临时目录。以 LW 0.22.0 和 AIRules 0.2.36 为例。升级时换成与套装匹配的安装器。先核对来源和版本，安装器会拉取套装并执行它声明的必需脚本。任一步失败先停，保留现有 Bot。
 
-用 TOML 解析器读取字段，禁止用正则截取多行正文。不要把路径、链接、TOML 外壳或简写摘要当成角色。下面以产品经理为例，在套装根目录用带 `tomllib` 的 Python 3.11 或更新版本读取。
-
-```python
-from pathlib import Path
-import tomllib
-
-project = None  # 带项目编排时，填入已校验项目的 Path 对象
-directory = project / ".codex/agents" if project else Path("agents")
-source = directory / "lw-pm.toml"
-role = tomllib.loads(source.read_text(encoding="utf-8"))["developer_instructions"].strip()
-if not role:
-    raise ValueError(f"缺少角色正文 {source}")
+```sh
+set -eu
+LW_STAGE="$(mktemp -d)"
+export LW_STAGE
+export LW_PROJECT="$LW_STAGE/default"
+printf '本次安装临时目录 %s\n' "$LW_STAGE"
+mkdir "$LW_STAGE/cli" "$LW_PROJECT"
+npm install --prefix "$LW_STAGE/cli" --ignore-scripts --no-save --no-package-lock --no-audit --no-fund moluoxixi-ai-rules@0.2.36
+AIRULES="$LW_STAGE/cli/node_modules/.bin/airules"
+"$AIRULES" install lite-workflow --project "$LW_PROJECT" --host codex
+"$AIRULES" verify lite-workflow --project "$LW_PROJECT" --host codex
+(cd "$LW_PROJECT" && node .airules/lite-workflow.runtime/compose.mjs --check)
 ```
 
-写入前记录目标文件原内容和摘要，检查不是符号链接、没有并发变更。先比较预期正文和现状，相同则跳过。写后逐一回读，保留文件权限。失败时仅恢复本轮写入且确认无人再改的内容。发现自定义改动要合并保留，冲突不能猜。不要留下含用户资料的临时副本。
+保留 `LW_STAGE` 的实际路径，直到安装验收结束。不要直接运行版本未知的全局安装器。若远端套装与本地版本、岗位模板或编排结果不一致，先找回配套版本。安装过程不需要写入真实业务项目。
 
-角色内容随 Bot 保存，不要求启动后回读此文、全局技能或全局角色目录。同步职责不会升级项目工具或全局安装。新版的分轮提问、按端分配测试和简明汇报应能直接在群里说明。正式使用 TDD 派单前先核对当前项目工具支持相应字段，旧版只保留方案与待办，不静默改成普通轮次。项目记录、独立派单、业务地图和真实测试仍需对应工作环境和授权。两项能力分别验收。无需复制整套项目脚本到 Bot，更不能把安装群聊当成业务项目接入。
+### 3.2 给每个 Bot 准备自己的文件
+
+在套装根目录按附录一执行 `--plan`。`$LW_STAGE/plan/` 下按角色代号分目录，负责人使用 `lead`。先核对计划再写入。本机 Orca 1.4.310 的 Bot 目录通常在 `~/.orca/bots/` 下。用本机 Bot 名称、ID 和执行器核对各目录的 `bot.json`，不按目录编号猜岗位。
+
+| 计划内容 | 安装位置和用途 |
+| --- | --- |
+| `lead/body.md` | 负责人的 `SOUL.md` 中只保留一份模板 A。 |
+| `<岗位>/body.md` | 专业成员的 `SOUL.md` 中依次放模板 B、模板 C、标题 `## 本版角色职责` 和生成后的 `.codex/agents/<岗位>.toml` 中完整的 `developer_instructions`。模板 B 的 `{{SKILLS_DIR}}` 按该成员自己的目录替换。 |
+| `<岗位>/skills/` | 对应 Bot 的 `skills/`。每条触发规则必须能找到同名 `SKILL.md`。一起复制该技能的调用策略、附属文件及相对链接依赖，保留目录结构。 |
+| `<岗位>/.lw-orca.json` | 对应 Bot 根目录的维护清单。记录套装版本、岗位、受管正文和技能文件的 SHA-256，以后只更新本次管理的部分。 |
+
+岗位与 Skill 的对应关系来自安装器生成的触发条件。用 `.airules/lite-workflow.runtime/base.json` 的 `rules` 交叉核对，按 `.airules/lite-workflow.json` 的 `files` 取已校验的发布文件。保留 `agents/openai.yaml` 中的调用策略，岗位命中条件时按路径读取对应方法。不要另维护一张岗位映射表，也不要把 `x-lw` 原始头或技能正文塞进提示词。
+
+例如，产品经理定义指标口径时按条件读取 `lw-metrics/SKILL.md`。`lw-scenarios` 链接到 `lite-workflow/references/recovery.md`，后者还引用 `requirement-flow` 下的资料。按相对路径补齐引用链即可，无须装入其他岗位的入口、整套阅读器或项目运行库。
+
+### 3.3 安装或更新
+
+1. 确认每个 Bot 的 `skills/` 是自己的真实目录，原生 `.agents/skills` 入口指向它。只向真实目录写入。不要改入口链接、Orca 生成的 `AGENTS.md`、`CLAUDE.md`、`bot.json`、内部数据库、历史或记忆。若本机布局不同，先核对该版本的实际技能入口。
+2. 先比较全部目标。保留 `SOUL.md` 的标题、简介、`## Never` 和自定义内容。首次安装只追加一次正文。旧版只有职责时，用上次的模板和旧 TOML 还原原段，唯一匹配才替换。已有维护清单时，比对旧正文及每个受管文件的摘要。遇到同名自定义技能、未知改动、越界链接或无法确认归属的文件，保留原件并报告冲突。
+3. 按计划先放技能文件，再替换岗位正文并保存维护清单。只增改有差异的文件。不要整目录覆盖或清空。写前记录原件和摘要，排除符号链接和多重硬链接，落盘前再次核对并发改动。用同一文件系统的临时文件原子替换，保留原文件权限。失败时只回退本次写入且此后未再改变的内容。
+4. 再跑附录一的 `--check`。检查所有角色文件和技能都能脱离临时项目使用，实际运行路径不指向临时目录。保留临时项目到第 5 节验收完成。
 
 ## 4. 建群和设置默认回复
 
@@ -88,7 +107,9 @@ if not role:
 
 ## 5. 验收后再交付
 
-只在获准的本机 LW 群里做通信验证。用群顶部「新标签页 → 在 LW 研发团队 中新建话题 → 全新开始」开一个空白话题，保护用户原有草稿。每次使用新的短编号，把下例中的 `<编号>` 换掉。只发用户侧的原始请求，不代成员回复。若没有发消息的授权，只完成静态核对并写明通信未测。
+先跑附录一的文件检查。再用 Codex 的 `skills/list` 按每个 Bot 的实际目录查询，检查它的每个目标 Skill 已启用，解析后的 `SKILL.md` 指向该 Bot 的 `skills/`。可通过本地 `codex app-server` 发送 `initialize`、`initialized` 和 `skills/list`，传入八个目录作为 `cwds`，设置 `forceReload` 为 `true`。不启动会话、不调用模型。缺少此接口时单列「原生发现未验证」。能发现文件不代表模型在对话里已用过该方法。
+
+**通信验证另需用户授权。** 没有授权时到此为止，按下表报告配置和绑定状态，跳过以下演练。获准后只在指定的本机 LW 群里验证。用群顶部「新标签页 → 在 LW 研发团队 中新建话题 → 全新开始」开一个空白话题，保护用户原有草稿。每次使用新的短编号，把下例中的 `<编号>` 换掉。只发用户侧的原始请求，不代成员回复。不要复用已有业务话题。
 
 **全员可达性**　让默认负责人自行点名。核对八位不同发言人和对应编号。有成员没回复时，先检查排队、暂停、网关、报错和原消息。不要直接群发第二遍。
 
@@ -106,82 +127,177 @@ if not role:
 
 | 检查 | 通过依据 |
 | --- | --- |
-| 配置 | 九个唯一身份、模型和群成员已核对。八份职责与对应的 TOML 字段逐字一致。负责人包含当前分工、四项人工决定、分轮澄清、TDD 和修复规则。无全局角色路径依赖。 |
+| 配置 | 九个唯一身份、模型和群成员已核对。八份职责与安装器生成的 TOML 字段逐字一致。负责人包含当前分工、四项人工决定、分轮澄清、TDD 和修复规则。无全局角色路径依赖。 |
+| 技能绑定 | 每条条件与岗位匹配，Skill、调用策略和引用资料均在正确位置，摘要一致。LW 0.22.0 默认版为 8 个岗位、23 个不同的 Skill、48 条触发条件。升级后按对应版本重新计算。 |
 | 全员可达 | 一条无点名的请求首先由负责人接收。负责人点名后，八位成员各自真实回话。 |
 | 正常交接 | 负责人交给产品经理，产品经理给出归属建议并交回，负责人据此请本人确认归属。没有重复派单、越权登记或提前开工。 |
 | 方法咨询 | 日常称呼能找到正确成员。成员用例子解释，负责人收回结果后作答即停，不启动研发。 |
 | 正式流程 | 只有在另行授权且能核实隔离、执行、实测与回执时才能报告对应项通过。仅做聊天联通检查时，独立审核、真实项目写入、联调、测试、归档均未验证。 |
 
-向用户交付群名、默认接话人、实际模型、已验证的交接、未通过或未测项和一句可以直接发送的话。检查原草稿和无关设置未受影响，清理本次临时副本。保留群内回执。
+向用户交付群名、默认接话人、实际模型、已绑定的岗位和技能数、已验证的交接、未通过或未测项和一句可以直接发送的话。检查原草稿和无关设置未受影响，清理本次临时副本。保留群内回执。
 
 ## 6. 后续更新
 
-用户通知 LW 升级时，重新核对同一套装内的主会话规则、修复规则和八份角色，迁移相关模板，再按上面的顺序只更新变化部分。不要自动拉取或定时覆盖。普通复查只比较，不重建群、不重置记忆、不重复追加段落。更新前与上次已核对的原文逐字比较，只替换唯一匹配的旧段。执行后再跑附录一，确认第二次执行无待更新内容。使用新会话复验，不依赖旧聊天的缓存。
+用户要求升级时，从匹配版本重新生成计划，同时核对负责人模板和八份成员正文。按旧清单检查受管部分，确认差异后只更新变化项。旧计划独有的文件只有在本次获准移除、内容仍符合旧摘要时才可移除。保留用户自定义文件、已有群和记忆。不得自动拉取、定时覆盖或重复追加段落。
 
-## 附录一 · 只读检查身份和职责
+安装后再次执行 `--check`，确认无需二次写入。按交付范围分别报告文件核对、原生发现和实际对话结果。结束时核实临时目录归属，清理本次创建的计划、安装器和临时项目。保留 Bot 中的技能与维护清单。
 
-在套装根目录用 Python 3.11 或更新版本运行下方代码。它使用本机 `orca` 命令和默认 Bot 目录，按名称和 ID 配对，忽略无关身份，不写文件。使用其他 CLI 名或 Bot 根目录时按实际环境调整。规则有差异时先看具体改动，保留用户自定义内容。此项不检查实际模型、群设置或运行效果，这些仍按第 2、4、5 节核实。
+## 附录一 · 生成安装计划和只读验收
+
+在包含本文件的 LW 套装根目录执行，使用 Python 3.11 或更新版本、本机 `orca` 命令和默认 Bot 根目录。先提取下方代码并生成计划。脚本只写临时计划，不会向 Bot 写入内容或发送消息。
+
+```sh
+awk '/^```python$/ {copy=1; next} copy && /^```$/ {exit} copy {print}' ORCA.md > "$LW_STAGE/orca.py"
+python3 -B "$LW_STAGE/orca.py" --plan
+```
+
+安装用的 AI 按第 3.3 节合并计划，保留用户原文。维护清单中 `body_sha256` 只计算 `body.md` 的原始字节，`files` 以该 Bot 的 `skills/` 为相对根目录。完成后再执行只读核验。
+
+```sh
+python3 -B "$LW_STAGE/orca.py" --check
+```
 
 ```python
+import hashlib, json, os, re, subprocess, sys, tomllib
+from collections import Counter
 from pathlib import Path
-import json, re, subprocess, tomllib
+from urllib.parse import unquote, urlsplit
 
-root = Path.cwd()
-project = None  # 与安装时选用同一项目或仅标准职责
-directory = project / ".codex/agents" if project else root / "agents"
-if project:
-    subprocess.run(["node", ".airules/lite-workflow.runtime/compose.mjs", "--check"], cwd=project, check=True)
-doc = (root / "ORCA.md").read_text(encoding="utf-8")
-lead, scope, group = re.findall(r"^```text\n(.*?)\n```$", doc, re.M | re.S)
-pairs = re.findall(r"^\| (LW [^|]+?) \| \[(lw-[a-z-]+)\]\(agents/\2\.toml\)", doc, re.M)
-if len(pairs) != 8 or len(dict(pairs)) != 8 or len({slug for _, slug in pairs}) != 8:
-    raise SystemExit("请先检查角色表，必须有八个唯一角色")
-expected = {"LW 项目负责人": lead}
-for name, slug in pairs:
-    source = (directory / (slug + ".toml")).read_text(encoding="utf-8")
-    role = tomllib.loads(source)["developer_instructions"].strip()
-    if not role:
-        raise SystemExit(f"{name} 缺少角色正文")
-    expected[name] = "\n\n".join([scope, group, "## 本版角色职责", role])
 
-if len(expected) != 9:
-    raise SystemExit("专业角色与主会话重名")
-raw = subprocess.check_output(["orca", "bot", "list", "--environment", "local", "--json"])
-roster = json.loads(raw)["result"]["bots"]
-homes = {}
-for cfg in (Path.home() / ".orca" / "bots").glob("*/bot.json"):
-    if cfg.is_symlink() or cfg.parent.is_symlink() or not cfg.is_file():
+def require(ok, message):
+    if not ok:
+        raise SystemExit(message)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def regular(path):
+    require(path.resolve() == path and path.is_file() and path.stat().st_nlink == 1,
+            f"请核对文件或链接 {path}")
+    return path.read_bytes()
+
+
+require(sys.argv[1:] in (["--plan"], ["--check"]), "请选择 --plan 或 --check")
+planning = sys.argv[1] == "--plan"
+stage = Path(os.environ["LW_STAGE"]).resolve()
+source = Path(os.environ["LW_PROJECT"]).resolve()
+require(source == stage / "default", "仅使用本轮的默认临时项目")
+guide = Path("ORCA.md").read_text(encoding="utf-8")
+lead, work, group = re.findall(r"^```text\n(.*?)\n```$", guide, re.M | re.S)
+pairs = re.findall(r"^\| (LW [^|]+?) \| \[(lw-[a-z-]+)\]\(agents/\2\.toml\)", guide, re.M)
+team = {"LW 项目负责人": "lead", **dict(pairs)}
+require(len(pairs) == 8 and len(team) == len(set(team.values())) == 9, "请核对角色表")
+state = json.loads(regular(source / ".airules/lite-workflow.json"))
+version = re.search(r"(?m)^role_version: (\S+)$", Path("role.yaml").read_text(encoding="utf-8"))
+require(version and state["version"] == version[1] and state["role"] == "lite-workflow"
+        and state["hosts"] == ["codex"] and state["assets"]["localSkills"] == [], "套装或默认配置不符")
+
+
+def asset(key):
+    require(key in state["files"] and not Path(key).is_absolute() and ".." not in Path(key).parts, key)
+    data = regular(source / key)
+    require(sha(data) == state["files"][key], f"文件与安装清单不符 {key}")
+    return data
+
+
+base = json.loads(asset(".airules/lite-workflow.runtime/base.json"))
+routes = {slug: [] for _, slug in pairs}
+require(set(base["templates"]) == set(routes), "岗位与安装版本不符")
+for name, rule in base["rules"].items():
+    require(re.fullmatch(r"[a-z0-9-]+", name), name)
+    for item in rule["triggers"]:
+        routes[item["agent"]].append((item["when"], name))
+
+
+def collect(names):
+    prefix = ".agents/skills/"
+    tree = source / prefix
+    todo = {key[len(prefix):] for key in state["files"]
+            if any(key.startswith(prefix + name + "/") for name in names)}
+    for name in names:
+        required = {"SKILL.md", *base["requiredSkillFiles"][name]}
+        require(all(name + "/" + f in todo for f in required), f"技能不完整 {name}")
+    files = {}
+    while todo:
+        key = todo.pop()
+        data = files[key] = asset(prefix + key)
+        if not key.endswith(".md"):
+            continue
+        for link in re.findall(r"\]\(([^)\n]+)\)", data.decode()):
+            url = urlsplit(link)
+            if url.scheme or not url.path:
+                continue
+            require(not url.netloc and not url.path.startswith("/"), link)
+            target = ((tree / key).parent / unquote(url.path)).resolve().relative_to(tree).as_posix()
+            if target not in files:
+                todo.add(target)
+    require({k.split("/")[0] for k in files if k.endswith("/SKILL.md")} == names, "技能入口不符")
+    return dict(sorted(files.items()))
+
+
+bots = json.loads(subprocess.check_output(["orca", "bot", "list", "--environment", "local", "--json"]))
+roster = bots["result"]["bots"]
+homes, ids = {}, set()
+for cfg in (Path.home() / ".orca/bots").glob("*/bot.json"):
+    if not cfg.is_file() or cfg.is_symlink() or cfg.parent.is_symlink():
         continue
     try:
-        data = json.loads(cfg.read_text(encoding="utf-8"))
+        meta = json.loads(cfg.read_bytes())
     except (OSError, ValueError):
         continue
-    if data.get("name") in expected:
-        homes.setdefault(data["name"], []).append((data, cfg.parent / "SOUL.md"))
-
-failed = []
-for name, body in expected.items():
+    name = meta.get("name")
+    if name not in team:
+        continue
     matches = [b for b in roster if b["name"] == name]
-    if len(matches) != 1 or len(homes.get(name, [])) != 1:
-        failed.append((name, "未安装、重名或无法确认本机目录"))
-        continue
-    bot, (meta, path) = matches[0], homes[name][0]
-    if (meta.get("id") != bot["id"] or meta.get("agent") != "codex"
-            or bot["agent"] != "codex" or bot["paused"]):
-        failed.append((name, "请核对身份、执行器和暂停状态"))
-        continue
-    if not path.is_file() or path.is_symlink() or path.stat().st_nlink != 1:
-        failed.append((name, "职责文件不可用"))
-        continue
-    text = path.read_text(encoding="utf-8")
-    headings = [line for line in body.splitlines() if line.startswith("## ")]
-    if (text.count(body) != 1 or any(text.splitlines().count(h) != 1 for h in headings)
-            or any(p in text for p in (".local/share/airules/", ".agents/skills/", ".codex/skills/"))):
-        failed.append((name, "规则缺失、重复、与本版有差异或仍引用全局目录"))
-        continue
-    print(name, "身份和职责匹配")
-if failed:
-    raise SystemExit(str(failed))
+    require(len(matches) == 1 and name not in homes, f"身份不唯一 {name}")
+    bot = matches[0]
+    require(bot["id"] == meta["id"] and bot["id"] not in ids and bot["agent"] == meta["agent"] == "codex"
+            and not bot["paused"], f"请核对身份、执行器或暂停状态 {name}")
+    ids.add(bot["id"])
+    homes[name] = cfg.parent
+require(homes.keys() == team.keys(), "本机团队不完整")
+plan = stage / "plan"
+if planning:
+    plan.mkdir(mode=0o700)
+
+for name, slug in team.items():
+    home = homes[name]
+    body, payload = lead, {}
+    if slug != "lead":
+        dest = home / "skills"
+        require(dest.is_dir() and dest.resolve() == dest and (home / ".agents/skills").resolve() == dest,
+                f"请核对 {name} 的原生技能目录")
+        rel = f"agents/{slug}.toml"
+        require(Path(rel).read_text(encoding="utf-8") == base["templates"][slug], rel)
+        role = tomllib.loads(asset(".codex/" + rel).decode())
+        text = role["developer_instructions"].strip()
+        actual = re.findall(r"^- (.+时)，使用 `([a-z0-9-]+)`。$", text, re.M)
+        require(role["name"] == slug and actual and Counter(actual) == Counter(routes[slug]), name)
+        location = "~/" + dest.relative_to(Path.home()).as_posix()
+        body = "\n\n".join([work.replace("{{SKILLS_DIR}}", location), group, "## 本版角色职责", text])
+        files = collect({key for _, key in actual})
+        record = {"format": 1, "role": state["role"], "version": state["version"], "agent": slug,
+                  "body_sha256": sha(body.encode()), "files": {k: sha(v) for k, v in files.items()}}
+        payload = {"skills/" + k: v for k, v in files.items()}
+        payload[".lw-orca.json"] = (json.dumps(record, ensure_ascii=False, indent=2) + "\n").encode()
+    if planning:
+        for key, raw in {"body.md": body.encode(), **payload}.items():
+            path = plan / slug / key
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb") as out:
+                out.write(raw)
+    else:
+        soul = regular(home / "SOUL.md").decode()
+        headers = [h for h in body.splitlines() if h.startswith("## ")]
+        require(soul.count(body) == 1 and all(soul.splitlines().count(h) == 1 for h in headers), name)
+        bound = re.findall(r"^- (.+时)，使用 `([a-z0-9-]+)`。$", soul, re.M)
+        require(Counter(bound) == Counter(routes.get(slug, [])), f"{name} 触发条件缺失或重复")
+        for key, raw in payload.items():
+            require(regular(home / key) == raw, f"{name} 文件不符 {key}")
+    print(name, "已生成计划" if planning else "检查通过", len(routes.get(slug, [])), "条触发条件")
+print(len(base["rules"]), "个 Skill，合计", sum(map(len, routes.values())), "条触发条件")
 ```
 
 ## 附录二 · 安装时写入的规则
@@ -249,7 +365,7 @@ if failed:
 
 只处理用户指定的项目和本轮任务。先确认目标工作目录、任务和允许的操作。只有必须查真实项目且目标不明时才问项目名或路径。给定样例和方法咨询直接回答，不把 Bot 目录当作项目。汇报时用日常中文，先说结果，再说证据、阻塞和下一步。
 
-直接按下方「本版角色职责」工作。按本版角色末尾的条件从获准项目的同版技能目录读取对应 SKILL.md。只读取当前需要的方法。群里只有角色正文时，按职责用一个具体例子说明目标、可能失败的条件和检查办法，不声称已读取项目资料或调用技能。正式记录、授权、独立审核与实测缺少依据时不能跳过。仅在用户明确要求同步时更新角色职责。
+直接按下方「本版角色职责」工作。职责中的「本项目同版技能目录」默认指本 Bot 的 `{{SKILLS_DIR}}`。命中条件时读取其中的 `<技能名>/SKILL.md`，按需查阅它引用的资料。仅当用户明确指定并已核对项目编排时，才按该项目同版的岗位和技能工作。技能缺失或版本不符就说明缺口，不用全局同名技能替代。专业方法不能代替项目接入、正式授权或独立审核。仅在用户明确要求时同步。
 
 LW 主会话负责协调和核实人工决定。独立审核与复验要使用新会话和干净上下文。缺少独立执行条件、本次任务版本或授权凭据时，标为待核实，不能用 Bot 记忆或旧结论补齐。
 
