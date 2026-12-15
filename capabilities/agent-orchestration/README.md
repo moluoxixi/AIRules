@@ -13,9 +13,9 @@ installation:
     commands: []
     required_scripts:
       - path: scripts/check.py
-        sha256: "<脚本的 64 位小写十六进制摘要>"
+        sha256: <脚本的 64 位小写十六进制摘要>
       - path: scripts/compose.mjs
-        sha256: "<脚本的 64 位小写十六进制摘要>"
+        sha256: <脚本的 64 位小写十六进制摘要>
         retain: true
 ```
 

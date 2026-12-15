@@ -287,7 +287,9 @@ class FeatureScanTest(unittest.TestCase):
         self.write(".gitattributes", "*.ts filter=probe\n")
         self.write("client/.gitignore", "local.ts\n")
         self.git("add", route, ".gitattributes", "client/.gitignore")
-        self.git("commit", "-qm", "base")
+        # The fixture commit must not leave a background maintenance.lock
+        # that can disappear between the two full read-only snapshots.
+        self.git("-c", "maintenance.auto=false", "commit", "-qm", "base")
         self.write(route, 'fetch("/public")\nfetch("private.ts")')
         self.write(".git/info/exclude", "info.ts\n")
         hidden = ["private.ts", "local.ts", "info.ts"]

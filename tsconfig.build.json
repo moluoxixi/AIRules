@@ -1,8 +1,8 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "allowJs": true,
     "rootDir": ".",
+    "allowJs": true,
     "declaration": true,
     "declarationMap": false,
     "noEmit": false,
