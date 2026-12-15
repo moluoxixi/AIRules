@@ -11,7 +11,7 @@ import { ensureGlobalSkillLink, ensureInstallRoot, getDefaultInstallPaths, proje
 import { composeProject } from '../../../scripts/lib/project-install.js'
 import { resolveRoleInheritance } from '../../../scripts/lib/roles.js'
 import { resolveToolPaths, syncToHosts, uninstallProject, verifyHosts } from '../../../scripts/lib/tool.js'
-import { rebuildVendorAssets } from '../../../scripts/lib/vendor-staging.js'
+import { copyStagedAsset, rebuildVendorAssets } from '../../../scripts/lib/vendor-staging.js'
 import * as vendorSync from '../../../scripts/lib/vendor-sync.js'
 import { loadVendorManifest } from '../../../scripts/lib/vendors.js'
 import { verifyGlobalAgentSkills, verifyHost, verifyInstalledRole } from '../../../scripts/lib/verify.js'
@@ -414,10 +414,9 @@ it.concurrent('checks compatibility of legacy projections for the LW entry and C
 // Keep the two temporary projections alongside the small, isolated suites.
 // On Windows the two readers compete for filesystem and process resources.
 it.concurrent.each(['test_codex_host.py', 'test_evidence.py', 'test_panorama.py', 'test_ponytail.py', 'test_lw_connect.py'])(regressionName, runRegression, regressionTimeout)
-it.sequential.each(['test_second_projects.py'])(regressionName, runRegression, regressionTimeout)
+it.sequential.each(['test_second_projects.py', 'test_workflow_conflicts.py'])(regressionName, runRegression, regressionTimeout)
 const readers = process.platform === 'win32' ? it.sequential : it.concurrent
 readers.each(['test_atlas.py', 'test_reader.py'])(regressionName, runRegression, regressionTimeout)
-it.sequential.each(['test_feature_scan.py', 'test_workflow_conflicts.py'])(regressionName, runRegression, regressionTimeout)
 
 it('requires an explicit project for LW before touching a user home or downloading vendors', async () => {
   const sandbox = mkdtempSync(path.join(os.tmpdir(), 'lw-scope-'))
@@ -769,7 +768,7 @@ it('ships a portable composer, handles project changes offline, and preserves cu
     write(pm, changedAgent)
     expect(read(receipt)).toBe(protectedState)
     for (const dir of ['industries/retail', 'personal/example-writer'])
-      cpSync(path.join(bundleDirectory, 'authoring', dir), at(`${config}/${dir}`), { recursive: true })
+      copyStagedAsset(path.join(bundleDirectory, 'authoring', dir), at(`${config}/${dir}`), false)
     expect(compose('--preview').agents).toEqual([])
     write(`${config}/profile.yaml`, 'version: 1\nindustries: [retail]\npersonal: {lw-pm: example-writer}\n')
     compose('--write')

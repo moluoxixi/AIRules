@@ -464,8 +464,10 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
         self.assertEqual(len(calls), len(matrix.PYTHON_SUITES) + 6)
         vitest = calls.pop("existing_vitest")
         self.assertEqual(vitest.args[2], 180)
-        self.assertEqual(vitest.kwargs, {"kind": "vitest", "minimum": 325, "minimum_files": 7})
-        self.assertEqual([Path(name).name for name in vitest.args[1][-7:]], matrix.VITEST_FILES)
+        files = [p.name for p in matrix.ORIGINAL.glob("*.test.*") if p.is_file()]
+        self.assertCountEqual(matrix.VITEST_FILES, files)
+        self.assertEqual(vitest.kwargs, {"kind": "vitest", "minimum": 338, "minimum_files": len(files)})
+        self.assertEqual([Path(name).name for name in vitest.args[1][-len(files):]], matrix.VITEST_FILES)
         declared_total = 0
         for name, call in calls.items():
             with self.subTest(suite=name):
@@ -476,7 +478,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
                                if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"))
                 declared_total += declared
                 self.assertEqual(call.kwargs["minimum"], declared)
-        self.assertEqual(declared_total, 747)
+        self.assertEqual(declared_total, 750)
 
     def test_windows_groups_partition_every_file_and_keep_every_deadline(self):
         self.runner.args.python_only = False
@@ -489,7 +491,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
             vitest, *python = stage.call_args_list
             self.assertEqual(vitest.args[0], "existing_vitest")
             self.assertEqual(vitest.args[2], 180)
-            files = [Path(arg).name for arg in vitest.args[1] if str(arg).endswith(".test.ts")]
+            files = [Path(arg).name for arg in vitest.args[1] if ".test." in Path(arg).name]
             self.assertEqual(len(files), vitest.kwargs["minimum_files"])
             return files, vitest.kwargs["minimum"], python
 
