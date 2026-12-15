@@ -666,8 +666,8 @@ class Run:
         if self.args.netns_child:
             self.runtime_additions()
             return
-        # Each Windows group runs its own files on a separate host. Neither
-        # stage can make up for a missing test, skip or timeout in the other.
+        # Windows and macOS check both groups independently. Neither group
+        # can make up for a missing test, skip or timeout in the other.
         group = getattr(self.args, "group", "full")
         files, minimum, suites = GROUPS[group]
         if not self.args.python_only:
@@ -826,7 +826,7 @@ def main():
     parser.add_argument("--expected-python", required=True)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--group", choices=GROUPS, default="full",
-                      help="Run all checks, or one of the two complementary Windows CI groups.")
+                      help="Run all checks, or one of the two complementary Windows and macOS CI groups.")
     mode.add_argument("--python-only", action="store_true")
     mode.add_argument("--offline-netns", action="store_true")
     mode.add_argument("--netns-child", action="store_true", help=argparse.SUPPRESS)
