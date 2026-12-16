@@ -280,10 +280,26 @@
     const optional = []
     function classify(r, route) {
       const disputed = r.conflict || r.clauses.some(c => c.conflict)
-      if (disputed)
+      if (disputed) {
         decisions.push([route, `${r.id} · 确认业务规则`, r.title])
-      else if (!r.legacy && !checked(r))
+      }
+      else if (!r.legacy && !checked(r)) {
         reviews.push([route, `${r.id} · ${r.title}`, auditSummary(r)])
+      }
+      else {
+        const design = r.solutions?.find(s => s.current)
+        if (!design)
+          return
+        const title = `${r.id} · 技术方案第 ${design.revision} 版`
+        if (design.source?.note)
+          optional.push([route, title, design.source.note])
+        else if (design.status === '待本人选择')
+          decisions.push([route, title, '确认是否采用，此决定不开工'])
+        else if (design.status === '待独立评审')
+          reviews.push([route, title, '由另一架构师会话独立评审'])
+        else if (design.status === '需修订')
+          optional.push([route, title, '核对评审问题，修订后重新送审'])
+      }
     }
     for (const r of data.requirements)
       classify(r, `req/${r.id}`)
@@ -893,6 +909,34 @@
       return '两项审核已通过。请在「功能与任务」查看各项进度和下一步。'
     return '两项审核已通过。开工前由主会话核对原始回执和你同意的用例、方案及开工范围。'
   }
+  function solutionView(goal) {
+    if (!goal?.solutions?.length)
+      return ''
+    const versions = [...goal.solutions].reverse().map((s) => {
+      const heading = `技术方案第 ${esc(s.revision)} 版 · ${esc(s.status)}${s.current ? '' : ' · 历史记录'}`
+      const source = refView(s.source, '技术方案原件')
+      if (!s.options)
+        return `<details><summary>${heading}</summary>${source}</details>`
+      const review = s.review
+      const chosen = ['已归档', '已采用'].includes(s.status)
+      const options = s.options.map(o => `<article class="proof"><h3>${esc(o.id)} · ${esc(o.title)}
+        ${o.id === s.choice ? badge(chosen ? '采用' : '推荐') : ''}</h3>
+        <dl>${pair('收益', o.benefit)}${pair('代价', o.cost)}${pair('风险', o.risk)}
+        ${pair(o.id === s.choice ? '选择理由' : '未选理由', o.reason)}</dl></article>`).join('')
+      return `<details${s.current ? ' open' : ''}><summary>${heading}</summary>
+        <p>${esc(s.detail)}</p>${source}${options}
+        <dl>${pair('适用基线', s.baseline.join('、'))}${pair('前提假设', s.assumptions.join('、'))}
+        ${pair('何时重评', s.reconsider)}${pair('如何验证', s.verification)}</dl>
+        ${review
+    ? `<h3>独立技术评审 · ${review.verdict === 'pass' ? '通过' : '退回'}</h3>
+          <dl>${pair('依据', review.basis)}${pair('反例', review.counterexample)}
+          ${pair('核验方法', review.verification)}${pair('未决问题', review.issues.join('、'))}</dl>`
+    : ''}
+        </details>`
+    })
+    return section('技术方案与决定', `<p>采用或归档技术方案不会授权开工。</p>${versions.join('')}`)
+  }
+
   function reqPage(r) {
     const pending = r.reviews.some(a => a.pending)
     const holdReason = r.conflict
@@ -916,6 +960,7 @@
       + header(r.title, `<div class="req-state">${badge(version)}${badge(data.requirementProgress[r.id])}</div>`, r.detail)
       }<div class="split"><div>
        ${section('需求审核', approvals, !checked(r) ? tip('暂停执行', holdReason) : '')}
+       ${solutionView(r)}
        ${section(
         '验收条款',
         group(
@@ -1222,7 +1267,7 @@
       ${r.release ? link(fixedRoute('requirements', r.release.id, r.release.revision), '查看本轮正式版', 'blue') : ''}
       ${(r.features || []).map(f => link(fixedRoute('features', f.id, f.revision), `本轮交付功能 · ${adopted('features', f)?.title || f.id}`, 'blue')).join('')}
       ${!context && r.context ? link(`task/${t.id}/context/${r.context}`, '查看本轮采用记录', 'blue') : ''}
-      <dl>${pair('范围', r.scope.join('、'))}${pair('开发方案', r.plan)}${pair('验收用例', r.cases)}
+      <dl>${pair('范围', r.scope.join('、'))}${pair('技术方案', r.solution && `第 ${r.solution} 版`)}${pair('开发方案', r.plan)}${pair('验收用例', r.cases)}
       ${pair('各仓版本', r.baseline.join('、'))}${pair('实现版本', r.implementation.candidate)}
       ${pair('处理方法', r.implementation.methods)}${pair('接口约定', r.implementation.interface)}
       ${pair('数据变化', r.implementation.data)}${pair('选择原因', r.implementation.choices)}</dl>
@@ -1283,6 +1328,7 @@
         ? section('独立任务核验', `<p>${esc(auditSummary(t.goal))}</p>${disputeView(t.goal)}${sourceView(t.goal)}${refView(t.goal.document, '产品文档')}${refView(t.goal.design, '原型')}
       ${t.goal.clauses.map(c => `<p>${esc(c.title)} · ${badge(c.status)}</p>`).join('')}`)
         : ''}
+      ${solutionView(t.goal)}
       ${rounds ? section('交付轮次', rounds) : ''}
       ${log ? section('历史与补充记录', log) : t.status === 'history' ? section('历史记录', empty('这条旧任务未登记结果。')) : ''}
       ${t.issues.length ? section('缺陷记录', t.issues.map(i => `<p>${esc(i.title || i.problem)} · ${esc(i.status)}</p><dl>${pair('负责人', i.owner)}${pair('原因', i.cause)}</dl>${i.refs.map(x => refView(x)).join('')}`).join('')) : ''}
@@ -1455,7 +1501,7 @@
     for (const flow of data.flows)
       flow.steps.forEach((s, i) => add(`step/${flow.id}/${i}`, `${flow.title} · ${s.title}`, [s.source]))
     for (const r of data.requirements) {
-      add(`req/${r.id}`, r.title, [...sourceRefs(r), r.origin?.source, r.document, r.design, ...adoptedChanges(r)])
+      add(`req/${r.id}`, r.title, [...sourceRefs(r), r.origin?.source, r.document, r.design, ...(r.solutions || []).map(s => s.source), ...adoptedChanges(r)])
       for (const v of r.versions) {
         add(fixedRoute('requirements', r.id, v.version), `${v.title} · 第 ${v.version} 版`, [
           ...sourceRefs(v),
@@ -1482,7 +1528,7 @@
       }
     }
     for (const t of data.tasks) {
-      add(`task/${t.id}`, t.title, [t.source, t.goal?.source, t.goal?.design, t.goal?.document])
+      add(`task/${t.id}`, t.title, [t.source, t.goal?.source, t.goal?.design, t.goal?.document, ...(t.goal?.solutions || []).map(s => s.source)])
       for (const row of [...t.results, ...t.rounds]) {
         const refs = row.checks
           ? [...row.refs, ...row.materials, ...row.checks.map(c => c.source), ...(row.milestones || []).map(m => m.source)]
@@ -1631,7 +1677,7 @@
     }
     for (const t of data.tasks) add(`task/${t.id}`, t.title, `任务 · ${t.id}`, [stageLabels[t.status], t])
     for (const r of data.requirements) {
-      add(`req/${r.id}`, r.title, `需求 · ${r.id}`, [r.id, r.detail, auditSummary(r), r.conflict, r.sourceText, r.origin, ...sourceRefs(r)])
+      add(`req/${r.id}`, r.title, `需求 · ${r.id}`, [r.id, r.detail, auditSummary(r), r.conflict, r.sourceText, r.origin, r.solutions, ...sourceRefs(r)])
       if (r.reviews.length) {
         for (const [key, name] of Object.entries(auditNames)) {
           const records = r.reviews.map(a => [reviewStage[a.stage], a.pending ? '待收讫' : '', a.thread, a.request, a[key]])

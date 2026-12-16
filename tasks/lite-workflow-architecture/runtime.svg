@@ -1,0 +1,193 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="775" height="756" viewBox="0 0 775 756" lang="zh-CN" role="img" aria-labelledby="heading detail">
+<title id="heading">LW 协作架构 · 运行架构</title>
+<desc id="detail">宿主、技能、项目记录与只读视图</desc>
+<style>text{font-family:system-ui,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}path,rect,circle{vector-effect:non-scaling-stroke}</style>
+<rect width="775" height="756" fill="#ffffff"/>
+<text x="20" y="32" font-size="18" font-weight="600" fill="#1a1c1f">LW 协作架构 · 运行架构</text>
+<text x="755" y="32" font-size="13" text-anchor="end" fill="#54585d">0.23.0 · 试用版</text>
+<path d="M20 49H755" fill="none" stroke="#d2d2d2"/>
+<g transform="translate(20 56)">
+<g transform="translate(0 0)" stroke-linecap="round" stroke-linejoin="round">
+<path d="M367.54 83.81 L367.54 89.31 Q367.54 93.81 367.54 98.31 L367.54 102.81" fill="none" stroke="#2e81d0" stroke-width="1.25"/>
+<g transform="translate(367.54 102.81) rotate(90)">
+<path d="M-5 -3.4L0 0l-5 3.4" fill="none" stroke="#2e81d0" stroke-width="1.4"/>
+</g>
+<path d="M367.54 181.95 L367.54 192.95" fill="none" stroke="#6b6d6f" stroke-width="1.25"/>
+<path d="M367.54 192.95 L182.27 192.95 Q177.77 192.95 177.77 197.45 L177.77 201.95" fill="none" stroke="#2e81d0" stroke-width="1.25"/>
+<g transform="translate(177.77 201.95) rotate(90)">
+<path d="M-5 -3.4L0 0l-5 3.4" fill="none" stroke="#2e81d0" stroke-width="1.4"/>
+</g>
+<path d="M367.54 192.95 L552.82 192.95 Q557.32 192.95 557.32 197.45 L557.32 201.95" fill="none" stroke="#2e81d0" stroke-width="1.25"/>
+<g transform="translate(557.32 201.95) rotate(90)">
+<path d="M-5 -3.4L0 0l-5 3.4" fill="none" stroke="#2e81d0" stroke-width="1.4"/>
+</g>
+<circle cx="367.5390625" cy="192.953125" r="2.3" fill="#818284" stroke="none" stroke-width="1"/>
+<path d="M177.77 345.81 L177.77 350.31 Q177.77 354.81 182.27 354.81 L367.55 354.81" fill="none" stroke="#2e81d0" stroke-width="1.25"/>
+<path d="M557.32 345.81 L557.32 350.31 Q557.32 354.81 552.82 354.81 L367.55 354.81" fill="none" stroke="#2e81d0" stroke-width="1.25"/>
+<path d="M367.55 354.81 L367.55 363.81" fill="none" stroke="#6b6d6f" stroke-width="1.25"/>
+<g transform="translate(367.55 363.81) rotate(90)">
+<path d="M-5 -3.4L0 0l-5 3.4" fill="none" stroke="#6b6d6f" stroke-width="1.4"/>
+</g>
+<circle cx="367.546875" cy="354.8125" r="2.3" fill="#818284" stroke="none" stroke-width="1"/>
+<path d="M367.55 482.33 L367.55 487.83 Q367.55 492.33 367.55 496.83 L367.55 501.33" fill="none" stroke="#c57135" stroke-width="1.25"/>
+<g transform="translate(367.55 501.33) rotate(90)">
+<path d="M-5 -3.4L0 0l-5 3.4" fill="none" stroke="#c57135" stroke-width="1.4"/>
+</g>
+<path d="M367.55 578.19 L367.55 589.19" fill="none" stroke="#6b6d6f" stroke-width="1.25"/>
+<path d="M367.55 589.19 L182.27 589.19 Q177.77 589.19 177.77 593.69 L177.77 598.19" fill="none" stroke="#2e81d0" stroke-width="1.25"/>
+<g transform="translate(177.77 598.19) rotate(90)">
+<path d="M-5 -3.4L0 0l-5 3.4" fill="none" stroke="#2e81d0" stroke-width="1.4"/>
+</g>
+<path d="M367.55 589.19 L552.82 589.19 Q557.32 589.19 557.32 593.69 L557.32 598.19" fill="none" stroke="#2e81d0" stroke-width="1.25"/>
+<g transform="translate(557.32 598.19) rotate(90)">
+<path d="M-5 -3.4L0 0l-5 3.4" fill="none" stroke="#2e81d0" stroke-width="1.4"/>
+</g>
+<circle cx="367.546875" cy="589.1875" r="2.3" fill="#818284" stroke="none" stroke-width="1"/>
+</g>
+<rect x="227.53" y="110.31" width="280.02" height="66.14" rx="10" fill="#f1f8ff" stroke="#9bceff"/>
+<rect x="184.88" y="371.31" width="365.34" height="104.52" rx="10" fill="#fef7f1" stroke="#f9c59f"/>
+<rect x="379.54" y="483.33" width="46.02" height="18" rx="0" fill="#ffffff" stroke="none"/>
+<g transform="translate(189.14 16.91)" stroke-linecap="round" stroke-linejoin="round">
+<g transform="scale(0.63)">
+<g transform="matrix(1 .225 -.53 .72 40 4)">
+<path d="M0 71h97l2 3h-97Z M97 0l2 3v71l-2-3Z" fill="#f1f1f2" stroke="#98999a" stroke-width="0.85"/>
+<rect x="0" y="0" width="97" height="71" rx="1" fill="#ffffff" stroke="#98999a" stroke-width="0.95"/>
+<rect x="4" y="4" width="89" height="10" rx="1.6" fill="#f1f1f2" stroke="none" stroke-width="0.95"/>
+<circle cx="10" cy="9" r="1.6" fill="#2d80ce" stroke="none" stroke-width="1"/>
+<circle cx="16" cy="9" r="1.6" fill="#98999a" stroke="none" stroke-width="1"/>
+<circle cx="22" cy="9" r="1.6" fill="#98999a" stroke="none" stroke-width="1"/>
+<rect x="74" y="7" width="14" height="4" rx="1.6" fill="#daedff" stroke="none" stroke-width="0.95"/>
+<rect x="7" y="20" width="18" height="3.5" rx="1.6" fill="#2d80ce" stroke="none" stroke-width="0.95"/>
+<rect x="7" y="28" width="25" height="15" rx="1.6" fill="#ffffff" stroke="#d1d2d2" stroke-width="0.95"/>
+<rect x="11" y="32" width="16" height="2.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="11" y="37" width="9" height="2" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="7" y="47" width="25" height="15" rx="1.6" fill="#ffffff" stroke="#d1d2d2" stroke-width="0.95"/>
+<rect x="11" y="51" width="16" height="2.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="11" y="56" width="9" height="2" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="36" y="20" width="18" height="3.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="36" y="28" width="25" height="15" rx="1.6" fill="#daedff" stroke="#2d80ce" stroke-width="0.95"/>
+<rect x="40" y="32" width="13" height="2.5" rx="1.6" fill="#2d80ce" stroke="none" stroke-width="0.95"/>
+<rect x="40" y="37" width="9" height="2" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="65" y="20" width="18" height="3.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="65" y="28" width="25" height="15" rx="1.6" fill="#ffffff" stroke="#d1d2d2" stroke-width="0.95"/>
+<rect x="69" y="32" width="16" height="2.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="69" y="37" width="9" height="2" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="65" y="47" width="25" height="15" rx="1.6" fill="#ffffff" stroke="#d1d2d2" stroke-width="0.95"/>
+<rect x="69" y="51" width="16" height="2.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="69" y="56" width="9" height="2" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+</g>
+</g>
+</g>
+<g transform="translate(127.77 208.95)" stroke-linecap="round" stroke-linejoin="round">
+<g transform="scale(0.69)">
+<g transform="matrix(1 .225 -.53 .72 52 4)">
+<path d="M0 77h70l2 3h-70Z M70 0l2 3v77l-2-3Z" fill="#f1f1f2" stroke="#98999a" stroke-width="0.85"/>
+<rect x="0" y="0" width="70" height="77" rx="1" fill="#ffffff" stroke="#98999a" stroke-width="0.95"/>
+<rect x="19" y="-2" width="31" height="9" rx="3" fill="#f1f1f2" stroke="#98999a" stroke-width="0.95"/>
+<rect x="27" y="1" width="15" height="2.7" rx="1.6" fill="#2d80ce" stroke="none" stroke-width="0.95"/>
+<rect x="9" y="15" width="9" height="9" rx="1.6" fill="#daedff" stroke="#2d80ce" stroke-width="0.95"/>
+<path d="M11 19l3 3 6-7" fill="none" stroke="#2d80ce" stroke-width="1.4"/>
+<rect x="24" y="16" width="32" height="3.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="24" y="22" width="18" height="2" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="9" y="29" width="9" height="9" rx="1.6" fill="#daedff" stroke="#2d80ce" stroke-width="0.95"/>
+<path d="M11 33l3 3 6-7" fill="none" stroke="#2d80ce" stroke-width="1.4"/>
+<rect x="24" y="30" width="29" height="3.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="24" y="36" width="18" height="2" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="9" y="43" width="9" height="9" rx="1.6" fill="#daedff" stroke="#2d80ce" stroke-width="0.95"/>
+<path d="M11 47l3 3 6-7" fill="none" stroke="#2d80ce" stroke-width="1.4"/>
+<rect x="24" y="44" width="26" height="3.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="24" y="50" width="18" height="2" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="9" y="57" width="9" height="9" rx="1.6" fill="#ffffff" stroke="#d1d2d2" stroke-width="0.95"/>
+<rect x="24" y="58" width="23" height="3.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="24" y="64" width="18" height="2" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+</g>
+<circle cx="101" cy="60" r="16" fill="#ffffff" stroke="#2d80ce" stroke-width="1.2"/>
+<circle cx="101" cy="60" r="12" fill="#daedff" stroke="none" stroke-width="1"/>
+<path d="M94 60l5 5 10-11" fill="none" stroke="#2d80ce" stroke-width="2.4"/>
+</g>
+</g>
+<g transform="translate(507.31 208.95)" stroke-linecap="round" stroke-linejoin="round">
+<g transform="scale(0.69)">
+<g transform="matrix(1 .225 -.53 .72 43 3)">
+<path d="M0 79h66l2 3h-66Z M66 0l2 3v79l-2-3Z" fill="#f1f1f2" stroke="#98999a" stroke-width="0.85"/>
+<rect x="0" y="0" width="66" height="79" rx="1" fill="#ffffff" stroke="#98999a" stroke-width="0.95"/>
+<rect x="8" y="8" width="29.7" height="5" rx="1.6" fill="#2d80ce" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="22" width="50" height="2.8" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="32" width="42" height="2.8" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="42" width="34" height="2.8" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="52" width="50" height="2.8" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="60" width="32" height="10" rx="1.6" fill="#daedff" stroke="#2d80ce" stroke-width="0.95"/>
+</g>
+<g transform="matrix(1 .225 -.53 .72 93 11)">
+<path d="M0 78h42l2 3h-42Z M42 0l2 3v78l-2-3Z" fill="#f1f1f2" stroke="#98999a" stroke-width="0.85"/>
+<rect x="0" y="0" width="42" height="78" rx="1" fill="#ffffff" stroke="#98999a" stroke-width="0.95"/>
+<rect x="4" y="5" width="34" height="67" rx="3" fill="#f1f1f2" stroke="#d1d2d2" stroke-width="0.95"/>
+<rect x="15" y="8" width="12" height="2" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="15" width="26" height="18" rx="1.6" fill="#daedff" stroke="none" stroke-width="0.95"/>
+<path d="M8 30l10-9 7 7 4-4 5 6" fill="none" stroke="#2d80ce" stroke-width="1.15"/>
+<rect x="8" y="38" width="25" height="2.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="44" width="16" height="2.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="50" width="21" height="2.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="59" width="26" height="8" rx="1.6" fill="#2d80ce" stroke="none" stroke-width="0.95"/>
+</g>
+</g>
+</g>
+<g transform="translate(196.33 513.75)" stroke-linecap="round" stroke-linejoin="round">
+<g transform="scale(0.63)">
+<g transform="matrix(1 .225 -.53 .72 37 24)">
+<path d="M0 51h91l2 3h-91Z M91 0l2 3v51l-2-3Z" fill="#f1f1f2" stroke="#98999a" stroke-width="0.85"/>
+<rect x="0" y="0" width="91" height="51" rx="1" fill="#ffffff" stroke="#98999a" stroke-width="0.95"/>
+</g>
+<g transform="matrix(1 .225 -.53 .72 37 15)">
+<path d="M0 51h91l2 3h-91Z M91 0l2 3v51l-2-3Z" fill="#f1f1f2" stroke="#98999a" stroke-width="0.85"/>
+<rect x="0" y="0" width="91" height="51" rx="1" fill="#ffffff" stroke="#98999a" stroke-width="0.95"/>
+</g>
+<g transform="matrix(1 .225 -.53 .72 37 6)">
+<path d="M0 51h91l2 3h-91Z M91 0l2 3v51l-2-3Z" fill="#f1f1f2" stroke="#98999a" stroke-width="0.85"/>
+<rect x="0" y="0" width="91" height="51" rx="1" fill="#ffffff" stroke="#98999a" stroke-width="0.95"/>
+<rect x="7" y="6" width="77" height="9" rx="1.6" fill="#eceded" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="21" width="5" height="4" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="19" y="21" width="37" height="3" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="67" y="21" width="15" height="3" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="30" width="5" height="4" rx="1.6" fill="#7c7d7f" stroke="none" stroke-width="0.95"/>
+<rect x="19" y="30" width="31" height="3" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="67" y="30" width="15" height="3" rx="1.6" fill="#7c7d7f" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="39" width="5" height="4" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="19" y="39" width="25" height="3" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="67" y="39" width="15" height="3" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="10" y="9" width="24" height="3" rx="1.6" fill="#7c7d7f" stroke="none" stroke-width="0.95"/>
+</g>
+<g transform="matrix(1 .225 -.53 .72 37 6)">
+<path d="M62 0h15v22l-7.5-5L62 22Z" fill="#7c7d7f" stroke="#7c7d7f" stroke-width="0.8"/>
+</g>
+</g>
+</g>
+<text x="293.14" y="27" font-size="15.68" fill="#1a1c1f" font-weight="550">宿主会话 · Codex / Claude Code</text>
+<text x="293.14" y="50.53" font-size="13" fill="#5a5c5e">两端均支持项目技能和角色委派</text>
+<text x="293.14" y="72.67" font-size="13" fill="#5a5c5e">正式审批和审核原件核验依赖 Codex 桌面端</text>
+<text x="367.54" y="138.81" font-size="15.04" fill="#1a1c1f" text-anchor="middle" font-weight="550">lite-workflow · 主会话编排</text>
+<text x="367.54" y="161.81" font-size="13" fill="#5a5c5e" text-anchor="middle">按工作目标选择岗位，按任务条件读取技能</text>
+<text x="177.77" y="286.95" font-size="12" fill="#5a5c5e" text-anchor="middle" style="font-family:ui-monospace,monospace">requirement-task</text>
+<text x="177.77" y="310.14" font-size="15.68" fill="#1a1c1f" text-anchor="middle" font-weight="550">任务入口</text>
+<text x="177.78" y="333.67" font-size="13" fill="#5a5c5e" text-anchor="middle">登记、查找、接续</text>
+<text x="557.32" y="286.95" font-size="12" fill="#5a5c5e" text-anchor="middle" style="font-family:ui-monospace,monospace">requirement-flow</text>
+<text x="557.32" y="310.14" font-size="15.68" fill="#1a1c1f" text-anchor="middle" font-weight="550">业务与交付</text>
+<text x="557.32" y="333.67" font-size="13" fill="#5a5c5e" text-anchor="middle">需求、功能、方案、版本和证据</text>
+<text x="367.54" y="399.81" font-size="15.04" fill="#1a1c1f" text-anchor="middle" font-weight="550">project.py · 项目操作入口</text>
+<text x="367.54" y="422.81" font-size="13" fill="#5a5c5e" text-anchor="middle">生命周期、技术决定、委派与独立回执</text>
+<text x="367.55" y="440.95" font-size="12" fill="#5a5c5e" text-anchor="middle" style="font-family:ui-monospace,monospace">lifecycle.py · solutions.py · task_dispatch.py</text>
+<text x="367.54" y="460.14" font-size="12" fill="#5a5c5e" text-anchor="middle" style="font-family:ui-monospace,monospace">dispatch.py · codex_host.py</text>
+<text x="300.33" y="525.33" font-size="15.68" fill="#1a1c1f" font-weight="550">同一份项目记录</text>
+<text x="300.33" y="544.86" font-size="12" fill="#5a5c5e" style="font-family:ui-monospace,monospace">.requirements/</text>
+<text x="401.48" y="544.86" font-size="12" fill="#5a5c5e" style="font-family:ui-monospace,monospace">panorama/</text>
+<text x="466.52" y="544.86" font-size="12" fill="#5a5c5e" style="font-family:ui-monospace,monospace">model.json</text>
+<text x="300.33" y="568.05" font-size="13" fill="#5a5c5e">仅主会话写入正式记录，证据不足时暂停</text>
+<text x="177.77" y="622.19" font-size="15.68" fill="#1a1c1f" text-anchor="middle" font-weight="550">项目手册</text>
+<text x="177.77" y="641.72" font-size="12" fill="#5a5c5e" text-anchor="middle" style="font-family:ui-monospace,monospace">handbook.html</text>
+<text x="177.78" y="664.91" font-size="13" fill="#5a5c5e" text-anchor="middle">离线追溯历次决定</text>
+<text x="557.32" y="622.19" font-size="15.68" fill="#1a1c1f" text-anchor="middle" font-weight="550">只读业务地图</text>
+<text x="557.32" y="641.72" font-size="12" fill="#5a5c5e" text-anchor="middle" style="font-family:ui-monospace,monospace">reader.py</text>
+<text x="557.32" y="664.91" font-size="13" fill="#5a5c5e" text-anchor="middle">结合选定资料查询与核验</text>
+<text x="402.55" y="496.33" font-size="12" fill="#5a5c5e" text-anchor="middle">核验后</text>
+</g>
+</svg>

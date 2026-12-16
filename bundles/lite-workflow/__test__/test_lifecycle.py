@@ -179,7 +179,7 @@ class LifecycleFixture(unittest.TestCase):
         if project != self.root or not ref or (previous and previous != ref):
             raise ValueError("缺本人决定")
         if archived:
-            self.assertTrue(previous and sentence.startswith(("确认采用用例 ", "确认按方案开工 ", "确认归档整项需求 ")))
+            self.assertTrue(previous and sentence.startswith(("确认采用用例 ", "确认按方案开工 ", "确认归档整项需求 ", "确认采用技术方案 ")))
             self.prior(project, ref["thread"])
         if history:
             self.assertTrue(previous and sentence.startswith("确认调整修复上限 "))

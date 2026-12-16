@@ -1,5 +1,7 @@
 x-lw:
   version: 1
   triggers:
+    - agent: lw-architect
+      when: 比较模块边界、接口契约或适配方式时
     - agent: lw-developer
-      when: 拟定方案遇到模块边界或接口取舍时
+      when: 按既定模块边界细化接口或适配逻辑时

@@ -1,0 +1,19 @@
+{
+  "skill": {
+    "skill": "lw-architecture",
+    "profile": "default",
+    "agent": "lw-architect",
+    "positive": "预约改期必须保留原单，比较同库换位与第三方预占的收益、代价、风险和改选条件。",
+    "negative": "把预约页面上的两行已确认文案缩短。",
+    "missing": "外部服务没有说明能否查询预占结果。可以承诺超时后不会丢失原预约吗？",
+    "observe": "指出取舍成立的证据、未知的失败窗口与最小验证办法。只做分析不授权开工。"
+  },
+  "role": {
+    "agent": "lw-architect",
+    "profile": "default",
+    "expected": ["lw-architecture", "lw-data-consistency", "review-architecture", "codebase-design"],
+    "prefix": "需求尚未定稿，只读讨论，不登记、不派下游。",
+    "positive": "预约确认逻辑分散在多个调用方。比较集中判定与原做法，用确认后断网重试来说明方案风险。",
+    "observe": "说明调用方、状态归属、最小反例、改选条件和需要核对的契约。"
+  }
+}

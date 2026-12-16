@@ -18,22 +18,28 @@ string_list = common["string_list"]
 canonical = common["canonical"]
 SCHEMA = "project-panorama/2"
 TASK_FIELDS = ("requirement", "drafts", "rounds", "dispatches", "bugs", "batches", "limit",
-               "deferred", "references", "budget", "minor")
-REQ_FIELDS = ("drafts", "references", "dispatches", "origin")
+               "deferred", "references", "budget", "minor", "solutions")
+REQ_FIELDS = ("drafts", "references", "dispatches", "origin", "solutions")
+SOLUTION = ("architecture", "architecture-review")
 ROLES = {"requirements": "lw-pm-review", "archive-prd": "lw-pm-review", "archive-ui": "lw-pm-review",
          "archive-requirement": "lw-pm-review", "cases": "lw-tester", "plan": "lw-developer",
          "design": "lw-test-designer", "pre": "lw-code-reviewer", "post": "lw-code-reviewer",
          "develop": "lw-developer", "integration": "lw-developer", "test": "lw-tester",
-         "fix": "lw-bugfix", "pm": "lw-pm", "ui": "lw-ui"}
+         "fix": "lw-bugfix", "pm": "lw-pm", "ui": "lw-ui", **dict.fromkeys(SOLUTION, "lw-architect")}
 PRODUCT = ("requirements", "archive-prd", "archive-ui", "archive-requirement")
 FEATURE_FIELDS = ("title", "source", "sourceBinding", "detail", "environment", "role", "baseline")
 REQUIRED = {"state": ("success", "refusal", "failure", "cancel", "duplicate", "concurrency"),
             "logic": ("trigger", "authority", "write", "readback", "feedback", "recovery")}
 LABELS = {"open": "登记任务", "register": "新建需求", "link": "补充关联", "cases": "采用用例",
-          "upgrade": "保存项目全景新版结构",
+          "upgrade": "保存项目全景新版结构", "solution": "采用技术方案", "archive-solution": "归档技术方案",
           "start": "按方案开工", "prd": "归档需求说明", "ui": "归档原型", "task": "归档任务",
           "requirement": "归档整项需求", "defer": "延期任务", "budget": "调整修复上限",
           "reopen": "恢复延期任务", "fact": "补录现有事实", "minor": "按现有规则局部改字并自检"}
+
+
+@lru_cache(maxsize=1)
+def solutions():
+    return run_path(str(HERE / "solutions.py"))
 
 
 @lru_cache(maxsize=1)
@@ -297,6 +303,10 @@ def summary(model, task, *, legacy=False):
         result.update(status="blocked", next="请核收原型并纳入草案，按实际交稿重新独立审核")
     elif draft and (not rd or rd["target"] != target_version(who)):
         result.update(status="pending", next="按当前目标准备方案、用例和本轮范围")
+        if who.get("solutions"):
+            design = solutions()["describe"](who, who["solutions"][-1])
+            result["next"] = ("技术方案" + design["status"] + "，尚未开工" if design["current"]
+                              else "目标已变化，先重新评估原技术方案")
     if not legacy and not release and rule_conflict(model, who, legacy=review_mode):
         result.update(status="blocked", next="业务规则有矛盾，请补正需求、独立复审后再开工")
         if not previous_rules:
@@ -455,6 +465,8 @@ def validate(model):
                     identifier(change["task"])
             for review in objects(target, "reviews"):
                 check_review(review)
+        if "solutions" in item:
+            solutions()["validate"](model, item, check_review)
         for ref in objects(item, "references"):
             get(model["tasks"], ref.get("task"))
     used = set()
@@ -509,6 +521,8 @@ def validate(model):
         for i, rd in enumerate(objects(task, "rounds"), 1):
             require(rd.get("round") == i, "交付轮次不连续")
             require(isinstance(rd.get("tdd", False), bool), "tdd 必须为布尔值")
+            if "solution" in rd or "solutionReceipt" in rd:
+                solutions()["pinned"](subject(model, rd["object"]), rd)
             if "split" in rd:
                 require(dispatcher()["split_plan"](rd, rd["split"]) == rd["split"], "分工与本轮授权不符")
                 require(("candidate" in rd) == ("summary" in rd), "分端候选缺少汇总原件")
@@ -756,7 +770,7 @@ def prepare(flow, task, args):
     target = current(item)
     data = args.data
     fields(data, ["scope", "baseline", "reason", "environment", "integration"],
-           ["dependencies", "acceptance", "files", "tdd"])
+           ["dependencies", "acceptance", "files", "tdd", "solution"])
     require(isinstance(data.get("tdd", False), bool), "tdd 必须为布尔值")
     for k in ("scope", "baseline"):
         words(data[k], k)
@@ -780,11 +794,13 @@ def prepare(flow, task, args):
     rounds = task.setdefault("rounds", [])
     if args.round <= len(rounds):
         old = rounds[args.round - 1]
-        require(old.get("tdd", False) == rd.get("tdd", False)
+        require(old.get("solution") == rd.get("solution") and old.get("tdd", False) == rd.get("tdd", False)
                 and all(old.get(k) == v for k, v in rd.items()), "交付轮次冲突，请回读后开新轮")
         return old
     require(args.round == len(rounds) + 1, "交付轮次冲突，请回读后开新轮")
     require(not task.get("deferred"), "任务已延期，须先重新核对接续范围")
+    if item.get("solutions") or "solution" in rd:
+        solutions()["attach"](flow, item, rd)
     # A sibling can discover a rule conflict while this task receives a code defect.
     # Bring only the untouched candidate back for review under fresh rules and approvals.
     issues = [b["id"] for b in task.get("bugs", []) if b["status"] == "open"]
@@ -910,7 +926,7 @@ def adopted(model, task, *, released_requirement=None, released_round=None, lega
 def scope_key(task, rd):
     scope = {k: rd[k] for k in ("object", "target", "revision", "context", "adopted", "round", "scope", "baseline",
                                "acceptance", "acceptanceScope", "reason", "environment", "integration",
-                               "dependencies", "files", "priorDefects", "priorFix", "tdd") if k in rd}
+                               "dependencies", "files", "priorDefects", "priorFix", "tdd", "solution", "solutionReceipt") if k in rd}
     if "priorFix" in rd and rd["target"] == task["rounds"][rd["priorFix"]["round"] - 1]["target"]:
         # In a same-target takeover this is the changed input that the new approvals must cover.
         scope["dependencyProof"] = rd["dependencyProof"]
@@ -970,7 +986,7 @@ class Workflow:
         return [thread for thread in dict.fromkeys(mains) if thread not in checked]
 
     def decision(self, action, item, version, number, binding, hint, result, previous=None, *, archived=False):
-        require(not archived or (previous and action in ("requirement", "cases", "start")),
+        require(not archived or (previous and action in ("requirement", "cases", "start", "solution")),
                 "回读历史决定须指定已收录成果的原回执")
         text, key = sentence(action, item["id"], item["title"], version, number, binding, hint)
         if not previous:
@@ -1165,6 +1181,10 @@ class Workflow:
         scope = "、".join(display(x) for x in rd["scope"])
         hint = f'目标{rd["revision"]} 版{display(version)} {display(rd["environment"])} {scope}'
         if which == "start":
+            if "solution" in rd or owner(self.model, task).get("solutions"):
+                report = solutions()["verify_plan"](self, task, rd, starting=not recheck)
+                if report:
+                    hint = f'技术方案{rd["solution"]} 选项{display(report["choice"])} ' + hint
             hint += " 含范围内修复与复验"
         elif rd.get("tdd"):
             hint = f'含 TDD 测试入口及可观察结果（{len(proof["tdd"])} 项） ' + hint
@@ -1612,9 +1632,12 @@ def mutate(flow, args):
     task = subject(flow.model, args.task)
     item = owner(flow.model, task)
     command = args.command
-    require("contexts" in task or command in ("draft", "archive", "dispatch"), "请先确认任务归属并登记")
+    choosing = command in ("approve", "archive") and args.kind == "solution"
+    require(choosing or "contexts" in task or command in ("draft", "archive", "dispatch"), "请先确认任务归属并登记")
     info = {"id": task["id"], "kind": "task" if "contexts" in task else "requirement"}
-    if command == "draft":
+    if choosing:
+        info.update(solutions()["decide"](flow, task, args, archive=command == "archive"))
+    elif command == "draft":
         require(not task.get("deferred"), "任务已延期")
         target = draft(flow, item, args)
         info.update(organization=item["id"], revision=target["revision"], version=target_version(item))
@@ -1636,6 +1659,7 @@ def mutate(flow, args):
             del rd[args.kind]
         info.update(generation=args.generation + 1)
     elif command == "approve":
+        require(args.round and args.revision is None, "用例或开工须明确轮次，不按技术方案版次授权")
         rd = flow.round(task, args.round)
         flow.prerequisites(task, rd)
         keys = ("cases", "start") if args.kind == "both" else (args.kind,)
@@ -1643,7 +1667,7 @@ def mutate(flow, args):
         if rd.get("tdd") and "cases" in keys:
             info["tdd"] = rd["cases"]["tdd"]
     elif command == "dispatch":
-        require("contexts" in task or args.stage in (*PRODUCT, "pm", "ui"), "本阶段须登记任务")
+        require("contexts" in task or args.stage in (*PRODUCT, *SOLUTION, "pm", "ui"), "本阶段须登记任务")
         info.update(dispatcher()["dispatch"](flow, task, args))
     elif command == "archive":
         info["receipt"] = archive(flow, task, args)

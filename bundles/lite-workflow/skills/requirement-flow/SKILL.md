@@ -15,4 +15,5 @@ description: 按任务、产品需求、产品功能维护同源项目全景图�
 - 盘点功能、更新需求版本和任务关联，见[项目全景图](references/project.md)。
 - 接续单卡格式或历史卡，见[原有需求卡](references/work.md)。
 - 修正已有业务导览中的规则和例外，见[业务说明](references/business.md)。已经进入模型的事实由导览链接引用。
+- 查技术方案的取舍、历史决定或重评条件，用 `scripts/project.py --project "$project" solutions`。按[技术方案与设计决定](references/solutions.md)回到原件。采用及归档均不启动开发。
 - 留存命令回执和外部观察，见[验证与证据](references/verification.md)；浏览项目资料与旧卡，见[项目阅读器](references/reader.md)。

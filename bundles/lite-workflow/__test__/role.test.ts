@@ -50,7 +50,7 @@ it('keeps the Orca team aligned with the local LW roles and review steps', () =>
   const guide = readFileSync(path.join(bundleDirectory, 'ORCA.md'), 'utf8')
   const roles = [...guide.matchAll(/^\| (LW [^|]+?) \| \[(lw-[a-z-]+)\]\(agents\/\2\.toml\)/gmu)]
   const names = ['LW 项目负责人', ...roles.map(match => match[1])]
-  expect(names).toHaveLength(9)
+  expect(names).toHaveLength(10)
   expect(new Set(names).size).toBe(names.length)
   expect(roles.map(match => `${match[2]}.toml`).sort()).toEqual(readdirSync(path.join(bundleDirectory, 'agents')).sort())
   const souls = [...guide.matchAll(/^```markdown\n([\s\S]*?)\n```$/gmu)].map(match => match[1]!)
@@ -79,8 +79,10 @@ it('keeps the Orca team aligned with the local LW roles and review steps', () =>
   expect(dispatch).toContain('代码审核员 → @LW 代码审核')
   const [discussion, formalAndResults] = dispatch!.split('## 正式委派')
   const [formal, results] = formalAndResults!.split('## 收回执')
-  expect(discussion).toMatch(/技术方案.*代码审核.*需求审核/u)
-  expect(discussion).toMatch(/容量变化.*开发工程师.*代码审核.*并发.*沙箱/u)
+  expect(discussion).toMatch(/评估技术方案请架构师.*需求审核.*已有实现或联调证据.*代码审核/u)
+  expect(discussion).toMatch(/容量变化.*架构师.*开发工程师.*并发.*沙箱/u)
+  expect(guide).toMatch(/首轮核对架构师和需求审核.*第二轮核对架构师和开发工程师/u)
+  expect(flow).toMatch(/架构师交稿.*全新架构师只读评审/u)
   expect(discussion).toContain('不用后台任务代替群成员发言')
   expect(discussion).not.toContain('orchestration send')
   expect(formal).toContain('全新隔离会话')
@@ -261,6 +263,7 @@ it.concurrent('checks compatibility of legacy projections for the LW entry and C
       const agents = path.join(homeDir, 'roles', bundle, 'agents')
       expect(snapshot(agents)).toEqual(snapshot(path.join(checkout, 'agents')))
       expect(readdirSync(agents).sort()).toEqual([
+        'lw-architect.toml',
         'lw-bugfix.toml',
         'lw-code-reviewer.toml',
         'lw-developer.toml',
@@ -346,7 +349,7 @@ it.concurrent('checks compatibility of legacy projections for the LW entry and C
     const assets = [
       'SKILL.md',
       path.join('scripts', 'evidence.py'),
-      ...['atlas.py', 'atlas_assertion.py', 'atlas_facts.py', 'atlas_sources.py', 'cli_output.py', 'codex_host.py', 'dispatch.py', 'lifecycle.py', 'ponytail_source.py', 'project.py', 'project_view.py', 'feature_scan.py', 'task_dispatch.py'].map(name => path.join('scripts', name)),
+      ...['atlas.py', 'atlas_assertion.py', 'atlas_facts.py', 'atlas_sources.py', 'cli_output.py', 'codex_host.py', 'dispatch.py', 'lifecycle.py', 'ponytail_source.py', 'project.py', 'project_view.py', 'solutions.py', 'feature_scan.py', 'task_dispatch.py'].map(name => path.join('scripts', name)),
       path.join('scripts', 'panorama.py'),
       path.join('scripts', 'panorama.html'),
       path.join('scripts', 'ponytail.py'),
@@ -357,7 +360,7 @@ it.concurrent('checks compatibility of legacy projections for the LW entry and C
       path.join('reader', 'metadata.mjs'),
       ...['ink-landscape-light.jpg', 'ink-landscape-dark.jpg'].map(name => path.join('reader', 'assets', name)),
       ...['atlas.js', 'atlas.css', 'reader.js', 'reader.css', 'search.js', 'vendor/marked.umd.js', 'vendor/purify.min.js', 'vendor/mermaid.tiny.js', 'vendor/minisearch.umd.js', 'vendor/parse5.cjs'].map(name => path.join('reader', 'assets', name)),
-      ...['atlas', 'ponytail', 'project', 'business', 'work', 'verification', 'reader', 'workflow-conflicts'].map(name => path.join('references', `${name}.md`)),
+      ...['atlas', 'ponytail', 'project', 'solutions', 'business', 'work', 'verification', 'reader', 'workflow-conflicts'].map(name => path.join('references', `${name}.md`)),
     ]
     for (const relative of assets) {
       expect(readFileSync(path.join(userHome, skill, relative))).toEqual(readFileSync(path.join(checkout, 'skills', flowSkill, relative)))
@@ -371,7 +374,7 @@ it.concurrent('checks compatibility of legacy projections for the LW entry and C
     // An older source cannot drop requirements declared by the locally installed bootstrap.
     delete upstream.installation.distribution.required_skill_files
     writeFileSync(upstreamManifest, stringify(upstream))
-    for (const name of ['scripts/project.py', 'scripts/cli_output.py', 'scripts/panorama.html', 'reader/assets/vendor/parse5.cjs']) {
+    for (const name of ['scripts/project.py', 'scripts/solutions.py', 'references/solutions.md', 'scripts/cli_output.py', 'scripts/panorama.html', 'reader/assets/vendor/parse5.cjs']) {
       const entry = path.join(checkout, 'skills', flowSkill, name)
       const original = readFileSync(entry)
       rmSync(entry)

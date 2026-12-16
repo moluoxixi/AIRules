@@ -295,8 +295,27 @@ def resume_gate(flow, info, history):
     try:
         obj = life["owner"](flow.model, task)
         info["drafts"] = obj.get("drafts", [])
+        requests = []
+        if any(row["stage"] in life["SOLUTION"] for row in obj.get("dispatches", {}).values()):
+            requests = list(life["solutions"]()["pending"](obj))
+        if requests:
+            info["solutionRequests"] = requests
+        if obj.get("solutions"):
+            info["solutions"] = [life["solutions"]()["describe"](obj, sol) for sol in obj["solutions"]]
         flow.rules(obj)
         next_step = "请准备本轮范围、用例和方案"
+        if not rd and info.get("solutions"):
+            last = info["solutions"][-1]
+            if last["current"]:
+                next_step = "技术方案" + last["status"] + "，尚未开工"
+                if obj["solutions"][-1].get("approval"):
+                    life["solutions"]()["reviewed"](flow, obj, obj["solutions"][-1])
+                    life["solutions"]()["decision"](flow, obj, obj["solutions"][-1], historical=True)
+                    next_step += "。如需开发，先复核基线、范围和用例"
+            else:
+                next_step = "目标已变化，先重新评估原技术方案"
+        if not rd and requests:
+            next_step = requests[0]["request"] + " · " + requests[0]["next"]
         require(rd, next_step)
         gate.update(round=rd["round"], scope=rd["scope"])
         next_step = "请按暂停原因核对本轮范围、用例、方案、本人决定和前置交付"
@@ -660,12 +679,30 @@ def execute(args):
     card = project / ".requirements" / "panorama"
     model_path, page_path = common["safe_pair"](card)
     paths = {"model": str(model_path), "handbook": str(page_path)}
-    if args.command in ("resume", "check"):
+    if args.command in ("resume", "check", "solutions"):
         model = read_model(model_path, page_path)
-        if not model["revision"]:
+        if not model["revision"] and args.command != "solutions":
             require(args.command == "resume" and not args.task,
                     "未找到项目任务，可查旧卡 .requirements/{active,archive}/ 或项目阅读器")
             return {"candidates": []}
+        if args.command == "solutions":
+            require(args.revision is None or args.task, "指定技术方案版次时请同时指定所属对象")
+            entries, requests = [], []
+            items = [life["owner"](model, life["subject"](model, args.task))] if args.task else [
+                *model["requirements"], *model["tasks"]]
+            for item in items:
+                editions = item.get("solutions", [])
+                requests.extend(life["solutions"]()["pending"](item, args.revision))
+                if args.revision is not None:
+                    if requests and args.revision == len(editions) + 1:
+                        continue
+                    editions = [life["solutions"]()["revision"](item, args.revision)]
+                for sol in reversed(editions):
+                    entries.append({"object": item["id"], "title": item["title"],
+                                    **life["solutions"]()["describe"](item, sol)})
+            return {"solutions": entries, "solutionRequests": requests,
+                    "basis": "离线历史，采用或开工前须核对原件、版本和本人决定",
+                    **paths, "projectRevision": model["revision"]}
         info = task_resume(model, args.task) if args.command == "resume" else {}
         if "id" in info:
             paths["handbook"] += "#task-" + info["id"]
@@ -798,6 +835,9 @@ def cli():
             p.add_argument("--gap", help="待验证的范围、未决的问题或下一步")
         if name == "repair":
             p.add_argument("--revision", required=True, type=int)
+    p = cmds.add_parser("solutions", help="只读查看技术方案、取舍和重评条件")
+    p.add_argument("task", nargs="?", help="需求或任务标识，省略列出全部")
+    p.add_argument("--revision", type=int, help="技术方案版次")
     p = cmds.add_parser("upgrade", help="获准后将项目全景保存在新版结构")
     p.add_argument("--preview", action="store_true")
     for name, usage in (("draft", "修订需求或独立目标草案"), ("prepare", "启动经审目标的新交付轮次"),
@@ -808,11 +848,11 @@ def cli():
         p = cmds.add_parser(name, help=usage, description=usage)
         p.add_argument("task", help="任务标识；草案、设计及整项操作也可使用需求标识")
         if name in ("prepare", "dispatch", "approve", "revise", "archive", "defer", "reopen"):
-            p.add_argument("--round", type=int, required=name != "archive", help="交付轮次，与修复批次分开")
+            p.add_argument("--round", type=int, required=name not in ("approve", "archive"), help="交付轮次，架构派单填方案版次")
         if name in ("approve", "archive", "defer", "reopen", "budget", "minor", "dispatch"):
             p.add_argument("--preview", action="store_true", help="只读查看本轮授权句")
-        if name in ("draft", "archive"):
-            p.add_argument("--revision", type=int, required=name == "draft", help="当前目标草案修订，首次为 0")
+        if name in ("draft", "archive", "approve"):
+            p.add_argument("--revision", type=int, required=name == "draft", help="目标草案修订，首次为 0。solution 指技术方案版次")
         if name in ("draft", "prepare", "dispatch", "minor"):
             p.add_argument("--data", required=name != "dispatch", help="结构化 JSON，- 表示标准输入")
         if name == "dispatch":
@@ -830,12 +870,12 @@ def cli():
             p.add_argument("--reason", required=True)
             p.add_argument("--next", required=True)
         if name == "approve":
-            p.add_argument("kind", choices=("cases", "start", "both"))
+            p.add_argument("kind", choices=("cases", "start", "both", "solution"))
         if name == "revise":
             p.add_argument("kind", choices=("cases", "plan"))
             p.add_argument("--generation", type=int, default=1, help="退回的原稿次，省略只对应首稿")
         if name == "archive":
-            p.add_argument("kind", choices=("prd", "ui", "task", "requirement"))
+            p.add_argument("kind", choices=("prd", "ui", "task", "requirement", "solution"))
             p.add_argument("--when-passed", action="store_true", help="预先确认本轮按已审用例全部实测通过后归档")
     return parser
 

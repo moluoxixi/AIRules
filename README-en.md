@@ -33,18 +33,20 @@ Trust the project and approve MCP servers when prompted. Project settings descri
 
 ## `lite-workflow`
 
-Use `$requirement-flow` to open a read-only business map in Codex. Follow a feature to its product documents, implementation and test results for each client. Use `$requirement-task` to pick up a task at its recorded version. For development, [`$lite-workflow`](bundles/lite-workflow/skills/lite-workflow/SKILL.md) coordinates eight specialist roles. You decide requirement ownership, test cases, the development plan and start scope, and what to archive.
+Use `$requirement-flow` to open a read-only business map in Codex. Follow a feature to its product documents, implementation and test results for each client. Use `$requirement-task` to pick up a task at its recorded version. For exploration, design or delivery, [`$lite-workflow`](bundles/lite-workflow/skills/lite-workflow/SKILL.md) coordinates nine specialist roles as needed. You can review, select and archive a technical design before authorizing development. You decide requirement ownership, test cases, the development plan and start scope, and what to archive.
+
+[Explore the LW architecture diagrams](bundles/lite-workflow/README.md#协作架构) (in Chinese) to see the role handoffs, design review and authorization to start development.
 
 ### Install
 
-LW 0.22.0 is a local candidate. Use the commands below from the target project root after the matching installer and remote bundle ship. Check that `airules --help` lists `--project` and mentions required scripts (必需脚本). Older releases may install LW for the entire user account.
+LW 0.23.0 is experimental. Use an installer that matches the remote bundle. Check that `airules --help` lists `--project` and mentions required scripts (必需脚本), then run the commands below from the target project root. Older releases may install LW for the entire user account.
 
 ```bash
 airules install lite-workflow --project . --host codex
 airules verify lite-workflow --project . --host codex
 ```
 
-LW ships 34 skills, eight roles and one manual command by default. Use [compose-agents](capabilities/agent-orchestration/skills/compose-agents/SKILL.md) to add a project skill. Its YAML header selects roles and trigger conditions. The installed tool can preview, apply and verify changes offline for both hosts. Claude Code supports project skills, roles, the manual command and read-only inspection. Formal onboarding, approvals and independent review receipts still require a Codex desktop session.
+LW ships 35 skills, nine roles and one manual command by default. Use [compose-agents](capabilities/agent-orchestration/skills/compose-agents/SKILL.md) to add a project skill. Its YAML header selects roles and trigger conditions. The installed tool can preview, apply and verify changes offline for both hosts. Claude Code supports project skills, roles, the manual command and read-only inspection. Formal onboarding, approvals and independent review receipts still require a Codex desktop session.
 
 ### Features
 

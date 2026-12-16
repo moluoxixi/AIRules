@@ -28,8 +28,11 @@ python3 -B scripts/feature_scan.py --project "$project" --scope busyming-merchan
 lw_project() { python3 -B scripts/project.py --project "$project" "$@"; }
 lw_project resume
 lw_project resume T01
+lw_project solutions
 lw_project check
 ```
+
+需要比较架构方案、单独采用或归档技术设计、从已有方案继续开发时，读[技术方案与设计决定](solutions.md)。同一目标下的各任务共享技术方案的版次与选择，各轮开发仍单独核实开工决定。
 
 `resume` 按任务标识、标题或关键词查找。重名时先对照候选的来源、背景与目标。详情含采用版 `pinned`、当前版 `current`、目标草案、交付轮次、各仓基线和修复批次。接手时先看 `gate`。`gate.development`、`gate.testing`、`gate.deployment` 和 `gate.acceptance` 分别记录当前能核对到的实现、测试、部署与业务验收，依据不足时显示待复验或未记录。主会话按当前原件重查，`gate.status=paused` 时查看 `reason` 和 `next`，按提示补材料、修订或复审。当前核对与历史回执分开展示，`status` 保留当时记录。即使当时已交付，原件变化后仍须先复验，不能沿用当时的归档建议。换主会话只复用仍能独立核查的历史事实，当前操作须核验本人的有效决定。离线图页、旧链接和完成记录均不能批准操作。`gate.status=verified` 也只证明本次核对已完成，执行和归档仍需相应授权。
 
@@ -104,7 +107,7 @@ lw_project dispatch T01 requirements --round 1 --request req-1 --action ack --by
 
 1. 主会话收到 `effect=create` 并确认已落盘才派发。宿主支持 `task_name` 时用返回的 `taskName`。将 `marker` 作为独立一行交给执行者，提供必要依据、权限、验收、版本、剩余轮次，明确全新上下文。执行者的首条命令须单独运行 `python3 -B /实际路径/lite-workflow/scripts/role.py --project "$PWD" --request req-1 --version 版本指纹 lw-pm-review`。工作根、请求号、完整版本指纹和角色按本单替换。核对套装原件后严格按该角色执行。
 2. `created` 由主会话核对本单登记时间、原生创建事件、父子关系、隔离、角色和请求版本。同一请求号及版本不能跨任务借用。执行者最后仅返回原 `template` 对象，保留预填字段，把实际结论补入 `report`。主会话给 `receipt` 传该 `report` 对象。工具将请求、任务、阶段、角色、版本、交付轮次与原始最终答复逐一核验。
-3. 专业角色请审时，`open` 和 `proxy-open` 都要带 `--owner`、`--owner-role`。产品经理请审需求说明及随附的既有外部材料。LW 交付的原型由本轮实际交稿的设计师请审。用例由交付该稿的测试设计师请审。联调前、后分别由交付本轮实现、联调结果的开发者请审。测试发现的代码缺陷由实际测试执行者发起请修，其余请修由主会话发起。主会话把原件和 `ack` 原样传回，发起人在自己的线程单独回复该收讫 JSON。主会话可用 `--action ack --by owner` 回查。若登记中断，`inspect` 与主会话 `ack` 会核对宿主已有收讫，只补未收到者。双方都收到同一原件才会一次性返回 `advance`。
+3. 专业角色请审时，`open` 和 `proxy-open` 都要带 `--owner`、`--owner-role`。产品经理请审需求说明及随附的既有外部材料。LW 交付的原型由本轮实际交稿的设计师请审。技术方案由原交稿架构师请另一位架构师独立评审。用例由交付该稿的测试设计师请审。联调前、后分别由交付本轮实现、联调结果的开发者请审。测试发现的代码缺陷由实际测试执行者发起请修，其余请修由主会话发起。主会话把原件和 `ack` 原样传回，发起人在自己的线程单独回复该收讫 JSON。主会话可用 `--action ack --by owner` 回查。若登记中断，`inspect` 与主会话 `ack` 会核对宿主已有收讫，只补未收到者。双方都收到同一原件才会一次性返回 `advance`。
 4. 创建或等待结果不明，用 `inspect` 或 `unknown` 查原单。确有同一请求的失败创建事件且无执行者，用 `uncreated` 后再用 `proxy` 代派。原角色工具根本不可用时，可先用 `open --preview` 看版本；原角色给出包含 `request, task, stage, version, round, delegation` 的结构化原件，末项值为 `unavailable`。核真后由主会话携同原角色信息执行 `proxy-open`。缺失证据保持待审。回传收讫须使用原发起人的最终答复，内容与原单号和回执摘要一致。摘要与明细有冲突时先核对。回传中断只向 `targets` 中未收讫者补送。
 5. 完成、取消或异常后，先查原件。有效结论均按原请求收取。确已停止且无有效回执，才可用 `stopped` 关旧单。首次加载角色前就终止时，使用 `--action stopped --thread 实际子线程` 核实创建及终态，不采纳其结果。主会话直派或代派已确知未创建时，先登记 `uncreated`。仍有权限和实际进展时，用新号执行 `--action retry --previous 旧单号 --progress 进展材料相对路径` 重请一次。迟到旧单只查证。修复中断按下文接手。
 6. 换主会话后，用原项目、原任务、原阶段、原轮次和原单号查 `inspect`。工具核实旧主会话和执行链。沿用原件和已有收讫，按 `targets` 补传。原主会话发起的请求由接手主会话核收，有专业发起者时仍须取得其收讫。规则冲突或代码缺陷的失败原件可以先按原单核收，修复终态也可以先核实。这些操作不产生开工授权。采纳通过结论、派发或接手修复前仍须核实当前有效决定。执行中断、回传不明或旧链路无法核实，均不得自行创建第二份委派。
@@ -127,6 +130,7 @@ lw_project dispatch T01 requirements --round 1 --request req-1 --action ack --by
 | --- | --- |
 | `pm` 产品经理、`ui` 设计师 | 产物的 `version, detail, source, sha256`。调研或只交设计时在指定成果处停止 |
 | `requirements` 独立需求审核员 | 分别给 `state` 与 `logic` 两个结论，各含 `coverage` 逐项依据。前者逐项说明 `success, refusal, failure, cancel, duplicate, concurrency`，后者说明 `trigger, authority, write, readback, feedback, recovery`。只读或无页面也写清保持现状、禁止写入或结果送达条件 |
+| `architecture`、`architecture-review` 架构师 | 用[独立设计与评审回执](solutions.md)，技术方案、独立结论分两个全新会话，按同一方案版次登记 |
 | `plan` 开发与 `design` 用例设计师 | 只写派单授权的方案或用例草稿，项目代码与测试此时只读。各给 `version, detail, source, sha256`。缺获准原件时先补齐，不编路径或摘要。用例另给 `gaps` 和 `cases` 数组，每项含 `id, rule, precondition, steps, expected, risk`，其中 `rule` 对应验收条款，`expected` 使用[可核对字段](atlas.md#怎样记录预期和实测)，如 `申请状态：已撤回；通知次数：1` |
 | `cases` 全新测试工程师 | 只读审核用例，提交结论，不执行。退回或人工要求修改后用 `revise T01 cases --round 1 --generation 1` 再做 `design` 与 `cases`。修改方案用 `revise T01 plan --round 1 --generation 1` 后重做 `plan`。从当前轮次的 `generation.design` 或 `generation.plan` 取被退回的稿次。省略只对应首稿。重试保持原稿次，不会撤回后来的新稿 |
 | `develop` 开发 | `candidate, before, after, methods, interface, data, choices` 各填非空字符串，`files` 填数组，每项含 `source, sha256`。保留模板中已有的 `tdd` 数组。由指定人汇总各端版本、接口约定与责任范围 |
@@ -221,6 +225,7 @@ lw_project dispatch T01 develop --round 1 --request web-1 --action summarize --d
 ## ④ 分层归档
 
 ```bash
+lw_project archive R17 solution --revision 1 --preview
 lw_project archive R17 prd --revision 1 --preview
 lw_project archive R17 ui --revision 2 --preview
 lw_project archive T01 task --round 2 --preview
@@ -229,7 +234,7 @@ lw_project defer T03 --round 1 --reason "设备尚未到位" --next "恢复后�
 lw_project archive R17 requirement --revision 2 --preview
 ```
 
-- 设计仅保存选中版本。PRD、UI 和整项归档须分别先做对应的独立归档复核。开发、测试、部署和业务验收各自留证。
+- 设计仅保存选中版本。技术方案核对已采用版及其独立技术评审。PRD、UI 和整项归档须分别先做对应的独立归档复核。开发、测试、部署和业务验收各自留证。
 - 单任务只封存指定轮次。预授权 `--when-passed` 绑定已审用例、实际环境、范围和轮次，全数实测相符才生效。用例、方案或目标改变时重新确认。
 - 全部约定任务已交付并完成必验，才能复核和整项归档，单任务可不另行归档。多端交付时按本期实际联调通过并经联调后独立复审的端核对。只写入开工范围但没有适用联调观察的端仍缺联调依据。延期保留原承诺、决定依据和接续任务，按新范围重新复核及授权。恢复时先用 `reopen T03 --round 1 --preview`。重送原延期决定不会撤销恢复。需要再次延期时，请本人重新确认。仅整项归档按获准范围合并正式说明和功能。
 - 若上一期任务采用的功能由同次整项归档更新，历史核查按原任务和交付轮次定位正式版本，逐项核对归档复核、回执、实际合并的变更和功能修订。原采用版保留。其他来源造成的同环境同角色版本变化仍须重新核对。

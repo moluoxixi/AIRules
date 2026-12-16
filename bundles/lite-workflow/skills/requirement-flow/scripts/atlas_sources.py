@@ -31,7 +31,7 @@ RELATIONS = {
     "id", "source", "kind", "target", "targets", "task", "tasks", "case", "round", "version", "revision",
     "feature", "features", "requirements", "clauses", "evidence", "refs", "versions", "design", "product",
     "implementations", "steps", "changes", "scope", "results", "contexts", "rounds", "drafts", "proof",
-    "reviews", "prd", "ui", "origin", "dependencies", "records", "files", "checks", "milestones",
+    "reviews", "solutions", "prd", "ui", "origin", "dependencies", "records", "files", "checks", "milestones",
 }
 
 
@@ -793,6 +793,12 @@ class Selection:
                 return self.lookup(ref, project=project, card=card)
 
         if isinstance(value, dict):
+            if not projected and field == "solutions" and isinstance(value.get("reviews"), list):
+                # The separate review is derived from the first report's source.
+                reviews = value["reviews"]
+                author = reviews[0].get("report") if reviews and isinstance(reviews[0], dict) else None
+                if not isinstance(author, dict) or not allowed(author.get("source")):
+                    return {"revision": value.get("revision")}
             ref = value.get("source")
             plain = False
             if projected and isinstance(ref, dict):
@@ -829,6 +835,13 @@ class Selection:
                         if key in ("title", "detail", "gap", "conflict") and item:
                             clean[key] = OUTSIDE
                         continue
+                if not projected and (
+                        (field == "receipts" and value.get("action") in ("solution", "archive-solution")
+                         and key == "result") or
+                        (value.get("stage") in ("architecture", "architecture-review")
+                         and key in ("pendingReport", "answer"))):
+                    # Decisions and in-flight copies have no independent source pin.
+                    continue
                 if project is not None and field == "tasks" and key == "batches" and not projected:
                     item = self.visible_batches(value, project)
                 if projected and key == "file" and isinstance(item, str) and item in self.files:

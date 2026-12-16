@@ -527,6 +527,16 @@ class Facts:
                 if clause["title"] in unresolved:
                     clause["unresolvedRule"] = True
 
+    def solution_info(self, item, solution):
+        # Only the selected, pinned design can supply option text or the review of those options.
+        from lifecycle import solutions
+        value = solutions()["describe"](item, solution)
+        ref = self.link(value)
+        header = dict(revision=value["revision"], status=value["status"], current=value["current"], source=ref)
+        if not ref or ref.get("note"):
+            return header
+        return {**{k: v for k, v in value.items() if k not in ("source", "sha256")}, **header}
+
     def requirement(self, row, *, model=False, independent=False):
         versions, drafts = records(row.get("versions")), records(row.get("drafts")) if model else []
         history = [self.version(v) for v in versions]
@@ -556,6 +566,9 @@ class Facts:
             result["document"] = self.original(target["prd"])
         if drafts:
             result["target"] = target_version(row)
+            if row.get("solutions"):
+                result["solutions"] = [self.solution_info(row, sol) for sol in row["solutions"]
+                                       if sol["target"] in targets]
             result["targetRevision"] = target["revision"]
             result["acceptanceScope"] = target.get("acceptanceScope", {})
             changes = [c for c in target["changes"] if not released or c["id"] in history[-1]["changedFeatures"]]
@@ -601,7 +614,7 @@ class Facts:
         validate(model)
         self.model = model
         self.threads = Counter(r["receipt"]["thread"] for row in model["requirements"] + model["tasks"]
-                               for group in ("drafts", "rounds") for d in row.get(group, []) for r in d["reviews"])
+                               for group in ("drafts", "solutions", "rounds") for d in row.get(group, []) for r in d["reviews"])
         coverage = defaultdict(lambda: defaultdict(list))
         self.deliveries = defaultdict(dict)
         self.reviewed, self.supported = set(), set()
@@ -735,6 +748,9 @@ class Facts:
                     or rd["context"] != len(task["contexts"]) or not set(rd["scope"]) <= set(goal["scope"])
                     or rd.get("acceptanceScope", goal["acceptanceScope"]) != goal["acceptanceScope"]):
                 return False
+            if "solution" in rd and not any(s["revision"] == rd["solution"] and s.get("choice")
+                                                  for s in goal.get("solutions", [])):
+                return False
             release = None if goal["draft"] else goal["id"]
             if rd["adopted"] != adopted(self.model, task, released_requirement=release, released_round=rd):
                 return False
@@ -818,6 +834,8 @@ class Facts:
                                                    "data", "choices"), refs=refs, checks=checks,
                       reviews=[dict(stage=r["stage"], role=r["role"], at=r["recordedAt"],
                                     thread=r["receipt"]["thread"]) for r in rd["reviews"]])
+        if "solution" in rd:
+            result["solution"] = rd["solution"]
         code_bound = bool(refs and all(x.get("sha256") for x in code["files"])
                           and all(ref and not ref.get("note") for ref in refs))
         for m in test["report"].get("milestones", []) if test else []:
@@ -1240,6 +1258,14 @@ def brief(data):
             lines.append(f'{req["id"]} · {"草案" if req["draft"] else "正式版"} {req["version"]}　'
                          f'状态机{reviews[req["state"]]}，前后端逻辑闭环{reviews[req["logic"]]}'
                          + (" · " + progress[req["id"]] if index < len(data["requirements"]) else ""))
+        for solution in req.get("solutions", []):
+            if solution["current"]:
+                selected = next((o for o in solution.get("options", []) if o["id"] == solution["choice"]), None)
+                note = solution["source"].get("note", "")
+                if selected:
+                    label = "采用" if solution["status"] in ("已采用", "已归档") else "推荐"
+                    note = f'{label} {selected["title"]}，重评条件为{solution["reconsider"]}'
+                lines.append(f'{req["id"]} · 技术方案第 {solution["revision"]} 版 · {solution["status"]} · {note}')
         if index < len(data["requirements"]) and req["clauses"] and not req.get("legacy"):
             lines.append(f'{req["id"]} · 需求共 {len(req["clauses"])} 条'
                          + (f'，明确关联本功能 {linked[req["id"]]} 条' if focus else ""))

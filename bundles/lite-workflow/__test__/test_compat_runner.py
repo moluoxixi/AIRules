@@ -458,7 +458,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
         with mock.patch.object(self.runner, "stage") as stage:
             self.runner.run_profile()
         calls = {call.args[0]: call for call in stage.call_args_list}
-        self.assertEqual(len(matrix.PYTHON_SUITES), 15)
+        self.assertEqual(len(matrix.PYTHON_SUITES), 16)
         counts = dict(matrix.PYTHON_SUITES)
         self.assertEqual(counts["test_lifecycle.py"] + counts["test_archive.py"], 120)
         self.assertEqual(len(calls), len(matrix.PYTHON_SUITES) + 6)
@@ -466,7 +466,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
         self.assertEqual(vitest.args[2], 180)
         files = [p.name for p in matrix.ORIGINAL.glob("*.test.*") if p.is_file()]
         self.assertCountEqual(matrix.VITEST_FILES, files)
-        self.assertEqual(vitest.kwargs, {"kind": "vitest", "minimum": 338, "minimum_files": len(files)})
+        self.assertEqual(vitest.kwargs, {"kind": "vitest", "minimum": 339, "minimum_files": len(files)})
         self.assertEqual([Path(name).name for name in vitest.args[1][-len(files):]], matrix.VITEST_FILES)
         declared_total = 0
         for name, call in calls.items():
@@ -478,7 +478,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
                                if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"))
                 declared_total += declared
                 self.assertEqual(call.kwargs["minimum"], declared)
-        self.assertEqual(declared_total, 750)
+        self.assertEqual(declared_total, 762)
 
     def test_windows_groups_partition_every_file_and_keep_every_deadline(self):
         self.runner.args.python_only = False
@@ -515,7 +515,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
         with mock.patch.object(self.runner, "stage") as stage:
             self.runner.run_profile()
         self.assertEqual([(c.args[0], c.kwargs["minimum"], c.args[2]) for c in stage.call_args_list],
-                         [("test_reader_compat", 8, 60), ("browser_compat", 7, 90), ("browser_atlas", 32, 90)])
+                         [("test_reader_compat", 8, 60), ("browser_compat", 7, 90), ("browser_atlas", 33, 90)])
 
     def test_existing_suite_deadlines_match_each_platform_wrapper(self):
         for os_name, reader_timeout in (("nt", 90), ("posix", 60)):

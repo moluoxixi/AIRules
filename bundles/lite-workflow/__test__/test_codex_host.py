@@ -484,6 +484,7 @@ class TestDesktop(unittest.TestCase):
             "requirement": "目标1 任务T1、T2", "defer": "暂停执行、手机", "reopen": "撤销订单",
             "fact": "业务功能 第1版 停止执行 foo.py 第2行", "minor": "撤回改为撤销",
             "budget": "上限3轮",
+            "solution": "技术方案1 选项B 不开工", "archive-solution": "技术方案1 选项B 不开工",
         }
         self.assertEqual(set(hints) | {"cases", "start"}, set(LIFE["LABELS"]))
         lines = approvals()
@@ -555,7 +556,8 @@ class TestDesktop(unittest.TestCase):
 
     def test_archived_decisions_are_exact_historical_lookups_only(self):
         sentence = run_path(str(SCRIPTS / "lifecycle.py"))["sentence"]
-        lines = approvals(environment="隔离")
+        design = sentence("solution", "R1", "申请", "1", 0, {}, "技术方案1 选项B 不开工")[0]
+        lines = [*approvals(environment="隔离"), design]
         archive = sentence("requirement", "R1", "申请", "1", 0, {}, "目标1 任务T1")[0]
         self.threads["old"] = {**self.root, "id": "old", "sessionId": "old-session"}
         self.history["old"] = [decision("交付进度？", "m3"), decision(archive, "m2"),
@@ -581,6 +583,7 @@ class TestDesktop(unittest.TestCase):
                 with patch.dict(self.threads["old"], {key: value}), self.assertRaises(ValueError):
                     host.require_decision(self.project, line, previous=ref, archived=True)
         for other in (CONFIRM, "确认调整修复上限 申请 T1 上限1轮 [abcdef1234567890]",
+                      "确认归档技术方案 申请 R1 技术方案1 选项B 不开工 [abcdef1234567890]",
                       "确认归档任务 申请 T1 第1轮 目标1 隔离 PC [abcdef1234567890]"):
             with self.subTest(other=other), self.assertRaises(ValueError):
                 self.rows = [decision(other)]

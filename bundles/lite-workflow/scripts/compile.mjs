@@ -1,4 +1,4 @@
-// Preview the installer output. The eight templates are never build targets.
+// Preview the installer output. The role templates are never build targets.
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -223,7 +223,7 @@ export function build(profileName) {
   const required = install.distribution.required_skill_files
   const sorted = values => JSON.stringify([...values].sort())
   ensure(sorted(install.project.agents) === sorted(roles)
-    && sorted(list(plain(bundle, 'agents'))) === sorted(roles.map(r => `${r}.toml`)), '八个岗位必须与分发清单一致')
+    && sorted(list(plain(bundle, 'agents'))) === sorted(roles.map(r => `${r}.toml`)), '岗位必须与分发清单一致')
   for (const key of local) {
     const doc = documentAt(plain(bundle, `skills/${name(key)}`), key)
     ensure(!doc.rules, `${doc.file} 流程入口不能加入岗位编排`)

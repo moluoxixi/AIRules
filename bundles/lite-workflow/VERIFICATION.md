@@ -2,7 +2,19 @@
 
 日常测试和安装不需要历史附件。可复用的测试与样例在 [__test__/](__test__/) 中，日志、截图、对话和附件包留在仓库外。
 
-## 0.22.0 项目内编排 · 2026 年 12 月 15 日
+## 0.23.0 方案设计与独立评审 · 2026 年 12 月 16 日
+
+本地验证使用 Linux、Node.js 22、Python 3.12、Playwright 和无界面 Chromium。安装检查在临时项目中进行。下列结果不证明真实 Codex、Claude Code 或 Orca 成员会按预期协作，仍需在有相应授权和原生回执的宿主中验收。
+
+| 范围 | 观察结果 |
+| --- | --- |
+| 工作流 | [11 个方案场景](__test__/test_solutions.py)通过。可只建需求或使用独立任务。作者自审、原件变动、版次或基线不符会被拦住。覆盖在途查询、终止交接、退回重审、单独采用及归档、接续开发。旧版已派出的工作按原版核收，未派出的旧授权不能直接开工。宿主事件和用户决定使用测试替身 |
+| 只读资料 | 业务地图和手册可查方案版本、候选、反例、取舍与重评条件。核对了隐藏未选材料、原件变化时失去交付依据、手机宽度显示、搜索及跳转。两个浏览器套件共 40 项通过 |
+| 生成和安装 | 默认 9 个专业岗位、35 个 Skill，其中有 24 个 Skill 提供 52 条触发条件。7 种配置完成预览、生成、检查和双端临时安装验证，共核对 126 份岗位文件。4 种配置切换通过。使用本地 Git 源和固定版本镜像 |
+| Orca | 用模拟的本地成员名单和临时目录，运行 [Orca 附录](ORCA.md)中的计划和核验脚本。负责人及 9 个岗位文件均匹配，架构师有 4 条触发条件。未启动真实 Bot 或发送消息 |
+| 回归 | 仓库 56 个测试文件共 1,020 项通过，1 项 macOS 路径检查在 Linux 上跳过。类型检查、变更脚本 ESLint 和打包安装验证通过 |
+
+## 0.22.0 项目内编排 · 2026 年 12 月 15 日（历史基线）
 
 本机候选在临时项目验收。安装器从隔离的本地 Git 分发源和两个固定版本的上游镜像取材。未向远程写入，未发布 npm 包，未修改真实项目或用户级安装。
 
@@ -17,13 +29,22 @@
 
 ## 复跑当前版本
 
-在已安装开发依赖的 AIRules 根目录执行以下命令。最后一条命令会在临时项目验证双端安装、岗位内容、第三方文件和卸载。它从锁定的 Git 版本读取源文件，离线镜像和其他配置见[维护指南](authoring/README.md#验证与项目试用)。
+在已安装开发依赖的 AIRules 根目录执行。测试子进程要使用临时用户目录。清除继承的 `CODEX_HOME`，避免安装用例写到当前宿主，文件模式用例按 `umask 0022` 验证。双端安装脚本在临时项目验证岗位内容、第三方文件和卸载。它从锁定的 Git 版本读取源文件，离线镜像和其他配置见[维护指南](authoring/README.md#验证与项目试用)。
 
 ```bash
-pnpm build
-node bundles/lite-workflow/scripts/compile.mjs --check
-node node_modules/vitest/vitest.mjs run --maxWorkers=3 --no-cache
-node --import tsx bundles/lite-workflow/__test__/verify_skill_install.mjs
+(
+  set -e
+  unset CODEX_HOME
+  umask 0022
+  pnpm typecheck
+  pnpm verify:packed-airules
+  node bundles/lite-workflow/scripts/compile.mjs --check
+  HOME="$(mktemp -d)" node node_modules/vitest/vitest.mjs run --maxWorkers=2 --no-cache
+  node --import tsx bundles/lite-workflow/__test__/verify_skill_install.mjs
+)
+
+# 已安装 Playwright 和 Chromium 时运行。使用系统 Chromium 可指定 RF_COMPAT_CHROMIUM。
+(cd bundles/lite-workflow/__test__ && python3 -B -m unittest test_solutions test_compat_runner browser_atlas browser_compat)
 ```
 
 ## 按需复核历史资料

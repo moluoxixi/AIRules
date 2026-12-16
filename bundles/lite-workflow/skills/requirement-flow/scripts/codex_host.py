@@ -35,13 +35,16 @@ OBJECT = rf"(?:{LABEL}|{SHORT_ID})"
 SCOPE = rf"{LABEL}(?:、{LABEL})*"
 ASSIGNMENT = rf"(?:独立任务|(?:新建|补充){LABEL} (?:[\w-][\w.-]*|{SHORT_ID}) 正式版[0-9]+)"
 APPROVAL = rf"目标[0-9]+ 版{LABEL} {LABEL} {SCOPE}"
+SOLUTION = rf"技术方案[1-9][0-9]* 选项{LABEL}"
+START = rf"(?:{SOLUTION} )?{APPROVAL}"
 START_SUFFIX = " 含范围内修复与复验"
 CONNECT_SUFFIX = " 并仅在该根 .codex/config.toml 补 agents.max_depth = 2"
 ROUND_ACTIONS = {"采用用例", "按方案开工", "归档任务", "延期任务", "恢复延期任务", "按现有规则局部改字并自检"}
 HINTS = {
     "登记任务": ASSIGNMENT, "补充关联": ASSIGNMENT, "新建需求": rf"待审草案 {LABEL}",
     "保存项目全景新版结构": r"当前项目修订[0-9]+",
-    "采用用例": APPROVAL, "按方案开工": APPROVAL + START_SUFFIX,
+    "采用用例": APPROVAL, "按方案开工": START + START_SUFFIX,
+    "采用技术方案": SOLUTION + " 不开工", "归档技术方案": SOLUTION + " 不开工",
     "归档任务": rf"(?:局部改字|(?:按本轮已审用例全部实测通过后 )?目标[0-9]+ {LABEL} {SCOPE})",
     "归档整项需求": rf"目标[0-9]+ 任务{SCOPE}",
     "归档需求说明": rf"目标[0-9]+ 设计{LABEL}", "归档原型": rf"目标[0-9]+ 设计{LABEL}",
@@ -330,9 +333,9 @@ def _decision(line, reason):
     if len(hint) == 290:
         if action == "按方案开工":
             scope, sep, suffix = hint.rpartition(" ")
-            if START_SUFFIX.startswith(sep + suffix) and re.fullmatch(APPROVAL, scope):
+            if START_SUFFIX.startswith(sep + suffix) and re.fullmatch(START, scope):
                 hint = scope
-            pattern = APPROVAL
+            pattern = START
         if "、" in pattern and hint.endswith("、"):
             hint = hint[:-1]
     require(len(hint) <= 290 and re.fullmatch(pattern, hint), reason)
@@ -422,7 +425,7 @@ def require_decision(project, sentence, *, previous=None, history=False, archive
         current = identity = _main(call, project)
         if archived:
             # Historical attribution only. Never use this branch to locate a new grant.
-            require(not history and sentence.startswith(("确认归档整项需求 ", "确认采用用例 ", "确认按方案开工 "))
+            require(not history and sentence.startswith(("确认归档整项需求 ", "确认采用用例 ", "确认按方案开工 ", "确认采用技术方案 "))
                     and isinstance(previous, dict) and set(previous) == {"thread", "turn", "item", "sha256"},
                     "只能按原回执回查已正式收录的历史决定")
             identity = _root(call, project, previous["thread"])["id"]

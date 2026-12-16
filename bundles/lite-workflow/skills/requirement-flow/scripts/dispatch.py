@@ -7,8 +7,8 @@ from copy import deepcopy
 import re
 
 
-REVIEWS = ("requirements", "cases", "pre", "post", "archive-prd", "archive-ui", "archive-requirement")
-ROLES = ("lw-pm", "lw-pm-review", "lw-ui", "lw-developer", "lw-code-reviewer",
+REVIEWS = ("requirements", "cases", "pre", "post", "archive-prd", "archive-ui", "archive-requirement", "architecture-review")
+ROLES = ("lw-pm", "lw-pm-review", "lw-ui", "lw-architect", "lw-developer", "lw-code-reviewer",
          "lw-test-designer", "lw-tester", "lw-bugfix")
 
 
@@ -69,7 +69,7 @@ def transition(records, *, task, stage, version, round_no, request, action, data
         if action == "open":
             strings(data, "owner", "main", "role", "via")
             require(data["via"] in ("direct", "proxy") and data["role"] in ROLES, "委派角色或路径无效")
-            if stage in ("requirements", "cases", "pre", "post"):
+            if stage in ("requirements", "architecture-review", "cases", "pre", "post"):
                 require(data["owner"] != data["main"], "本阶段须由实际专业发起人请审")
             if data["via"] == "proxy":
                 require(data["owner"] != data["main"] and data.get("restriction", {}).get("thread") == data["owner"],
@@ -104,7 +104,7 @@ def transition(records, *, task, stage, version, round_no, request, action, data
                 require(old.get("terminal") and old.get("executor") and old.get("written"),
                         "分端接手须先核实终态和已写范围")
             elif not no_start:
-                require(stage in REVIEWS, "本阶段不允许重复派发")
+                require(stage in REVIEWS or stage == "architecture", "本阶段不允许重复派发")
             if "next" in old:
                 row = records[old["next"]]
                 return result()

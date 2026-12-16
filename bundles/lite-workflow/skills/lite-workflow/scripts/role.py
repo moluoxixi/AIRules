@@ -7,7 +7,7 @@ import re
 import sys
 
 
-ROLES = ("lw-pm", "lw-pm-review", "lw-ui", "lw-developer", "lw-code-reviewer",
+ROLES = ("lw-pm", "lw-pm-review", "lw-ui", "lw-architect", "lw-developer", "lw-code-reviewer",
          "lw-test-designer", "lw-tester", "lw-bugfix")
 ENTRY_ASSETS = ("SKILL.md", "scripts/role.py", "references/recovery.md")
 

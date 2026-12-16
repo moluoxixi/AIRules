@@ -26,10 +26,10 @@ afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true })
 })
 
-it('ships exactly eight up-to-date roles, with only short conditions and resolvable skill names injected', () => {
+it('ships exactly nine up-to-date roles, with only short conditions and resolvable skill names injected', () => {
   const plan = build('default')
   sync(plan, false)
-  expect(roles).toHaveLength(8)
+  expect(roles).toHaveLength(9)
   expect(fs.existsSync(path.join(root, 'authoring/agents'))).toBe(false)
   const manifest = parse(plan.outputs.get('role.yaml'))
   const local = manifest.installation.role_vendor.projections.find(p => p.kind === 'skills').skills
@@ -155,7 +155,9 @@ it('compiles shared source headers only for selected namespaces and leaves their
   const reviewer = at('agents/lw-code-reviewer.toml')
   const before = read(pm)
   expect(read(reviewer)).not.toContain('review-architecture')
-  expect(run('--preview').stdout).toContain('受托做架构专项审核时，使用 `review-architecture`。')
+  const preview = run('--preview').stdout
+  expect(preview).toContain('评估既有架构、模块耦合或重构边界时，使用 `review-architecture`。')
+  expect(preview).toContain('检查实现是否符合既定模块边界时，使用 `review-architecture`。')
   expect(read(pm)).not.toContain('new-guide')
   fs.writeFileSync(file, sample)
   expect(run('--check').status).toBe(1)
@@ -218,7 +220,7 @@ it('keeps industry and personal examples opt-in, even for skills shared across m
   expect(agent(team, 'lw-pm-review')).toContain('`operator-guide`')
   expect(agent(team, 'lw-pm-review')).not.toContain('`rule-audit`')
   expect(agent(team, 'lw-ui')).toContain('`interaction-copy`')
-  for (const role of ['lw-developer', 'lw-code-reviewer', 'lw-tester', 'lw-bugfix'])
+  for (const role of ['lw-architect', 'lw-developer', 'lw-code-reviewer', 'lw-tester', 'lw-bugfix'])
     expect(agent(team, role)).toBe(agent(standard, role))
   for (const [key, bytes] of team.outputs) {
     if (key.endsWith('SKILL.md') || key.endsWith('.toml') || key === 'role.yaml')
@@ -228,6 +230,8 @@ it('keeps industry and personal examples opt-in, even for skills shared across m
 
 it('binds every professional scenario to an installed method while keeping its examples out of role text', () => {
   const cases = JSON.parse(read(path.join(root, '__test__/scenarios/expertise.json')))
+  const architecture = JSON.parse(read(path.join(root, '__test__/scenarios/architecture.json')))
+  cases.push(architecture.skill)
   const plans = new Map()
   for (const item of cases) {
     if (!plans.has(item.profile))
@@ -245,6 +249,7 @@ it('binds every professional scenario to an installed method while keeping its e
   }
   expect(new Set(cases.map(c => c.skill)).size).toBe(cases.length)
   const assignments = JSON.parse(read(path.join(root, '__test__/scenarios/expertise-roles.json')))
+  assignments.push(architecture.role)
   expect(assignments.map(c => c.agent).sort()).toEqual(roles)
   for (const { agent: role, profile, expected } of assignments) {
     const lines = [...agent(plans.get(profile), role).matchAll(routePattern)].map(match => match[2])
@@ -390,9 +395,14 @@ it('keeps the human decisions and the integration defect handoff in the distribu
   for (const step of ['人工①', '人工②', '人工③', '人工④'])
     expect(workflow).toContain(step)
   expect(workflow).toContain('只有开发实现和缺陷修复派单')
-  expect(workflow).toContain('涉及源码')
+  expect(workflow).toContain('要改动源码')
+  expect(workflow).toContain('均不授权开工')
+  expect(agent(standard, 'lw-architect')).toContain('拒绝自审')
   expect(agent(standard, 'lw-bugfix')).toContain('代码审核、联调或测试')
   expect(agent(standard, 'lw-developer')).toContain('仅可写获准的方案草稿')
+  expect(agent(standard, 'lw-developer')).toContain('细化实施计划或准备跨端联调时')
+  expect(agent(standard, 'lw-code-reviewer')).toContain('检查实现是否符合既定模块边界时')
+  expect(agent(standard, 'lw-code-reviewer')).not.toContain('独立评审架构取舍时')
   expect(agent(standard, 'lw-pm')).toContain('不附请审、代派或内部交接')
   expect(agent(standard, 'lw-tester')).toContain('不同的全新独立会话')
   expect(read(path.join(root, 'skills/lite-workflow/references/recovery.md'))).toContain('代码审核或联调发现的问题由主会话')

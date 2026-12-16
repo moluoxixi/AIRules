@@ -80,7 +80,7 @@ async function main() {
     const receipt = JSON.parse(read(path.join(project, '.airules/lite-workflow.json')))
     for (const [file, hash] of Object.entries(receipt.files))
       assert.equal(digest(path.join(project, file)), hash, file)
-    assert.equal(receipt.assets.agents.length, 8)
+    assert.equal(receipt.assets.agents.length, 9)
     for (const actor of receipt.assets.agents) {
       assert.equal(read(path.join(project, '.codex/agents', `${actor}.toml`)), plan.outputs.get(`agents/${actor}.toml`))
       const expected = toml(read(path.join(project, '.codex/agents', `${actor}.toml`))).developer_instructions.trim()

@@ -46,7 +46,8 @@ def workflow():
 STAGES = {"requirements": "独立需求审核", "archive-prd": "需求说明归档复核", "archive-ui": "原型归档复核",
           "archive-requirement": "整项需求归档复核", "plan": "方案", "design": "用例设计", "cases": "用例审核",
           "develop": "开发", "pre": "代码审核", "integration": "联调", "post": "联调后审核", "test": "测试",
-          "fix": "缺陷修复", "pm": "需求整理", "ui": "设计"}
+          "fix": "缺陷修复", "pm": "需求整理", "ui": "设计",
+          "architecture": "技术方案设计", "architecture-review": "独立技术方案评审"}
 STATUS = {"pending": "待准备", "active": "进行中", "blocked": "暂停执行", "delivered": "已交付",
           "archived": "本轮已归档", "deferred": "已延期"}
 
@@ -62,7 +63,7 @@ def materials(item, key):
                 yield draft[name], ref + "-" + name
         for change in draft["changes"]:
             yield change, ref + "-" + change["id"]
-    for rd in item.get("rounds", []):
+    for rd in (*item.get("solutions", []), *item.get("rounds", [])):
         for review in rd["reviews"]:
             report = review["report"]
             sources = [report] if "source" in report else []
@@ -100,6 +101,9 @@ def reviews(rows):
                            ("methods", "关键方法"), ("interface", "接口"), ("data", "数据"), ("rootCause", "根因")):
             if isinstance(report.get(key), str):
                 body.append("<p>" + label + " · " + escape(report[key]) + "</p>")
+        if row["stage"] == "architecture-review":
+            body.append("<p>反例 · " + escape(report["counterexample"]) + "</p><p>验证与复审 · "
+                        + escape(report["verification"]) + "</p>")
         for milestone in report.get("milestones", []):
             label = "部署" if milestone["kind"] == "deployment" else "业务验收"
             body.append("<p>" + label + " · " + escape(milestone["environment"]) + " · "
@@ -108,6 +112,27 @@ def reviews(rows):
             body.append("<p>" + " · ".join(escape(str(o.get(k, ""))) for k in
                         ("case", "scope", "environment", "input", "expected", "actual", "verdict", "mode")) + "</p>")
         parts.append(details(STAGES[row["stage"]] + " · " + row["request"], body))
+    return "".join(parts)
+
+
+def solution_card(item, key, sol):
+    value = workflow()["solutions"]()["describe"](item, sol)
+    n = sol["revision"]
+    label = value["status"] + ("" if value["current"] else " · 历史版本")
+    parts = [f'<section class="entry" id="{escape(key)}@solution-{n}"><h4>技术方案 {n} · {label}</h4>',
+             '<p>' + escape(value["version"] + " · " + value["detail"]) + '</p>',
+             '<p>适用基线 · ' + escape("、".join(value["baseline"])) + '</p>']
+    for option in value["options"]:
+        chosen = option["id"] == value["choice"]
+        note = ("已选" if sol.get("approval") else "推荐") if chosen else "备选"
+        lines = ["<p>" + title + " · " + escape(option[field]) + "</p>" for title, field in
+                 (("收益", "benefit"), ("代价", "cost"), ("风险", "risk"), ("取舍", "reason"))]
+        parts.append(details(note + " " + option["id"] + " · " + option["title"], lines))
+    for assumption in value["assumptions"]:
+        parts.append("<p>前提 · " + escape(assumption) + "</p>")
+    parts.append("<p>重评条件 · " + escape(value["reconsider"]) + "</p><p>验证办法 · "
+                 + escape(value["verification"]) + "</p>")
+    parts.append("<p>技术方案的采用或归档不授权开发。</p>" + reviews(sol["reviews"]) + "</section>")
     return "".join(parts)
 
 
@@ -137,6 +162,8 @@ def lifecycle(item, key, model, offline_notice, legacy, task_summary):
             parts.append(related("沿用原任务", [jump("task-" + ref["task"], ref["task"])]))
         if not item["versions"]:
             parts.append('<p class="muted">尚无正式版本。</p>')
+    for solution in reversed(item.get("solutions", [])):
+        parts.append(solution_card(item, key, solution))
     for draft in reversed(item.get("drafts", [])):
         number = draft["revision"]
         entry = key + "@draft-" + str(number)
@@ -157,6 +184,10 @@ def lifecycle(item, key, model, offline_notice, legacy, task_summary):
                  '<p>基线 · ' + escape("、".join(rd["baseline"])) + '</p>',
                  related("依赖", [jump("task-" + dep, dep) for dep in rd["dependencies"]]),
                  reviews(rd["reviews"])]
+        if "solution" in rd:
+            scope = "task-" if rd["object"] == item["id"] else "requirement-"
+            lines.append(jump(scope + rd["object"] + "@solution-" + str(rd["solution"]),
+                              "依据技术方案 " + str(rd["solution"])))
         if rd.get("delivery"):
             lines.append('<p>交付版本 · ' + escape(rd["delivery"]["candidate"]) + '</p>')
         parts.append(details(title, lines))

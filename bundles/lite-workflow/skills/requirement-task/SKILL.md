@@ -16,6 +16,7 @@ python3 -B ../requirement-flow/scripts/project.py --project "$project" open --ti
 ```
 
 - **接手**。先用标识或标题查找。重名时对照来源和范围。核对 `pinned` 与 `current`、每轮方案、证据、差异、缺口、已用修复轮次和下一步。`status` 汇总历史记录，`gate` 表示当前重查结果。执行前由主会话再次核对当期条件，遇到暂停时先解决列出的问题。旧卡仍从 `.requirements/active/` 或 `.requirements/archive/` 查阅。
+- **接续方案**。只查原选项、理由、适用基线与重评条件，用同级 `requirement-flow/scripts/project.py --project "$project" solutions R17`。已有任务可在 resume 的 `solutions` 查同一份历史。开发前按[方案接续](../requirement-flow/references/solutions.md)核对资料并另核开工决定。
 - **登记**。向本人说明新开需求、补充现有需求或独立任务的差别。预览返回的 `candidates` 用于消歧，`decisions` 给出确认句。新建需求连同首项任务使用 `--new-requirement "名称"`，只建需求卡用 `register`。已有需求用 `--requirement 标识@正式修订`，尚无正式版用 `@0`。省略两者代表独立任务，仍须本人明确选择。只有主会话收到本人完整确认句并核实后，才可按原参数移除 `--preview` 写入。
 - **继续**。登记只保存归属。用 `link` 记录采用版和各仓基线，用 `result` 留下工作说明与缺口。独立任务扩围须先查归属，确认后用原任务 `link`，需求侧保留旧成果和归档引用。已恢复或换基线后，重送旧决定只查原回执。确有新的本人决定才再变更。按[项目全景图](../requirement-flow/references/project.md)办理草案、独立审核、用例及方案确认、分层归档。
 - **暂停与恢复**。规则冲突影响同一目标的所有任务。先补正目标、重新独立审核，沿前置任务逐层核实当前交付。新用例稿由实际设计师请全新测试工程师复审，方案交稿先后不改变要求。在途修复先查原单，换轮时保留未决缺陷和相应复验。若同端有多个任务，草案中的功能变更写明所属 `task`，延期部分继续跟踪。

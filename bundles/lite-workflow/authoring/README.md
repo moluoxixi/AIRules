@@ -1,4 +1,4 @@
-# 给八个岗位增加专业能力
+# 给九个岗位增加专业能力
 
 日常使用只需说清要做什么、给谁用、做到哪一步。比如“总部改了提前预约时限，门店可以单独设，旧预约继续沿用原值。请算出各店应该显示什么”。产品经理会根据任务选择适用方法。只让它写店员操作说明时，就按指定读者交稿。用户不用选择业务型、平台型、To B 或 To C，也无需记住 Skill 名。
 
@@ -33,7 +33,7 @@ node .airules/lite-workflow.runtime/compose.mjs --check
 | [profiles/](profiles/) | 项目选择的行业与各岗位使用的个人方法 |
 | [共享能力](../../../capabilities/workflow-tools/skills/) | 仓库自研的共享 Skill 在原件里写可选的 `x-lw`。例见[架构审核](../../../capabilities/workflow-tools/skills/review-architecture/SKILL.md) |
 | [external/](external/) | 仅第三方的 `grilling`、`tdd` 和 `codebase-design` 用同名目录下的 `lw.yaml`，保留固定上游原件 |
-| [../agents/](../agents/) | 八个岗位的唯一原件。只维护职责、权限、停止和交接。新增能力通常无需改岗位 |
+| [../agents/](../agents/) | 九个岗位的唯一原件。只维护职责、权限、停止和交接。新增能力通常无需改岗位 |
 | [../scripts/compose.mjs](../scripts/compose.mjs) | LW 必需脚本。安装时检查选定的技能和外部绑定，安装后从项目内调用 |
 | [distribution.yaml](distribution.yaml) | 固定依赖、已选择的共享能力、流程入口和分发版本 |
 | [schemas/](schemas/) | [触发字段](schemas/triggers.schema.json)与[配置](schemas/profile.schema.json)的校验标准 |

@@ -1,0 +1,616 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Lite Workflow 0.23.0 协作架构</title>
+<style>
+:root {
+  --background: #fff;
+  --foreground: #1a1c1f;
+  --viz-series-1: #339cff;
+  --viz-series-2: #f3883b;
+  --viz-series-3: #5dc977;
+  --font-size-base: 1rem;
+  background: var(--background);
+  color: var(--foreground);
+}
+@media (prefers-color-scheme:dark) {
+  :root {
+    --background: #181818;
+    --foreground: #fff;
+    --viz-series-1: #83c3ff;
+    --viz-series-2: #f59a56;
+    --viz-series-3: #74d58b;
+  }
+}
+* {box-sizing:border-box}
+body {margin:0 auto;padding:clamp(12px,3vw,32px);max-width:864px;font:1rem/1.625 system-ui,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+h1,h3 {margin:0}
+.nav {display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.nav-link {
+  appearance:none;
+  border:0;
+  min-height:38px;
+  padding:0 13px;
+  background:transparent;
+  color:var(--sub);
+  font:inherit;
+  font-size:.875rem;
+  border-radius:100px;
+  cursor:pointer;
+}
+.nav-link:hover {background:var(--side)}
+.nav-link[aria-selected="true"] {background:color-mix(in srgb,var(--ink) 10%,var(--paper));color:var(--ink)}
+@media (pointer:coarse) {.nav-link {min-height:44px}}
+@media (max-width:360px) {
+  body {padding-inline:8px}
+  .nav-link {padding:0 9px}
+}
+#lw-design-map {
+  --paper: var(--background);
+  --ink: var(--foreground);
+  --sub: color-mix(in srgb, var(--foreground) 72%, var(--background));
+  --rule: color-mix(in srgb, var(--foreground) 20%, var(--background));
+  --edge: color-mix(in srgb, var(--foreground) 45%, var(--background));
+  --side: color-mix(in srgb, var(--foreground) 6%, var(--background));
+  --blueprint: var(--viz-series-1);
+  --engineering: var(--viz-series-2);
+  --testing: var(--viz-series-3);
+  --tone: var(--blueprint);
+  container-type: inline-size;
+  color: var(--ink);
+  font-size: var(--font-size-base);
+}
+#lw-design-map .lw-header {display:flex;align-items:center;gap:10px 22px;flex-wrap:wrap;padding:2px 0 15px;justify-content:space-between}
+#lw-design-map .lw-brand {display:flex;gap:9px;align-items:baseline;flex-wrap:wrap}
+#lw-design-map .lw-brand h1 {font-size:1.09em;font-weight:600;letter-spacing:-.018em;line-height:1.4}
+#lw-design-map .lw-version {font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums}
+#lw-design-map .lw-view {position:relative;isolation:isolate;padding:10px 0 5px;min-width:0}
+#lw-design-map .lw-wires {position:absolute;inset:0;z-index:-1;display:block;pointer-events:none}
+#lw-design-map .lw-blue {--tone:var(--blueprint)}
+#lw-design-map .lw-orange {--tone:var(--engineering)}
+#lw-design-map .lw-green {--tone:var(--testing)}
+#lw-design-map .lw-gray {--tone:var(--edge)}
+#lw-design-map .lw-art {display:block;flex:none;max-width:100%;overflow:visible}
+#lw-design-map .lw-art * {stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+#lw-design-map .lw-actor {display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:5px 13px;text-align:center;line-height:1.5}
+#lw-design-map .lw-actor b {font-weight:600}
+#lw-design-map .lw-actor .lw-decisions {display:flex;flex-wrap:wrap;justify-content:center;gap:4px 13px;font-size:13px;color:var(--sub)}
+#lw-design-map .lw-who {display:flex;align-items:center;gap:6px}
+#lw-design-map .lw-person {width:20px;height:20px;display:block}
+#lw-design-map .lw-hub {display:flex;align-items:center;justify-content:center;gap:14px;margin:31px auto 0;width:fit-content;max-width:100%}
+#lw-design-map .lw-hub h3 {font-size:1.02em;line-height:1.55;font-weight:600}
+#lw-design-map .lw-hub small,#lw-design-map .lw-role small,#lw-design-map .lw-note {display:block;color:var(--sub);font-size:13px;line-height:1.55}
+#lw-design-map .lw-columns {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:42px}
+#lw-design-map .lw-column {text-align:center;min-width:0}
+#lw-design-map .lw-colhead {display:flex;align-items:center;flex-direction:column;gap:5px;margin-bottom:14px}
+#lw-design-map .lw-colhead h3 {font-size:1em;line-height:1.5;font-weight:600;color:color-mix(in srgb,var(--tone) 52%,var(--foreground))}
+#lw-design-map .lw-roles {display:grid;gap:13px;position:relative}
+#lw-design-map .lw-role {min-width:0}
+#lw-design-map .lw-role b {font-weight:500;font-size:.96em;line-height:1.5}
+#lw-design-map .lw-role small {margin-top:2px}
+#lw-design-map .lw-repo {margin-top:39px}
+#lw-design-map .lw-cut {border-top:1px solid var(--rule);margin:0}
+#lw-design-map .lw-diagram {display:grid;gap:35px}
+#lw-design-map .lw-line {display:flex;align-items:center;gap:14px;min-width:0;justify-content:center;width:fit-content;max-width:100%;margin:auto}
+#lw-design-map .lw-line h3,#lw-design-map .lw-station h3 {font-size:.98em;font-weight:550;line-height:1.5}
+#lw-design-map .lw-line .lw-note,#lw-design-map .lw-station .lw-note {margin-top:2px}
+#lw-design-map .lw-split {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:24px}
+#lw-design-map .lw-station {display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center;min-width:0}
+#lw-design-map .lw-station .lw-linecopy {width:100%}
+#lw-design-map .lw-smallcap {display:inline-block;color:color-mix(in srgb,var(--tone) 50%,var(--ink));font-size:12px;font-weight:500}
+#lw-design-map .lw-choice {padding:9px 16px;border:1px solid color-mix(in srgb,var(--tone) 49%,var(--paper));background:color-mix(in srgb,var(--tone) 7%,var(--paper));border-radius:10px;text-align:center;display:block;width:fit-content;max-width:100%;margin:auto}
+#lw-design-map .lw-choice strong {font-size:.94em;line-height:1.55;font-weight:550}
+#lw-design-map .lw-choice .lw-note {margin-top:1px}
+#lw-design-map .lw-split.lw-review {gap:22px;margin-bottom:26px}
+#lw-design-map .lw-code {font-family:ui-monospace,monospace;font-size:12px;color:var(--sub);line-height:1.6;overflow-wrap:anywhere}
+#lw-design-map .lw-flowtag {position:absolute;font-size:12px;line-height:18px;padding:0 5px;background:var(--paper);color:var(--sub);white-space:nowrap;transform:translate(-50%,-50%);pointer-events:none}
+#lw-design-map .lw-tags {position:absolute;inset:0;pointer-events:none;z-index:0}
+#lw-design-map .lw-pipeline {display:grid;gap:32px}
+#lw-design-map .lw-sideflow {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+#lw-design-map .lw-linecopy {min-width:0}
+#lw-design-map .lw-note,#lw-design-map .lw-hub small,#lw-design-map .lw-choice {text-wrap:balance}
+@container (max-width:620px){
+  #lw-design-map .lw-header {display:block;padding-right:0;padding-bottom:10px}
+  #lw-design-map .lw-brand {margin-bottom:11px}
+  #lw-design-map .lw-columns {gap:6px}
+  #lw-design-map .lw-role small {font-size:12px}
+}
+@container (max-width:540px){
+  #lw-design-map .lw-view {padding-top:6px}
+  #lw-design-map .lw-actor {gap:4px 10px}
+  #lw-design-map .lw-actor .lw-decisions {gap:3px 9px;font-size:12px}
+  #lw-design-map .lw-columns {grid-template-columns:1fr;gap:18px;margin:24px 6px 0 14px}
+  #lw-design-map .lw-column {display:grid;grid-template-columns:minmax(85px,34%) minmax(0,1fr);gap:12px;align-items:center}
+  #lw-design-map .lw-colhead {margin:0;gap:3px}
+  #lw-design-map .lw-colhead h3 {font-size:14px}
+  #lw-design-map .lw-roles {text-align:left;gap:7px}
+  #lw-design-map .lw-role b {display:block;font-size:14px}
+  #lw-design-map .lw-role small {margin-top:0}
+  #lw-design-map .lw-hub {gap:9px}
+  #lw-design-map .lw-hub h3,#lw-design-map .lw-line h3,#lw-design-map .lw-station h3 {font-size:14px}
+  #lw-design-map .lw-hub small,#lw-design-map .lw-note {font-size:12px}
+  #lw-design-map .lw-repo {margin-top:24px}
+  #lw-design-map .lw-line {gap:10px}
+  #lw-design-map .lw-diagram {gap:32px}
+  #lw-design-map .lw-split {gap:12px}
+  #lw-design-map .lw-split.lw-review {gap:14px}
+  #lw-design-map .lw-choice {padding:7px 11px}
+  #lw-design-map .lw-choice strong {font-size:14px}
+  #lw-design-map .lw-sideflow {gap:6px}
+  #lw-design-map .lw-sideflow .lw-station h3 {font-size:13px}
+  #lw-design-map .lw-code {font-size:11px}
+}
+</style>
+</head>
+<body>
+<main id="lw-design-map">
+<div class="lw-header">
+  <div class="lw-brand"><h1>LW 协作架构</h1><span class="lw-version">0.23.0 · 试用版</span></div>
+  <div class="nav nav-pills" role="tablist" aria-label="架构视图">
+    <button type="button" class="nav-link active" role="tab" id="lw-top-tab" aria-selected="true" aria-controls="lw-top">总览</button>
+    <button type="button" class="nav-link" role="tab" id="lw-plan-tab" aria-selected="false" aria-controls="lw-plan">做方案</button>
+    <button type="button" class="nav-link" role="tab" id="lw-ship-tab" aria-selected="false" aria-controls="lw-ship">做开发</button>
+    <button type="button" class="nav-link" role="tab" id="lw-stack-tab" aria-selected="false" aria-controls="lw-stack">运行架构</button>
+  </div>
+</div>
+<div class="lw-cut"></div>
+<section id="lw-top" class="lw-view" role="tabpanel" aria-labelledby="lw-top-tab">
+  <div class="lw-actor" data-id="person">
+    <div class="lw-who"><svg class="lw-person" aria-hidden="true" viewBox="0 0 22 22" stroke="currentColor" fill="none" stroke-width="1.55"><circle cx="11" cy="6" r="3.6"/><path d="M3.8 19v-1a7.2 5.6 0 0 1 14.4 0v1z"/></svg><b>你来决定</b></div>
+    <div class="lw-decisions"><span>需求归属</span><span>验收用例</span><span>方案与开工范围</span><span>归档对象</span></div>
+  </div>
+  <div class="lw-hub" data-id="lead">
+    <svg class="lw-art" data-art="board" aria-hidden="true"></svg>
+    <div><h3>主会话 · 项目负责人</h3><small>按需派单 · 汇总分歧 · 核验授权与回执</small></div>
+  </div>
+  <div class="lw-columns">
+    <section class="lw-column lw-blue" data-id="product">
+      <div class="lw-colhead"><svg class="lw-art" data-art="product" aria-hidden="true"></svg><h3>产品与体验</h3></div>
+      <div class="lw-roles">
+        <div class="lw-role" data-role="lw-pm"><b>产品经理</b><small>调研目标，梳理规则</small></div>
+        <div class="lw-role" data-role="lw-ui"><b>界面设计师</b><small>推演交互，制作原型</small></div>
+        <div class="lw-role" data-role="lw-pm-review"><b>需求审核员</b><small>独立核对需求与原型</small></div>
+      </div>
+    </section>
+    <section class="lw-column lw-orange" data-id="engineering">
+      <div class="lw-colhead"><svg class="lw-art" data-art="structure" aria-hidden="true"></svg><h3>架构与开发</h3></div>
+      <div class="lw-roles">
+        <div class="lw-role" data-role="lw-architect"><b>架构师</b><small>设计方案，另开会话评审</small></div>
+        <div class="lw-role" data-role="lw-developer"><b>开发工程师</b><small>细化计划，实现与联调</small></div>
+        <div class="lw-role" data-role="lw-code-reviewer"><b>代码审核员</b><small>检查实现与联调证据</small></div>
+      </div>
+    </section>
+    <section class="lw-column lw-green" data-id="quality">
+      <div class="lw-colhead"><svg class="lw-art" data-art="checks" aria-hidden="true"></svg><h3>验证与修复</h3></div>
+      <div class="lw-roles">
+        <div class="lw-role" data-role="lw-test-designer"><b>用例设计师</b><small>设计场景与预期结果</small></div>
+        <div class="lw-role" data-role="lw-tester"><b>测试工程师</b><small>审核用例，另开会话实测</small></div>
+        <div class="lw-role" data-role="lw-bugfix"><b>缺陷修复工程师</b><small>定位并修复代码缺陷</small></div>
+      </div>
+    </section>
+  </div>
+  <div class="lw-hub lw-repo lw-gray" data-id="library">
+    <svg class="lw-art" data-art="library" aria-hidden="true"></svg>
+    <div><h3>项目全景 · 共同依据</h3><small>需求与功能 · 方案与决定 · 任务与验证证据</small></div>
+  </div>
+</section>
+<section id="lw-plan" class="lw-view" role="tabpanel" aria-labelledby="lw-plan-tab" hidden>
+  <div class="lw-diagram">
+    <div class="lw-line" data-id="discuss">
+      <svg class="lw-art" data-art="product" aria-hidden="true"></svg>
+      <div class="lw-linecopy"><h3>只读探索 · 可直接结束</h3><span class="lw-note">产品经理、界面设计师、<span style="white-space:nowrap">架构师按需参与</span></span><span class="lw-note">主会话汇总约束与建议，无须建卡</span></div>
+    </div>
+    <div class="lw-choice lw-blue" data-id="goal">
+      <strong>你确定归属 · 新需求、已有需求或独立任务</strong>
+      <span class="lw-note">需求审核员独立核对状态机和前后端逻辑闭环</span>
+    </div>
+    <div class="lw-split lw-review">
+      <div class="lw-station lw-orange" data-id="author">
+        <svg class="lw-art" data-art="structure" aria-hidden="true"></svg>
+        <div class="lw-linecopy"><div class="lw-smallcap">架构师 · 设计会话</div><h3>撰写技术方案</h3><span class="lw-note">比较路线、代价和适用条件</span></div>
+      </div>
+      <div class="lw-station lw-orange" data-id="review">
+        <svg class="lw-art" data-art="review" aria-hidden="true"></svg>
+        <div class="lw-linecopy"><div class="lw-smallcap">架构师 · 全新会话</div><h3>独立只读评审</h3><span class="lw-note">核对依据、反例与验证办法</span></div>
+      </div>
+    </div>
+    <div class="lw-line lw-orange" data-id="choose">
+      <svg class="lw-art" data-art="decision" aria-hidden="true"></svg>
+      <div class="lw-linecopy"><h3>你决定是否采用</h3><span class="lw-note">选定评审通过的版本和技术路线</span><span class="lw-note">保留取舍理由和重新评估的条件</span></div>
+    </div>
+    <div class="lw-split">
+      <div class="lw-station lw-orange" data-id="save">
+        <svg class="lw-art" data-art="library" aria-hidden="true"></svg>
+        <div class="lw-linecopy"><h3>停在方案 · 可单独归档</h3><span class="lw-note">归档需确认，开工另行授权</span></div>
+      </div>
+      <div class="lw-station lw-blue" data-id="carry">
+        <svg class="lw-art" data-art="board" aria-hidden="true"></svg>
+        <div class="lw-linecopy"><h3>日后继续开发</h3><span class="lw-note">复核方案，再准备计划和用例</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+<section id="lw-ship" class="lw-view" role="tabpanel" aria-labelledby="lw-ship-tab" hidden>
+  <div class="lw-pipeline">
+    <div class="lw-choice lw-gray" data-id="start"><strong>需求审核通过 · 如有技术方案，先复核</strong><span class="lw-note">沿用现有约定的局部实现可直接准备计划</span></div>
+    <div class="lw-split">
+      <div class="lw-station lw-orange" data-id="developplan">
+        <svg class="lw-art" data-art="board" aria-hidden="true"></svg>
+        <div class="lw-linecopy"><h3>开发工程师</h3><span class="lw-note">实施计划、影响范围与回退</span></div>
+      </div>
+      <div class="lw-station lw-green" data-id="testplan">
+        <svg class="lw-art" data-art="checks" aria-hidden="true"></svg>
+        <div class="lw-linecopy"><h3>用例设计师</h3><span class="lw-note">编写用例，交给<span style="white-space:nowrap">测试工程师独立审核</span></span></div>
+      </div>
+    </div>
+    <div class="lw-choice lw-orange" data-id="authorize"><strong>你确认用例 ＋ 批准实施方案和开工范围</strong><span class="lw-note">本轮两项都通过才可实施</span></div>
+    <div class="lw-sideflow">
+      <div class="lw-station lw-orange" data-id="build"><svg class="lw-art" data-art="code" aria-hidden="true"></svg><div class="lw-linecopy"><h3>开发工程师</h3><span class="lw-note">实现功能，按需联调</span></div></div>
+      <div class="lw-station lw-orange" data-id="checkcode"><svg class="lw-art" data-art="review" aria-hidden="true"></svg><div class="lw-linecopy"><h3>代码审核员</h3><span class="lw-note">先审代码，联调后再审</span></div></div>
+      <div class="lw-station lw-green" data-id="validate"><svg class="lw-art" data-art="checks" aria-hidden="true"></svg><div class="lw-linecopy"><h3>测试工程师</h3><span class="lw-note">新会话执行与复测</span></div></div>
+    </div>
+    <div class="lw-split" style="margin-top:24px">
+      <div class="lw-station lw-green" data-id="fix"><svg class="lw-art" data-art="repair" aria-hidden="true"></svg><div class="lw-linecopy"><h3>缺陷修复工程师</h3><span class="lw-note">每个任务默认共两轮修复</span><span class="lw-note">修后独立复审、按需联调和复测</span></div></div>
+      <div class="lw-station lw-blue" data-id="deliver"><svg class="lw-art" data-art="library" aria-hidden="true"></svg><div class="lw-linecopy"><h3>主会话核对交付</h3><span class="lw-note">实测结果、未验证项与风险</span><span class="lw-note">你决定归档对象和范围</span></div></div>
+    </div>
+  </div>
+</section>
+<section id="lw-stack" class="lw-view" role="tabpanel" aria-labelledby="lw-stack-tab" hidden>
+  <div class="lw-pipeline">
+    <div class="lw-line" data-id="host"><svg class="lw-art" data-art="board" aria-hidden="true"></svg>
+      <div class="lw-linecopy"><h3>宿主会话 · Codex / Claude Code</h3><span class="lw-note">两端均支持项目技能和角色委派</span><span class="lw-note">正式审批和审核原件核验依赖 Codex 桌面端</span></div>
+    </div>
+    <div class="lw-choice" data-id="entry"><strong>lite-workflow · 主会话编排</strong><span class="lw-note">按工作目标选择岗位，按任务条件读取技能</span></div>
+    <div class="lw-split">
+      <div class="lw-station" data-id="task"><svg class="lw-art" data-art="checks" aria-hidden="true"></svg><div class="lw-linecopy"><div class="lw-code">requirement-task</div><h3>任务入口</h3><span class="lw-note">登记、查找、接续</span></div></div>
+      <div class="lw-station" data-id="flow"><svg class="lw-art" data-art="product" aria-hidden="true"></svg><div class="lw-linecopy"><div class="lw-code">requirement-flow</div><h3>业务与交付</h3><span class="lw-note">需求、功能、方案、版本和证据</span></div></div>
+    </div>
+    <div class="lw-choice lw-orange" data-id="engine"><strong>project.py · 项目操作入口</strong>
+      <span class="lw-note">生命周期、技术决定、委派与独立回执</span>
+      <div class="lw-code">lifecycle.py · solutions.py · task_dispatch.py</div>
+      <div class="lw-code">dispatch.py · codex_host.py</div>
+    </div>
+    <div class="lw-line lw-gray" data-id="model"><svg class="lw-art" data-art="library" aria-hidden="true"></svg>
+      <div class="lw-linecopy"><h3>同一份项目记录</h3><div class="lw-code">.requirements/<wbr>panorama/<wbr>model.json</div><span class="lw-note">仅主会话写入正式记录，证据不足时暂停</span></div>
+    </div>
+    <div class="lw-split">
+      <div class="lw-station lw-blue" data-id="handbook"><div class="lw-linecopy"><h3>项目手册</h3><div class="lw-code">handbook.html</div><span class="lw-note">离线追溯历次决定</span></div></div>
+      <div class="lw-station lw-blue" data-id="reader"><div class="lw-linecopy"><h3>只读业务地图</h3><div class="lw-code">reader.py</div><span class="lw-note">结合选定资料查询与核验</span></div></div>
+    </div>
+  </div>
+</section>
+</main>
+<script>
+(() => {
+  const root = document.getElementById('lw-design-map');
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = (parent, name, attrs) => {
+    const node = document.createElementNS(ns, name);
+    Object.entries(attrs).forEach(([key,val]) => node.setAttribute(key, String(val)));
+    parent.append(node);
+    return node;
+  };
+  const paper='var(--paper)', side='var(--side)', rule='var(--rule)', edge='var(--edge)', ink='var(--ink)';
+  const accent='color-mix(in srgb,var(--tone) 78%,var(--ink))';
+  const shade='color-mix(in srgb,var(--tone) 18%,var(--paper))';
+  const path=(g,d,stroke=edge,width=1,fill='none') => svg(g,'path',{d,fill,stroke,'stroke-width':width});
+  const rect=(g,x,y,width,height,fill,stroke='none',rx=1.6) => svg(g,'rect',{x,y,width,height,rx,fill,stroke,'stroke-width':.95});
+  const dot=(g,cx,cy,r,fill,stroke='none',sw=1) => svg(g,'circle',{cx,cy,r,fill,stroke,'stroke-width':sw});
+  const pane=(g,tx,ty) => svg(g,'g',{transform:'matrix(1 .225 -.53 .72 '+tx+' '+ty+')'});
+  const plate=(g,w,h) => {
+    path(g,'M0 '+h+'h'+w+'l2 3h-'+w+'Z M'+w+' 0l2 3v'+h+'l-2-3Z',edge,.85,side);
+    rect(g,0,0,w,h,paper,edge,1);
+  };
+  const sheet=(g,w,h) => {
+    plate(g,w,h);
+    rect(g,8,8,w*.45,5,accent);
+    for(let i=0;i<4;i++){
+      const y=22+i*10;
+      rect(g,8,y,w-16-(i%3)*8,2.8,rule);
+    }
+  };
+  function picture(el,width) {
+    const kind=el.dataset.art;
+    const h=Math.round(width*86/144);
+    if(el.getAttribute('width')===String(width)) return;
+    el.replaceChildren();
+    el.setAttribute('width',width);
+    el.setAttribute('height',h);
+    el.setAttribute('viewBox','0 0 '+width+' '+h);
+    const g=svg(el,'g',{transform:'scale('+(width/144)+')'});
+    if(kind==='board'){
+      const p=pane(g,40,4);
+      plate(p,97,71);
+      rect(p,4,4,89,10,side);
+      [0,1,2].forEach(i=>dot(p,10+i*6,9,1.6,i===0?accent:edge));
+      rect(p,74,7,14,4,shade);
+      for(let i=0;i<3;i++){
+        const x=7+i*29;
+        rect(p,x,20,18,3.5,i===0?accent:edge);
+        for(let j=0;j<[2,1,2][i];j++){
+          const y=28+j*19;
+          const chosen=i===1;
+          rect(p,x,y,25,15,chosen?shade:paper,chosen?accent:rule);
+          rect(p,x+4,y+4,chosen?13:16,2.5,chosen?accent:edge);
+          rect(p,x+4,y+9,9,2,rule);
+        }
+      }
+    } else if(kind==='product'){
+      const p=pane(g,43,3);
+      sheet(p,66,79);
+      rect(p,8,60,32,10,shade,accent);
+      const phone=pane(g,93,11);
+      plate(phone,42,78);
+      rect(phone,4,5,34,67,side,rule,3);
+      rect(phone,15,8,12,2,edge);
+      rect(phone,8,15,26,18,shade);
+      path(phone,'M8 30l10-9 7 7 4-4 5 6',accent,1.15);
+      [0,1,2].forEach(i=>rect(phone,8,38+i*6,[25,16,21][i],2.5,edge));
+      rect(phone,8,59,26,8,accent);
+    } else if(kind==='structure'){
+      [31,18,5].forEach((y,i)=>{
+        const p=pane(g,34,y);
+        plate(p,99,43);
+        if(i<2){
+          rect(p,7,34,45,5,i===0?rule:shade);
+          [0,1,2].forEach(k=>dot(p,78+k*6,37,1.6,i===0?edge:accent));
+        } else {
+          path(p,'M50 11v10M17 29v-8h66v8 M50 21v8',accent,1.3);
+          rect(p,37,5,26,10,accent);
+          [17,50,83].forEach(x=>rect(p,x-10,27,20,10,shade,accent));
+        }
+      });
+    } else if(kind==='checks'||kind==='decision'){
+      const p=pane(g,52,4);
+      plate(p,70,77);
+      rect(p,19,-2,31,9,side,edge,3);
+      rect(p,27,1,15,2.7,accent);
+      if(kind==='checks'){
+        [0,1,2,3].forEach(i=>{
+          const y=15+i*14;
+          rect(p,9,y,9,9,i===3?paper:shade,i===3?rule:accent);
+          if(i!==3) path(p,'M11 '+(y+4)+'l3 3 6-7',accent,1.4);
+          rect(p,24,y+1,32-i*3,3.5,edge);
+          rect(p,24,y+7,18,2,rule);
+        });
+      } else {
+        [0,1].forEach(i=>{
+          const y=15+i*26;
+          rect(p,7,y,56,20,i?shade:side,i?accent:rule);
+          dot(p,14,y+10,3.4,i?accent:paper,i?accent:edge);
+          rect(p,22,y+6,29,3,i?accent:edge);
+          rect(p,22,y+12,18,2.2,rule);
+        });
+      }
+      dot(g,101,60,16,paper,accent,1.2);
+      dot(g,101,60,12,shade);
+      path(g,'M94 60l5 5 10-11',accent,2.4);
+    } else if(kind==='library'){
+      [24,15,6].forEach((y,i)=>{
+        const p=pane(g,37,y);
+        plate(p,91,51);
+        if(i===2){
+          rect(p,7,6,77,9,shade);
+          [0,1,2].forEach(k=>{
+            const a=21+k*9;
+            rect(p,8,a,5,4,k===1?accent:edge);
+            rect(p,19,a,37-k*6,3,rule);
+            rect(p,67,a,15,3,k===1?accent:edge);
+          });
+          rect(p,10,9,24,3,accent);
+        }
+      });
+      const mark=pane(g,37,6);
+      path(mark,'M62 0h15v22l-7.5-5L62 22Z',accent,.8,accent);
+    } else if(kind==='review'){
+      sheet(pane(g,45,3),76,78);
+      path(g,'M96 55l24 21',edge,5);
+      path(g,'M96 55l24 21',side,3);
+      dot(g,84,44,21,paper,edge,1.2);
+      dot(g,84,44,17,shade,accent,1.5);
+      path(g,'M73 40h21M73 46h21M73 52h12',accent,1.7);
+    } else if(kind==='code'||kind==='repair'){
+      const p=pane(g,39,6);
+      plate(p,96,65);
+      rect(p,4,4,88,10,side);
+      [0,1,2].forEach(i=>dot(p,10+i*6,9,1.6,i===0?accent:edge));
+      rect(p,6,18,13,41,side);
+      [0,1,2,3,4].forEach(i=>{
+        const y=20+i*8;
+        rect(p,10,y,5,2,rule);
+        rect(p,24+(i%3)*6,y,[39,51,28,48,23][i],3.5,i===1||i===4?accent:edge);
+      });
+      if(kind==='repair'){
+        dot(g,99,59,19,paper,accent,1.2);
+        path(g,'M88 65l10-10a8 8 0 0 1 10-8l-5 5 4 4 5-5a8 8 0 0 1-9 9L93 70Q87 71 88 65Z',accent,1.25,shade);
+      }
+    }
+  }
+  const panels=[...root.querySelectorAll('[role="tabpanel"]')];
+  const tabs=[...root.querySelectorAll('[role="tab"]')];
+  const blue='var(--blueprint)',orange='var(--engineering)',green='var(--testing)';
+  const muted='color-mix(in srgb,var(--ink) 55%,var(--paper))';
+  function draw(){
+    const panel=panels.find(p=>!p.hidden);
+    if(!panel||panel.clientWidth<10) return;
+    const w=panel.clientWidth, narrow=w<=540, overview=panel.id==='lw-top';
+    panel.querySelectorAll('.lw-art').forEach(el=>{
+      let size=narrow?Math.min(72,Math.floor(w*.21)):90;
+      if(el.closest('.lw-column')) size=narrow?Math.min(97,Math.floor(w*.267)):Math.min(132,Math.floor(w*.2));
+      if(el.closest('.lw-station')) size=Math.min(narrow?85:100,Math.floor(w*.243));
+      if(el.closest('.lw-sideflow')) size=Math.min(92,Math.floor(w*.191));
+      picture(el,size);
+    });
+    let wires=panel.querySelector('.lw-wires');
+    let tags=panel.querySelector('.lw-tags');
+    if(!wires){
+      wires=svg(panel,'svg',{'class':'lw-wires','aria-hidden':'true',fill:'none','stroke-linecap':'round','stroke-linejoin':'round'});
+      tags=document.createElement('div');
+      tags.className='lw-tags';
+      tags.setAttribute('aria-hidden','true');
+      panel.append(tags);
+    }
+    wires.replaceChildren();
+    tags.replaceChildren();
+    const origin=panel.getBoundingClientRect();
+    const height=origin.height;
+    wires.setAttribute('width',w);
+    wires.setAttribute('height',height);
+    wires.setAttribute('viewBox','0 0 '+w+' '+height);
+    const locate=(id,part='')=>{
+      const el=panel.querySelector('[data-id="'+id+'"]'+part);
+      const r=el.getBoundingClientRect();
+      const x=r.x-origin.x,y=r.y-origin.y;
+      return {x:x+r.width/2,y:y+r.height/2,l:x,t:y,r:x+r.width,b:y+r.height};
+    };
+    const art=id=>locate(id,' .lw-art');
+    const line=(pts,color=muted,head=true,dash=false,tail=false)=>{
+      const points=pts.filter(([x,y],i)=>!i||Math.hypot(x-pts[i-1][0],y-pts[i-1][1])>.01);
+      if(points.length<2) return;
+      const actual='color-mix(in srgb,'+color+' 79%,var(--ink))';
+      const curve=['M'+points[0].join(' ')];
+      for(let i=1;i<points.length-1;i++){
+        const [x,y]=points[i],a=points[i-1],b=points[i+1];
+        const lenA=Math.hypot(a[0]-x,a[1]-y),lenB=Math.hypot(b[0]-x,b[1]-y);
+        const k=Math.min(lenA/2,lenB/2,7);
+        curve.push('L'+(x+(a[0]-x)*k/lenA)+' '+(y+(a[1]-y)*k/lenA),
+          'Q'+x+' '+y+' '+(x+(b[0]-x)*k/lenB)+' '+(y+(b[1]-y)*k/lenB));
+      }
+      curve.push('L'+points.at(-1).join(' '));
+      const stroke=path(wires,curve.join(' '),actual,1.25);
+      if(dash)stroke.setAttribute('stroke-dasharray','4 4');
+      function arrow(a,b){
+        const angle=Math.atan2(b[1]-a[1],b[0]-a[0]);
+        const g=svg(wires,'g',{transform:'translate('+b.join(' ')+') rotate('+(angle*180/Math.PI)+')'});
+        path(g,'M-5 -3.4L0 0l-5 3.4',actual,1.4);
+      }
+      if(head) arrow(points.at(-2),points.at(-1));
+      if(tail) arrow(points[1],points[0]);
+    };
+    const tag=(x,y,caption)=>{
+      const label=document.createElement('span');
+      label.className='lw-flowtag';
+      label.style.left=x+'px';
+      label.style.top=y+'px';
+      label.textContent=caption;
+      tags.append(label);
+    };
+    function down(a,b,color=muted,caption=''){
+      const start=locate(a),end=locate(b);
+      const y=(start.b+end.t)/2;
+      line([[start.x,start.b+6],[start.x,y],[end.x,y],[end.x,end.t-7]],color);
+      if(caption)tag(Math.abs(end.x-start.x)<75?start.x+35:(start.x+end.x)/2,y,caption);
+    }
+    function branch(parent,ids,colors,join=false){
+      const main=locate(parent),dest=ids.map(id=>locate(id));
+      const a=join?Math.max(...dest.map(t=>t.b)):main.b;
+      const b=join?main.t:Math.min(...dest.map(t=>t.t));
+      const y=(a+b)/2;
+      if(join){
+        dest.forEach((t,i)=>line([[t.x,t.b+7],[t.x,y],[main.x,y]],colors[i],false));
+        line([[main.x,y],[main.x,main.t-7]],muted);
+      }else{
+        line([[main.x,main.b+5],[main.x,y]],muted,false);
+        dest.forEach((t,i)=>line([[main.x,y],[t.x,y],[t.x,t.t-7]],colors[i]));
+      }
+      dot(wires,main.x,y,2.3,muted);
+    }
+    function cross(a,b,color,offset=0,back=false){
+      const x=art(a),y=art(b);
+      const d=Math.min(10,(y.l-x.r)*.19);
+      const left=[x.r+d,x.y+offset],right=[y.l-d,y.y+offset];
+      line(back?[right,left]:[left,right],color,true,back);
+    }
+    if(overview){
+      const person=locate('person'),lead=locate('lead'),lib=locate('library');
+      line([[person.x,person.b+5],[lead.x,lead.t-6]],muted,true,false,true);
+      const cols=['product','engineering','quality'],tones=[blue,orange,green];
+      if(!narrow){
+        branch('lead',cols,tones);
+        branch('library',cols,tones,true);
+      } else {
+        const first=art(cols[0]),last=art(cols[2]);
+        const track=4,upper=lead.b+11,lower=lib.t-11;
+        line([[lead.x,lead.b+3],[lead.x,upper],[track,upper],[track,last.y]],muted,false);
+        cols.forEach((id,i)=>{
+          const x=art(id),box=locate(id);
+          line([[track,x.y],[Math.max(track+8,x.l+1),x.y]],tones[i]);
+          dot(wires,track,x.y,2,tones[i]);
+          line([[box.r-3,x.y],[w-3,x.y]],tones[i],false);
+        });
+        line([[w-3,first.y],[w-3,lower],[lib.x,lower],[lib.x,lib.t-3]],muted);
+      }
+    }else if(panel.id==='lw-plan'){
+      down('discuss','goal',blue,'正式设计');
+      down('goal','author',orange,'两项通过');
+      const a=art('author'),b=art('review'),c=(a.x+b.x)/2;
+      cross('author','review',orange,-7);
+      cross('author','review',orange,8,true);
+      tag(c,a.y-19,'请审');
+      tag(c,a.y+19,'退回修订');
+      down('review','choose',orange,'通过');
+      branch('choose',['save','carry'],[orange,blue]);
+    } else if(panel.id==='lw-ship'){
+      branch('start',['developplan','testplan'],[orange,green]);
+      branch('authorize',['developplan','testplan'],[orange,green],true);
+      down('authorize','build',orange);
+      cross('build','checkcode',orange);
+      cross('checkcode','validate',green);
+      const fix=locate('fix'),verified=locate('validate'),checked=locate('checkcode'),delivery=locate('deliver');
+      const y=fix.t-39,pass=fix.t-18;
+      line([[checked.x,checked.b+5],[checked.x,y],[fix.x,y],[fix.x,fix.t-7]],orange);
+      line([[verified.x-11,verified.b+5],[verified.x-11,y],[checked.x,y]],orange,false);
+      dot(wires,checked.x-3,y,2,orange);
+      line([[verified.x+10,verified.b+5],[verified.x+10,pass],[delivery.x,pass],[delivery.x,delivery.t-7]],green);
+      tag((checked.x+fix.x)/2,y,'代码缺陷');
+      tag(Math.min(w-19,verified.x+35),pass-8,'通过');
+    } else {
+      down('host','entry',blue);
+      branch('entry',['task','flow'],[blue,blue]);
+      branch('engine',['task','flow'],[blue,blue],true);
+      down('engine','model',orange,'核验后');
+      branch('model',['handbook','reader'],[blue,blue]);
+    }
+  }
+  // Hash links keep each view addressable when the file is opened offline.
+  const views=['overview','design','delivery','runtime'];
+  function select(index) {
+    tabs.forEach((tab,i)=>{
+      tab.setAttribute('aria-selected', String(i===index));
+      tab.tabIndex=i===index?0:-1;
+      panels[i].hidden=i!==index;
+    });
+    draw();
+  }
+  function restore() {
+    select(Math.max(0, views.indexOf(location.hash.slice(1))));
+  }
+  tabs.forEach((tab,i)=>{
+    tab.addEventListener('click',()=>{
+      select(i);
+      location.hash=views[i];
+    });
+    tab.addEventListener('keydown',event=>{
+      const next={
+        ArrowLeft:(i+tabs.length-1)%tabs.length,
+        ArrowRight:(i+1)%tabs.length,
+        Home:0,
+        End:tabs.length-1
+      }[event.key];
+      if(!Number.isInteger(next))return;
+      event.preventDefault();
+      tabs[next].focus();
+      tabs[next].click();
+    });
+  });
+  window.addEventListener('hashchange',restore);
+  new ResizeObserver(draw).observe(root);
+  document.fonts.ready.then(draw);
+  restore();
+})();
+</script>
+</body>
+</html>

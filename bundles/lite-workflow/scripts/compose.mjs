@@ -18,7 +18,11 @@ function text(root, relative) {
 // Only the selected first-party headers and explicitly bound external skills
 // contribute rules. No user paths or upstream instructions are persisted.
 function prepare({ format, role: selected, project, packages, roleSource, skills, requiredSkillFiles }) {
-  if (format !== 1 || selected !== role || project.agents.length !== 8 || project.orchestration?.field !== 'x-lw')
+  if (format !== 1 || selected !== role || project.orchestration?.field !== 'x-lw')
+    throw new Error('LW 安装脚本与岗位清单不匹配')
+  const declared = project.agents.map(name => `${name}.toml`).sort()
+  const originals = fs.readdirSync(path.join(roleSource, 'agents')).filter(name => name.endsWith('.toml')).sort()
+  if (!declared.length || JSON.stringify(declared) !== JSON.stringify(originals))
     throw new Error('LW 安装脚本与岗位清单不匹配')
   const config = project.orchestration
   const templates = Object.fromEntries(project.agents.map(name => [name, text(roleSource, `agents/${name}.toml`)]))

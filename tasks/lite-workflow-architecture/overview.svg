@@ -1,0 +1,220 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="775" height="632" viewBox="0 0 775 632" lang="zh-CN" role="img" aria-labelledby="heading detail">
+<title id="heading">LW 协作架构 · 总览</title>
+<desc id="detail">一个主会话按需协调九个专业岗位</desc>
+<style>text{font-family:system-ui,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}path,rect,circle{vector-effect:non-scaling-stroke}</style>
+<rect width="775" height="632" fill="#ffffff"/>
+<text x="20" y="32" font-size="18" font-weight="600" fill="#1a1c1f">LW 协作架构 · 总览</text>
+<text x="755" y="32" font-size="13" text-anchor="end" fill="#54585d">0.23.0 · 试用版</text>
+<path d="M20 49H755" fill="none" stroke="#d2d2d2"/>
+<g transform="translate(20 56)">
+<g transform="translate(0 0)" stroke-linecap="round" stroke-linejoin="round">
+<path d="M367.55 39 L367.55 59" fill="none" stroke="#6b6d6f" stroke-width="1.25"/>
+<g transform="translate(367.55 59) rotate(90)">
+<path d="M-5 -3.4L0 0l-5 3.4" fill="none" stroke="#6b6d6f" stroke-width="1.4"/>
+</g>
+<g transform="translate(367.55 39) rotate(-90)">
+<path d="M-5 -3.4L0 0l-5 3.4" fill="none" stroke="#6b6d6f" stroke-width="1.4"/>
+</g>
+<path d="M367.55 124 L367.55 140" fill="none" stroke="#6b6d6f" stroke-width="1.25"/>
+<path d="M367.55 140 L125.52 140 Q118.52 140 118.52 147 L118.52 154" fill="none" stroke="#2e81d0" stroke-width="1.25"/>
+<g transform="translate(118.52 154) rotate(90)">
+<path d="M-5 -3.4L0 0l-5 3.4" fill="none" stroke="#2e81d0" stroke-width="1.4"/>
+</g>
+<path d="M367.55 140 L367.55 154" fill="none" stroke="#c57135" stroke-width="1.25"/>
+<g transform="translate(367.55 154) rotate(90)">
+<path d="M-5 -3.4L0 0l-5 3.4" fill="none" stroke="#c57135" stroke-width="1.4"/>
+</g>
+<path d="M367.55 140 L609.58 140 Q616.58 140 616.58 147 L616.58 154" fill="none" stroke="#4fa565" stroke-width="1.25"/>
+<g transform="translate(616.58 154) rotate(90)">
+<path d="M-5 -3.4L0 0l-5 3.4" fill="none" stroke="#4fa565" stroke-width="1.4"/>
+</g>
+<circle cx="367.546875" cy="140" r="2.3" fill="#818284" stroke="none" stroke-width="1"/>
+<path d="M118.52 460.42 L118.52 466.67 Q118.52 472.92 124.77 472.92 L367.55 472.92" fill="none" stroke="#2e81d0" stroke-width="1.25"/>
+<path d="M367.55 460.42 L367.55 472.92" fill="none" stroke="#c57135" stroke-width="1.25"/>
+<path d="M616.58 460.42 L616.58 466.67 Q616.58 472.92 610.33 472.92 L367.55 472.92" fill="none" stroke="#4fa565" stroke-width="1.25"/>
+<path d="M367.55 472.92 L367.55 485.42" fill="none" stroke="#6b6d6f" stroke-width="1.25"/>
+<g transform="translate(367.55 485.42) rotate(90)">
+<path d="M-5 -3.4L0 0l-5 3.4" fill="none" stroke="#6b6d6f" stroke-width="1.4"/>
+</g>
+<circle cx="367.546875" cy="472.921875" r="2.3" fill="#818284" stroke="none" stroke-width="1"/>
+</g>
+<g transform="translate(173 12) scale(0.9090909090909091)" stroke-linecap="round" stroke-linejoin="round" stroke="#1a1c1f" stroke-width="1.55px">
+<circle cx="11" cy="6" r="3.6" stroke="#1a1c1f" fill="none"/>
+<path d="M3.8 19v-1a7.2 5.6 0 0 1 14.4 0v1z" stroke="#1a1c1f" fill="none"/>
+</g>
+<g transform="translate(207.8 65)" stroke-linecap="round" stroke-linejoin="round">
+<g transform="scale(0.63)">
+<g transform="matrix(1 .225 -.53 .72 40 4)">
+<path d="M0 71h97l2 3h-97Z M97 0l2 3v71l-2-3Z" fill="#f1f1f2" stroke="#98999a" stroke-width="0.85"/>
+<rect x="0" y="0" width="97" height="71" rx="1" fill="#ffffff" stroke="#98999a" stroke-width="0.95"/>
+<rect x="4" y="4" width="89" height="10" rx="1.6" fill="#f1f1f2" stroke="none" stroke-width="0.95"/>
+<circle cx="10" cy="9" r="1.6" fill="#2d80ce" stroke="none" stroke-width="1"/>
+<circle cx="16" cy="9" r="1.6" fill="#98999a" stroke="none" stroke-width="1"/>
+<circle cx="22" cy="9" r="1.6" fill="#98999a" stroke="none" stroke-width="1"/>
+<rect x="74" y="7" width="14" height="4" rx="1.6" fill="#daedff" stroke="none" stroke-width="0.95"/>
+<rect x="7" y="20" width="18" height="3.5" rx="1.6" fill="#2d80ce" stroke="none" stroke-width="0.95"/>
+<rect x="7" y="28" width="25" height="15" rx="1.6" fill="#ffffff" stroke="#d1d2d2" stroke-width="0.95"/>
+<rect x="11" y="32" width="16" height="2.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="11" y="37" width="9" height="2" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="7" y="47" width="25" height="15" rx="1.6" fill="#ffffff" stroke="#d1d2d2" stroke-width="0.95"/>
+<rect x="11" y="51" width="16" height="2.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="11" y="56" width="9" height="2" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="36" y="20" width="18" height="3.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="36" y="28" width="25" height="15" rx="1.6" fill="#daedff" stroke="#2d80ce" stroke-width="0.95"/>
+<rect x="40" y="32" width="13" height="2.5" rx="1.6" fill="#2d80ce" stroke="none" stroke-width="0.95"/>
+<rect x="40" y="37" width="9" height="2" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="65" y="20" width="18" height="3.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="65" y="28" width="25" height="15" rx="1.6" fill="#ffffff" stroke="#d1d2d2" stroke-width="0.95"/>
+<rect x="69" y="32" width="16" height="2.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="69" y="37" width="9" height="2" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="65" y="47" width="25" height="15" rx="1.6" fill="#ffffff" stroke="#d1d2d2" stroke-width="0.95"/>
+<rect x="69" y="51" width="16" height="2.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="69" y="56" width="9" height="2" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+</g>
+</g>
+</g>
+<g transform="translate(52.52 161)" stroke-linecap="round" stroke-linejoin="round">
+<g transform="scale(0.92)">
+<g transform="matrix(1 .225 -.53 .72 43 3)">
+<path d="M0 79h66l2 3h-66Z M66 0l2 3v79l-2-3Z" fill="#f1f1f2" stroke="#98999a" stroke-width="0.85"/>
+<rect x="0" y="0" width="66" height="79" rx="1" fill="#ffffff" stroke="#98999a" stroke-width="0.95"/>
+<rect x="8" y="8" width="29.7" height="5" rx="1.6" fill="#2d80ce" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="22" width="50" height="2.8" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="32" width="42" height="2.8" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="42" width="34" height="2.8" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="52" width="50" height="2.8" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="60" width="32" height="10" rx="1.6" fill="#daedff" stroke="#2d80ce" stroke-width="0.95"/>
+</g>
+<g transform="matrix(1 .225 -.53 .72 93 11)">
+<path d="M0 78h42l2 3h-42Z M42 0l2 3v78l-2-3Z" fill="#f1f1f2" stroke="#98999a" stroke-width="0.85"/>
+<rect x="0" y="0" width="42" height="78" rx="1" fill="#ffffff" stroke="#98999a" stroke-width="0.95"/>
+<rect x="4" y="5" width="34" height="67" rx="3" fill="#f1f1f2" stroke="#d1d2d2" stroke-width="0.95"/>
+<rect x="15" y="8" width="12" height="2" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="15" width="26" height="18" rx="1.6" fill="#daedff" stroke="none" stroke-width="0.95"/>
+<path d="M8 30l10-9 7 7 4-4 5 6" fill="none" stroke="#2d80ce" stroke-width="1.15"/>
+<rect x="8" y="38" width="25" height="2.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="44" width="16" height="2.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="50" width="21" height="2.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="59" width="26" height="8" rx="1.6" fill="#2d80ce" stroke="none" stroke-width="0.95"/>
+</g>
+</g>
+</g>
+<g transform="translate(301.55 161)" stroke-linecap="round" stroke-linejoin="round">
+<g transform="scale(0.92)">
+<g transform="matrix(1 .225 -.53 .72 34 31)">
+<path d="M0 43h99l2 3h-99Z M99 0l2 3v43l-2-3Z" fill="#f1f1f2" stroke="#98999a" stroke-width="0.85"/>
+<rect x="0" y="0" width="99" height="43" rx="1" fill="#ffffff" stroke="#98999a" stroke-width="0.95"/>
+<rect x="7" y="34" width="45" height="5" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<circle cx="78" cy="37" r="1.6" fill="#98999a" stroke="none" stroke-width="1"/>
+<circle cx="84" cy="37" r="1.6" fill="#98999a" stroke="none" stroke-width="1"/>
+<circle cx="90" cy="37" r="1.6" fill="#98999a" stroke="none" stroke-width="1"/>
+</g>
+<g transform="matrix(1 .225 -.53 .72 34 18)">
+<path d="M0 43h99l2 3h-99Z M99 0l2 3v43l-2-3Z" fill="#f1f1f2" stroke="#98999a" stroke-width="0.85"/>
+<rect x="0" y="0" width="99" height="43" rx="1" fill="#ffffff" stroke="#98999a" stroke-width="0.95"/>
+<rect x="7" y="34" width="45" height="5" rx="1.6" fill="#fdeadc" stroke="none" stroke-width="0.95"/>
+<circle cx="78" cy="37" r="1.6" fill="#c37035" stroke="none" stroke-width="1"/>
+<circle cx="84" cy="37" r="1.6" fill="#c37035" stroke="none" stroke-width="1"/>
+<circle cx="90" cy="37" r="1.6" fill="#c37035" stroke="none" stroke-width="1"/>
+</g>
+<g transform="matrix(1 .225 -.53 .72 34 5)">
+<path d="M0 43h99l2 3h-99Z M99 0l2 3v43l-2-3Z" fill="#f1f1f2" stroke="#98999a" stroke-width="0.85"/>
+<rect x="0" y="0" width="99" height="43" rx="1" fill="#ffffff" stroke="#98999a" stroke-width="0.95"/>
+<path d="M50 11v10M17 29v-8h66v8 M50 21v8" fill="none" stroke="#c37035" stroke-width="1.3"/>
+<rect x="37" y="5" width="26" height="10" rx="1.6" fill="#c37035" stroke="none" stroke-width="0.95"/>
+<rect x="7" y="27" width="20" height="10" rx="1.6" fill="#fdeadc" stroke="#c37035" stroke-width="0.95"/>
+<rect x="40" y="27" width="20" height="10" rx="1.6" fill="#fdeadc" stroke="#c37035" stroke-width="0.95"/>
+<rect x="73" y="27" width="20" height="10" rx="1.6" fill="#fdeadc" stroke="#c37035" stroke-width="0.95"/>
+</g>
+</g>
+</g>
+<g transform="translate(550.58 161)" stroke-linecap="round" stroke-linejoin="round">
+<g transform="scale(0.92)">
+<g transform="matrix(1 .225 -.53 .72 52 4)">
+<path d="M0 77h70l2 3h-70Z M70 0l2 3v77l-2-3Z" fill="#f1f1f2" stroke="#98999a" stroke-width="0.85"/>
+<rect x="0" y="0" width="70" height="77" rx="1" fill="#ffffff" stroke="#98999a" stroke-width="0.95"/>
+<rect x="19" y="-2" width="31" height="9" rx="3" fill="#f1f1f2" stroke="#98999a" stroke-width="0.95"/>
+<rect x="27" y="1" width="15" height="2.7" rx="1.6" fill="#4ea364" stroke="none" stroke-width="0.95"/>
+<rect x="9" y="15" width="9" height="9" rx="1.6" fill="#e2f5e7" stroke="#4ea364" stroke-width="0.95"/>
+<path d="M11 19l3 3 6-7" fill="none" stroke="#4ea364" stroke-width="1.4"/>
+<rect x="24" y="16" width="32" height="3.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="24" y="22" width="18" height="2" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="9" y="29" width="9" height="9" rx="1.6" fill="#e2f5e7" stroke="#4ea364" stroke-width="0.95"/>
+<path d="M11 33l3 3 6-7" fill="none" stroke="#4ea364" stroke-width="1.4"/>
+<rect x="24" y="30" width="29" height="3.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="24" y="36" width="18" height="2" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="9" y="43" width="9" height="9" rx="1.6" fill="#e2f5e7" stroke="#4ea364" stroke-width="0.95"/>
+<path d="M11 47l3 3 6-7" fill="none" stroke="#4ea364" stroke-width="1.4"/>
+<rect x="24" y="44" width="26" height="3.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="24" y="50" width="18" height="2" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="9" y="57" width="9" height="9" rx="1.6" fill="#ffffff" stroke="#d1d2d2" stroke-width="0.95"/>
+<rect x="24" y="58" width="23" height="3.5" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="24" y="64" width="18" height="2" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+</g>
+<circle cx="101" cy="60" r="16" fill="#ffffff" stroke="#4ea364" stroke-width="1.2"/>
+<circle cx="101" cy="60" r="12" fill="#e2f5e7" stroke="none" stroke-width="1"/>
+<path d="M94 60l5 5 10-11" fill="none" stroke="#4ea364" stroke-width="2.4"/>
+</g>
+</g>
+<g transform="translate(194.8 492.42)" stroke-linecap="round" stroke-linejoin="round">
+<g transform="scale(0.63)">
+<g transform="matrix(1 .225 -.53 .72 37 24)">
+<path d="M0 51h91l2 3h-91Z M91 0l2 3v51l-2-3Z" fill="#f1f1f2" stroke="#98999a" stroke-width="0.85"/>
+<rect x="0" y="0" width="91" height="51" rx="1" fill="#ffffff" stroke="#98999a" stroke-width="0.95"/>
+</g>
+<g transform="matrix(1 .225 -.53 .72 37 15)">
+<path d="M0 51h91l2 3h-91Z M91 0l2 3v51l-2-3Z" fill="#f1f1f2" stroke="#98999a" stroke-width="0.85"/>
+<rect x="0" y="0" width="91" height="51" rx="1" fill="#ffffff" stroke="#98999a" stroke-width="0.95"/>
+</g>
+<g transform="matrix(1 .225 -.53 .72 37 6)">
+<path d="M0 51h91l2 3h-91Z M91 0l2 3v51l-2-3Z" fill="#f1f1f2" stroke="#98999a" stroke-width="0.85"/>
+<rect x="0" y="0" width="91" height="51" rx="1" fill="#ffffff" stroke="#98999a" stroke-width="0.95"/>
+<rect x="7" y="6" width="77" height="9" rx="1.6" fill="#eceded" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="21" width="5" height="4" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="19" y="21" width="37" height="3" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="67" y="21" width="15" height="3" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="30" width="5" height="4" rx="1.6" fill="#7c7d7f" stroke="none" stroke-width="0.95"/>
+<rect x="19" y="30" width="31" height="3" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="67" y="30" width="15" height="3" rx="1.6" fill="#7c7d7f" stroke="none" stroke-width="0.95"/>
+<rect x="8" y="39" width="5" height="4" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="19" y="39" width="25" height="3" rx="1.6" fill="#d1d2d2" stroke="none" stroke-width="0.95"/>
+<rect x="67" y="39" width="15" height="3" rx="1.6" fill="#98999a" stroke="none" stroke-width="0.95"/>
+<rect x="10" y="9" width="24" height="3" rx="1.6" fill="#7c7d7f" stroke="none" stroke-width="0.95"/>
+</g>
+<g transform="matrix(1 .225 -.53 .72 37 6)">
+<path d="M62 0h15v22l-7.5-5L62 22Z" fill="#7c7d7f" stroke="#7c7d7f" stroke-width="0.8"/>
+</g>
+</g>
+</g>
+<text x="231.01" y="28" font-size="16" fill="#1a1c1f" text-anchor="middle" font-weight="600">你来决定</text>
+<text x="302.03" y="26.25" font-size="13" fill="#5a5c5e" text-anchor="middle">需求归属</text>
+<text x="367.04" y="26.25" font-size="13" fill="#5a5c5e" text-anchor="middle">验收用例</text>
+<text x="451.56" y="26.25" font-size="13" fill="#5a5c5e" text-anchor="middle">方案与开工范围</text>
+<text x="536.07" y="26.25" font-size="13" fill="#5a5c5e" text-anchor="middle">归档对象</text>
+<text x="311.8" y="87.28" font-size="16.32" fill="#1a1c1f" font-weight="600">主会话 · 项目负责人</text>
+<text x="311.8" y="109.56" font-size="13" fill="#5a5c5e">按需派单 · 汇总分歧 · 核验授权与回执</text>
+<text x="118.51" y="263" font-size="16" fill="#275f93" text-anchor="middle" font-weight="600">产品与体验</text>
+<text x="118.51" y="302" font-size="15.36" fill="#1a1c1f" text-anchor="middle" font-weight="500">产品经理</text>
+<text x="118.51" y="326" font-size="13" fill="#5a5c5e" text-anchor="middle">调研目标，梳理规则</text>
+<text x="118.52" y="363.14" font-size="15.36" fill="#1a1c1f" text-anchor="middle" font-weight="500">界面设计师</text>
+<text x="118.51" y="387.14" font-size="13" fill="#5a5c5e" text-anchor="middle">推演交互，制作原型</text>
+<text x="118.52" y="424.28" font-size="15.36" fill="#1a1c1f" text-anchor="middle" font-weight="500">需求审核员</text>
+<text x="118.51" y="448.28" font-size="13" fill="#5a5c5e" text-anchor="middle">独立核对需求与原型</text>
+<text x="367.54" y="263" font-size="16" fill="#8b542e" text-anchor="middle" font-weight="600">架构与开发</text>
+<text x="367.55" y="302" font-size="15.36" fill="#1a1c1f" text-anchor="middle" font-weight="500">架构师</text>
+<text x="367.54" y="326" font-size="13" fill="#5a5c5e" text-anchor="middle">设计方案，另开会话评审</text>
+<text x="367.55" y="363.14" font-size="15.36" fill="#1a1c1f" text-anchor="middle" font-weight="500">开发工程师</text>
+<text x="367.54" y="387.14" font-size="13" fill="#5a5c5e" text-anchor="middle">细化计划，实现与联调</text>
+<text x="367.55" y="424.28" font-size="15.36" fill="#1a1c1f" text-anchor="middle" font-weight="500">代码审核员</text>
+<text x="367.54" y="448.28" font-size="13" fill="#5a5c5e" text-anchor="middle">检查实现与联调证据</text>
+<text x="616.57" y="263" font-size="16" fill="#3d764d" text-anchor="middle" font-weight="600">验证与修复</text>
+<text x="616.58" y="302" font-size="15.36" fill="#1a1c1f" text-anchor="middle" font-weight="500">用例设计师</text>
+<text x="616.57" y="326" font-size="13" fill="#5a5c5e" text-anchor="middle">设计场景与预期结果</text>
+<text x="616.58" y="363.14" font-size="15.36" fill="#1a1c1f" text-anchor="middle" font-weight="500">测试工程师</text>
+<text x="616.57" y="387.14" font-size="13" fill="#5a5c5e" text-anchor="middle">审核用例，另开会话实测</text>
+<text x="616.58" y="424.28" font-size="15.36" fill="#1a1c1f" text-anchor="middle" font-weight="500">缺陷修复工程师</text>
+<text x="616.57" y="448.28" font-size="13" fill="#5a5c5e" text-anchor="middle">定位并修复代码缺陷</text>
+<text x="298.8" y="514.7" font-size="16.32" fill="#1a1c1f" font-weight="600">项目全景 · 共同依据</text>
+<text x="298.8" y="536.98" font-size="13" fill="#5a5c5e">需求与功能 · 方案与决定 · 任务与验证证据</text>
+</g>
+</svg>

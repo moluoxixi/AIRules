@@ -15,7 +15,7 @@ require, fields, text_fields, words = (life[k] for k in ("require", "fields", "t
 digest, latest, now, evidence = (life[k] for k in ("digest", "latest", "now", "evidence"))
 assessment, scope_key, identifier = (life[k] for k in ("assessment", "scope_key", "identifier"))
 ROLES = life["ROLES"]
-AUTHORS = {"requirements": ("lw-pm", "lw-ui"), "cases": ("lw-test-designer",),
+AUTHORS = {"architecture-review": ("lw-architect",), "requirements": ("lw-pm", "lw-ui"), "cases": ("lw-test-designer",),
            "pre": ("lw-developer",), "post": ("lw-developer",), "fix": ("lw-tester",)}
 
 
@@ -394,6 +394,10 @@ def check_report(flow, row, report, rd, task):
     if stage in life["PRODUCT"]:
         fields(report, ["state", "logic"], [])
         life["dual"](report)
+    elif stage in life["SOLUTION"]:
+        life["solutions"]()["check_report"](stage, report)
+        if stage == "architecture":
+            life["solutions"]()["check_source"](project, task, report, row["round"])
     elif stage in ("pm", "ui", "plan", "design"):
         text_fields(report, "version", "detail")
         evidence(project, report)
@@ -965,7 +969,7 @@ def settling(flow, task, args, row):
 
 
 def request_round(task, row):
-    if row["stage"] in (*life["PRODUCT"], "pm", "ui"):
+    if row["stage"] in (*life["PRODUCT"], *life["SOLUTION"], "pm", "ui"):
         return None
     rd = task["rounds"][row["round"] - 1]
     require(rd["round"] == row["round"], "请核对原单的交付轮次")
@@ -1001,6 +1005,9 @@ def stale_result(flow, task, row, main):
         return True
     try:
         flow.verify_target(item)
+        if row["stage"] == "architecture-review":
+            author = life["solutions"]()["author_for"](task, row["round"])
+            life["solutions"]()["check_source"](flow.project, task, author["report"], row["round"])
         if rd and "dependencyProof" in rd:
             # A same-target disagreement pauses both tasks, but does not replace
             # their evidence. Only a changed prerequisite invalidates its old binding.
@@ -1024,6 +1031,9 @@ def binding(flow, task, args, row, *, part=None):
     if row and args.action in ("stopped", "uncreated"):
         # Establish what happened to this request, even after the live gate closed.
         return row["version"], request_round(task, row)
+    if stage in life["SOLUTION"]:
+        return life["solutions"]()["binding"](flow, task, stage, args.round,
+                                               settling=settling(flow, task, args, row)), None
     if stage == "pm":
         return digest([item["id"], item.get("detail"), len(item.get("drafts", []))]), None
     if stage == "requirements":
@@ -1129,8 +1139,8 @@ def advance(flow, task, row, rd):
     report = record["report"]
     if row.get("stale"):
         row["answer"] = report
-        if stage == "develop":
-            # The original answer is evidence, never this round's candidate or review author.
+        if stage == "develop" or stage in life["SOLUTION"]:
+            # The original answer is evidence, never a current candidate or design.
             return
         # Preserve failures against their original inputs, never promote a stale pass.
         if stage in life["PRODUCT"]:
@@ -1143,6 +1153,9 @@ def advance(flow, task, row, rd):
             return
         if stage != "fix" and report.get("verdict") != "fail":
             return
+    if stage in life["SOLUTION"]:
+        life["solutions"]()["record"](task, row, record)
+        return
     if stage == "pm":
         row["answer"] = report
         return
@@ -1333,6 +1346,8 @@ def ui_author(model, task, row):
 
 def author_record(model, task, row):
     stage = row["stage"]
+    if stage == "architecture-review":
+        return life["solutions"]()["author_for"](task, row["round"])
     if stage == "requirements":
         return ui_author(model, task, row)
     if stage not in ("cases", "pre", "post", "fix"):
@@ -1491,7 +1506,8 @@ def dispatch(flow, task, args):
     lookup = action in ("unknown", "inspect")
     # Creation can be reported after the dependency has already changed. Look up
     # the original executor and settle its receipt, without issuing a new request.
-    closing = row and ((action == "created" and row["state"] == "pending" and stage in life["CHECKS"])
+    closing = row and ((action == "created" and row["state"] == "pending"
+                        and stage in (*life["CHECKS"], *life["SOLUTION"]))
                        or (action in ("created", "stopped") and stage == "develop"
                            and row["state"] in ("pending", "running", "delivering"))
                        or (action == "created" and stage == "fix" and row["state"] in ("pending", "running"))
@@ -1539,7 +1555,7 @@ def dispatch(flow, task, args):
                                                                 parent=parent, role=args.owner_role, history=parent != main)
             # Preview has no persisted opening. The verified version already
             # had to exist when the owner tried to delegate, before the refusal.
-            basis = rd or life["current"](life["owner"](flow.model, task))
+            basis = author if stage == "architecture-review" else rd or life["current"](life["owner"](flow.model, task))
             failure_proof(flow, {**proposed, "restriction": extra["restriction"]},
                           restricted=True, since=basis["recordedAt"])
         extra.update(owner=initiator, main=main, role=role, via="proxy" if proxy else "direct")
@@ -1639,7 +1655,9 @@ def dispatch(flow, task, args):
         updated["ownerRole"] = args.owner_role
         if parent != main:
             updated["ownerParent"] = parent
-    if out["effect"] == "create" and stage in (*life["PRODUCT"], "ui"):
+    if out["effect"] == "create" and stage in life["SOLUTION"]:
+        life["solutions"]()["check_open"](task, updated)
+    if out["effect"] == "create" and stage in (*life["PRODUCT"], *life["SOLUTION"], "ui"):
         updated["target"] = life["target_version"](life["owner"](flow.model, task))
     if extra.get("restriction") and out["effect"] == "create":
         updated["restriction"] = extra["restriction"]
@@ -1682,7 +1700,7 @@ def dispatch(flow, task, args):
         verify_author(flow.model, task, updated)
         verify_owner_ack(flow, updated, historical=stale)
         check_report(flow, updated, updated["pendingReport"], report_round(task, updated, rd), task)
-        if rd is not None and settling(flow, task, args, row):
+        if (rd is not None or stage in life["SOLUTION"]) and settling(flow, task, args, row):
             updated["held"] = True
         advance(flow, task, updated, rd)
         if stale:
@@ -1695,6 +1713,13 @@ def dispatch(flow, task, args):
                 "此请求号和版本已绑定其他任务，请另选新请求号")
         marker, name = creation_marker(updated)
         out.update(template=life["envelope"](updated, {}), marker=marker, taskName=name)
+        if stage == "architecture-review":
+            out["solution"] = life["solutions"]()["author_for"](task, args.round)["report"]
+        if rd and "solution" in rd:
+            selected = life["solutions"]()["pinned"](life["owner"](flow.model, task), rd)
+            report = selected["reviews"][0]["report"]
+            out["solution"] = {"revision": selected["revision"], **{k: report[k] for k in
+                               ("source", "sha256", "choice", "assumptions", "reconsider")}}
         if stage in ("plan", "design") and rd.get("tdd"):
             out["tdd"] = True
         if stage in ("cases", "develop", "fix", "pre", "post") and rd.get("tdd"):

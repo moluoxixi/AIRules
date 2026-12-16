@@ -2,7 +2,7 @@
      width="1440" height="2450" viewBox="0 0 1440 2450" lang="zh-CN"
      role="img" aria-labelledby="title description">
   <title id="title">Lite Workflow 设计全景图</title>
-  <desc id="description">开发前方案。以门店撤回申请为例，从业务地图追溯到代码和验证证据。用户决定需求归属、开工和归档，开工前审核用例并确认方案。主会话管理阶段和授权，八个专业角色按需共享技能。首次正式接入时只为选定的受信任项目自动补齐两层委派设置。专业角色可直接请审或请求修复，受限时主会话代派。官方 Ponytail 提供工程实践增强。</desc>
+  <desc id="description">开发前方案。以门店撤回申请为例，从业务地图追溯到代码和验证证据。用户决定需求归属、开工和归档，开工前审核用例并确认方案。主会话管理阶段和授权，九个专业角色按需共享技能。首次正式接入时只为选定的受信任项目自动补齐两层委派设置。专业角色可直接请审或请求修复，受限时主会话代派。官方 Ponytail 提供工程实践增强。</desc>
   <defs>
     <style>
       text { font-family: Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Hiragino Sans GB", sans-serif; fill: #142e40; }
@@ -251,7 +251,7 @@
 
   <g id="collaboration">
     <rect x="64" y="1227" width="8" height="33" rx="4" fill="#7967cb"/>
-    <text x="90" y="1255" class="section">一套研发流程，八个专业角色</text>
+    <text x="90" y="1255" class="section">一套研发流程，九个专业角色</text>
     <text x="1376" y="1253" class="note right">混合调度 · 主会话安排阶段，角色按需直派，独立会话交回证据</text>
 
     <rect x="64" y="1291" width="1312" height="86" rx="17" fill="#514396"/>
@@ -281,7 +281,7 @@
       <text x="720" y="1525" class="note">独立设计测试场景</text>
       <text x="987" y="1460" class="label violet">开发工程师</text>
       <text x="987" y="1491" class="small violet">developer</text>
-      <text x="987" y="1525" class="note">提方案，开发前后端</text>
+      <text x="987" y="1525" class="note">细化计划，实现联调</text>
       <text x="1254" y="1460" class="label violet">测试工程师</text>
       <text x="1254" y="1491" class="small violet">tester</text>
       <text x="1254" y="1525" class="note">执行已审用例并复验</text>
@@ -301,9 +301,9 @@
     <path d="M649 1549v65" class="line decision"/>
     <path d="M791 1616v-60" class="line decision"/>
     <g class="middle small" transform="translate(0 28)">
-      <text x="186" y="1562" class="violet">审 PRD</text>
-      <text x="453" y="1562" class="violet">开发前</text>
-      <text x="720" y="1562" class="warm">主会话呈交</text>
+      <text x="186" y="1562" class="violet">需求与原型</text>
+      <text x="453" y="1562" class="violet">体验约束</text>
+      <text x="720" y="1562" class="warm">用例先审</text>
       <text x="987" y="1562" class="violet">联调前后</text>
       <text x="1254" y="1562" class="violet">授权内修复</text>
     </g>
@@ -317,13 +317,13 @@
     <g class="middle" transform="translate(0 28)">
       <text x="186" y="1632" class="label violet">需求审核员</text>
       <text x="186" y="1663" class="small violet">pm-review</text>
-      <text x="186" y="1697" class="note">查规则、权限和遗漏</text>
-      <text x="453" y="1632" class="label violet">需求审核员</text>
-      <text x="453" y="1663" class="small violet">pm-review</text>
-      <text x="453" y="1697" class="note">对照需求审核原型</text>
+      <text x="186" y="1697" class="note">核对规则与原型</text>
+      <text x="453" y="1632" class="label violet">架构师</text>
+      <text x="453" y="1663" class="small violet">architect</text>
+      <text x="453" y="1697" class="note">设计方案，另派评审</text>
       <text x="720" y="1632" class="label warm">你决定是否开工</text>
       <text x="720" y="1663" class="small warm">人工审核测试用例</text>
-      <text x="720" y="1697" class="note">确认开发方案</text>
+      <text x="720" y="1697" class="note">确认本轮实施范围</text>
       <text x="987" y="1632" class="label violet">代码审核员</text>
       <text x="987" y="1663" class="small violet">code-reviewer</text>
       <text x="987" y="1697" class="note">核查两端代码与接口</text>
@@ -334,8 +334,8 @@
     <path class="rule" d="M64 1776H1376"/>
     <text x="64" y="1818" class="body violet">主会话代派</text>
     <text x="224" y="1818" class="note">角色无法直派时，主会话另开独立会话并把结果交回发起人。无法独立审核时，标为待审并暂停相关步骤。</text>
-    <text x="64" y="1860" class="body violet">共享技能</text>
-    <text x="224" y="1860" class="note">需求审核员与测试工程师用 ui-review 分别核对原型和实测页面。代码审核员按需调用前端、后端检查技能。</text>
+    <text x="64" y="1860" class="body violet">技术方案</text>
+    <text x="224" y="1860" class="note">架构师交稿后请另一架构师会话独立评审。用户可单独采用和归档技术方案，开工另行确认。</text>
     <text x="64" y="1902" class="body violet">修复和归档</text>
     <text x="224" y="1902" class="note">所有角色默认共用两轮自动修复预算。归档 PRD、UI 或整项需求前，主会话另请需求审核员核对相应版本。</text>
   </g>

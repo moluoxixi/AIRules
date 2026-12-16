@@ -159,6 +159,40 @@ A[保存] --> B[刷新]
         self.addCleanup(lambda: self.assertEqual(before, case.snapshot()))
         self.use_map(case.root, scope, guide)
 
+    def test_technical_decisions_are_searchable_only_with_their_selected_original(self):
+        from test_solutions import SolutionTests
+        case = SolutionTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.start()
+        case.accept()
+        before = case.snapshot()
+        scope = {"model": ".requirements/panorama/model.json", "product": "spec.md", "ui": "page.html"}
+        self.use_map(case.root, scope, {})
+        page = self.page
+        self.view("req/R17", "撤回")
+        expect(page.locator("main")).not_to_contain_text("条件更新")
+        page.keyboard.press("Control+k")
+        page.locator("#query").fill("写入跨库时")
+        expect(page.locator('#matches a[href="#req/R17"]')).to_have_count(0)
+        self.use_map(case.root, dict(scope, solution="方案1.md"), {})
+        self.view("tasks", "任务中心")
+        page.keyboard.press("Control+k")
+        page.locator("#query").fill("写入跨库时")
+        page.locator('#matches a[href="#req/R17"]').click()
+        design = page.locator("details").filter(has_text="技术方案第 1 版")
+        expect(design).to_contain_text("已采用")
+        for text in ("覆盖更新", "未选理由", "条件更新", "原存储支持原子更新", "审核先完成时不得撤回"):
+            expect(design.get_by_text(text, exact=False).first).to_be_visible()
+        expect(page.locator("main")).to_contain_text("不会授权开工")
+        page.set_viewport_size({"width": 375, "height": 800})
+        self.assertFalse(page.evaluate("document.documentElement.scrollWidth > innerWidth"))
+        design.scroll_into_view_if_needed()
+        self.capture("technical-decision")
+        design.get_by_role("link", name=re.compile("技术方案原件")).click()
+        expect(page.locator(".title h1")).to_have_text("方案1.md")
+        self.assertEqual(before, case.snapshot())
+
     def test_adjacent_references_render_and_navigate(self):
         sample = self.fixture
         sample.file("public.md", "# 公开原件")

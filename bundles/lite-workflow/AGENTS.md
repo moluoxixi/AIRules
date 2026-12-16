@@ -8,12 +8,12 @@
 
 - 增加或调整专业能力，先读 [Skill 编写规则](authoring/AGENTS.md)。通用能力直接改 `skills/<名称>/SKILL.md`。行业、个人、共享和第三方能力的入口见[维护指南](authoring/README.md)。不要让用户为每次任务选能力。
 - 调整标准流程，查[主会话](skills/lite-workflow/SKILL.md)、[业务资料](skills/requirement-flow/SKILL.md)和[任务入口](skills/requirement-task/SKILL.md)。只改一个入口时核对另外两个的分工。
-- 调整岗位职责或交接，改 [agents/](agents/)。这里是八个岗位的唯一原件。产品经理写需求，需求审核员独立复核，设计师做界面，开发工程师实现，代码审核员独立审查，用例设计师设计用例，测试工程师分会话审核和执行，修复工程师处理已登记缺陷。专业方法留在 Skill。
+- 调整岗位职责或交接，改 [agents/](agents/)。这里是九个岗位的唯一原件。产品经理写需求，需求审核员独立复核，设计师做界面，架构师按单设计或独立评审技术方案，开发工程师细化实施计划并实现，代码审核员独立审查，用例设计师设计用例，测试工程师分会话审核和执行，修复工程师处理已登记缺陷。专业方法留在 Skill。
 - 调整分发来源或版本，改 [authoring/distribution.yaml](authoring/distribution.yaml)。[项目脚本](scripts/compose.mjs)在安装时与 AIRules 运行库一同落到项目。改脚本后重新生成分发清单中的摘要。`role.yaml`、`authoring/generated.json` 和 `authoring/out/` 由生成器维护，勿手改。遇到手改差异先核对并保留。
 
 ## 交付前
 
-保留四处人工决定、独立会话、状态机和前后端逻辑闭环两项审核、授权范围、停止与交接条件以及默认共享两轮修复。修改专业能力不改变这些约束。
+保留四处人工决定、独立会话、状态机和前后端逻辑闭环两项审核、方案采用与开工分开核验、授权范围、停止与交接条件以及默认共享两轮修复。修改专业能力不改变这些约束。
 
 在本目录运行 `node scripts/compile.mjs --preview`，核对哪些岗位多了什么。获准实现后运行 `--write` 和 `--check`，自选配置在上述命令后加 `--profile 配置名`。从仓库根运行 `pnpm exec vitest run bundles/lite-workflow/__test__/orchestration.test.mjs`，按影响范围加测安装和业务场景。套装测试放 [__test__/](__test__/)。
 

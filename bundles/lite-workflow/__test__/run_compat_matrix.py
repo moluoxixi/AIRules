@@ -47,15 +47,16 @@ READER_SUITES = [
 ]
 WORKFLOW_SUITES = [
     ("test_lifecycle.py", 103), ("test_archive.py", 17), ("test_lw_dispatch.py", 13),
+    ("test_solutions.py", 11),
     ("test_feature_scan.py", 21), ("test_project.py", 26), ("test_recovery.py", 44),
 ]
 PYTHON_SUITES = READER_SUITES + WORKFLOW_SUITES
 GROUPS = {
-    "full": (VITEST_FILES, 338, PYTHON_SUITES),
+    "full": (VITEST_FILES, 339, PYTHON_SUITES),
     "reader": (READER_FILES, 320, READER_SUITES),
-    "workflow": (WORKFLOW_FILES, 18, WORKFLOW_SUITES),
+    "workflow": (WORKFLOW_FILES, 19, WORKFLOW_SUITES),
 }
-BROWSER_ATLAS_MINIMUM = 32
+BROWSER_ATLAS_MINIMUM = 33
 CODEX_BASELINE = "0.177.3"
 WINDOWS_PATHS = "test_evidence.EvidenceTest.test_partly_anchored_windows_paths_are_rejected_before_execution"
 POSIX_DIRECTORY = "test_lw_connect.ConnectTests.test_directory_swap_cannot_redirect_writes_or_cleanup_into_another_root"

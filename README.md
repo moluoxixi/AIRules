@@ -33,18 +33,20 @@ airules uninstall development --project . --host codex
 
 ## `lite-workflow`
 
-用 `$requirement-flow` 请 Codex 生成只读业务地图。点开功能查产品原文、实现和各端验证结果。用 `$requirement-task` 找回任务采用的版本和下一步。要开发时用 [`$lite-workflow`](bundles/lite-workflow/skills/lite-workflow/SKILL.md) 调度八个角色，由你决定需求归属、验收用例、开发方案与开工范围、归档对象。
+用 `$requirement-flow` 请 Codex 生成只读业务地图。点开功能查产品原文、实现和各端验证结果。用 `$requirement-task` 找回任务采用的版本和下一步。需要讨论、设计或实现时用 [`$lite-workflow`](bundles/lite-workflow/skills/lite-workflow/SKILL.md) 按需调度九个角色，由你决定需求归属、验收用例、开发方案与开工范围、归档对象。技术方案可独立评审、选定和归档，以后再开发。
+
+[查看 LW 协作架构图](bundles/lite-workflow/README.md#协作架构)，了解九个岗位如何交接，以及方案评审和开工授权分别发生在哪一步。
 
 ### 安装
 
-LW 0.22.0 是本地候选版。等配套的安装器和远程套装发布后，先确认 `airules --help` 列出 `--project` 和「必需脚本」，再在目标项目根目录运行以下命令。旧版安装器可能把 LW 装到用户目录。
+LW 0.23.0 为试用版。请使用与远程套装匹配的安装器，先确认 `airules --help` 列出 `--project` 和「必需脚本」，再在目标项目根目录运行以下命令。旧版安装器可能把 LW 装到用户目录。
 
 ```bash
 airules install lite-workflow --project . --host codex
 airules verify lite-workflow --project . --host codex
 ```
 
-LW 默认提供 34 个技能、8 个角色和 1 个手动命令。用 [compose-agents](capabilities/agent-orchestration/skills/compose-agents/SKILL.md) 给当前项目扩展专业技能。同一份 `SKILL.md` 的 YAML 头决定哪些岗位在什么场景使用，正文保存方法。安装后可[在项目内离线更新](bundles/lite-workflow/authoring/README.md#给已安装的项目扩展能力)。Claude Code 提供项目技能、角色、手动命令与只读核对。正式接入、人工审批和独立审核凭据仍须由 Codex 桌面会话核实。
+LW 默认提供 35 个技能、9 个角色和 1 个手动命令。用 [compose-agents](capabilities/agent-orchestration/skills/compose-agents/SKILL.md) 给当前项目扩展专业技能。同一份 `SKILL.md` 的 YAML 头决定哪些岗位在什么场景使用，正文保存方法。安装后可[在项目内离线更新](bundles/lite-workflow/authoring/README.md#给已安装的项目扩展能力)。Claude Code 提供项目技能、角色、手动命令与只读核对。正式接入、人工审批和独立审核凭据仍须由 Codex 桌面会话核实。
 
 ### 功能
 
