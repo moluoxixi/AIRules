@@ -76,7 +76,7 @@ it('documents package installation without a source-link workflow', () => {
     )
     for (const section of [defaultRoleSection, englishRoleSection]) {
       expect(section).toContain(`cp -R /path/to/dist/${role} .agents/`)
-      expect(section).toContain(`node .agents/${role}/install.mjs\n`)
+      expect(section.split(/\r?\n/u)).toContain(`node .agents/${role}/install.mjs`)
       expect(section).toContain(`node .agents/${role}/install.mjs verify`)
       expect(section).not.toContain('npm install --global')
     }
