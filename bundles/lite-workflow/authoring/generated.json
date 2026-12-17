@@ -1,7 +1,7 @@
 {
-  "fingerprint": "3edc359daa9bebe9b937962abe8ff720250072a992758f62d8c01da4db7d25cb",
+  "fingerprint": "a8cbcb486daab84369db1e4e058eb603e99e9eb899cfadb95db0480885adf049",
   "files": {
-    "role.yaml": "876e0fb1cafd941b3e3e172add5fc8ef90eac8935c5052c545df17ee8cbdcaa5",
+    "role.yaml": "b2e9a2d01c248f88bb2a55ab9698f261ba8ae1b653604f9480e14a20bb158951",
     "skills/backend-review/SKILL.md": "5cf913d34bf440348ea97579fab34dbd3cd340ce9d1017eebfeae41e78e1fbe0",
     "skills/backend-review/agents/openai.yaml": "6a18706aee0f5adc0a9a31c23e89fcb2e34a2d235f11929ac57e92e841551488",
     "skills/frontend-review/SKILL.md": "3d0cf01f85ba4bc86045816028519be585d638c7d0a23addc90aa48c8faae43b",

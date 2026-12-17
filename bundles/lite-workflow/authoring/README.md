@@ -28,6 +28,7 @@ node .airules/lite-workflow.runtime/compose.mjs --check
 | 相对此目录的路径 | 维护内容 |
 | --- | --- |
 | [../skills/](../skills/) | 默认通用能力的唯一源码。`lite-workflow`、`requirement-flow`、`requirement-task` 是三个流程入口，只用基础头 |
+| [负责人职责](../skills/lite-workflow/references/lw-lead.md) · [正式流程](../skills/lite-workflow/references/flow.md) | 三端共用，随 `lite-workflow` 入口分发。无需配置 `x-lw` 或新增岗位 |
 | [industries/](industries/) | 一个行业一个目录，可组合 |
 | [personal/](personal/) | 一个代号一个目录，按岗位分配方法 |
 | [profiles/](profiles/) | 项目选择的行业与各岗位使用的个人方法 |

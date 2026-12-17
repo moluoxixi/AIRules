@@ -4,7 +4,7 @@
 <style>text{font-family:system-ui,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}path,rect,circle{vector-effect:non-scaling-stroke}</style>
 <rect width="775" height="632" fill="#ffffff"/>
 <text x="20" y="32" font-size="18" font-weight="600" fill="#1a1c1f">LW 协作架构 · 总览</text>
-<text x="755" y="32" font-size="13" text-anchor="end" fill="#54585d">0.23.0 · 试用版</text>
+<text x="755" y="32" font-size="13" text-anchor="end" fill="#54585d">0.24.0 · 试用版</text>
 <path d="M20 49H755" fill="none" stroke="#d2d2d2"/>
 <g transform="translate(20 56)">
 <g transform="translate(0 0)" stroke-linecap="round" stroke-linejoin="round">

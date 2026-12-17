@@ -7,8 +7,9 @@
 ## 先找唯一的修改位置
 
 - 增加或调整专业能力，先读 [Skill 编写规则](authoring/AGENTS.md)。通用能力直接改 `skills/<名称>/SKILL.md`。行业、个人、共享和第三方能力的入口见[维护指南](authoring/README.md)。不要让用户为每次任务选能力。
-- 调整标准流程，查[主会话](skills/lite-workflow/SKILL.md)、[业务资料](skills/requirement-flow/SKILL.md)和[任务入口](skills/requirement-task/SKILL.md)。只改一个入口时核对另外两个的分工。
-- 调整岗位职责或交接，改 [agents/](agents/)。这里是九个岗位的唯一原件。产品经理写需求，需求审核员独立复核，设计师做界面，架构师按单设计或独立评审技术方案，开发工程师细化实施计划并实现，代码审核员独立审查，用例设计师设计用例，测试工程师分会话审核和执行，修复工程师处理已登记缺陷。专业方法留在 Skill。
+- 调整拆分、调度、分歧协调、重评或交付核验，改[项目负责人职责](skills/lite-workflow/references/lw-lead.md)。调整阶段、审批或恢复条件，改[正式流程](skills/lite-workflow/references/flow.md)。三端共用这两份原件，不把 `lw-lead` 注册为子 Agent 或独立 Skill。
+- 适配 Codex 和 Claude Code 的委派与核验，改[主会话入口](skills/lite-workflow/SKILL.md)，核对[业务资料](skills/requirement-flow/SKILL.md)和[任务入口](skills/requirement-task/SKILL.md)的分工。适配 Orca 的群内点名、派单和回执，改[安装指南](ORCA.md)中的交接模板。
+- 调整专业岗位职责或交接，改 [agents/](agents/)。这里是九个岗位的唯一原件。产品经理写需求，需求审核员独立复核，设计师做界面，架构师按单设计或独立评审技术方案，开发工程师细化实施计划并实现，代码审核员独立审查，用例设计师设计用例，测试工程师分会话审核和执行，修复工程师处理已登记缺陷。专业方法留在 Skill。
 - 调整分发来源或版本，改 [authoring/distribution.yaml](authoring/distribution.yaml)。[项目脚本](scripts/compose.mjs)在安装时与 AIRules 运行库一同落到项目。改脚本后重新生成分发清单中的摘要。`role.yaml`、`authoring/generated.json` 和 `authoring/out/` 由生成器维护，勿手改。遇到手改差异先核对并保留。
 
 ## 交付前

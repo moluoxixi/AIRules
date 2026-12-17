@@ -33,13 +33,13 @@ Trust the project and approve MCP servers when prompted. Project settings descri
 
 ## `lite-workflow`
 
-Use `$requirement-flow` to open a read-only business map in Codex. Follow a feature to its product documents, implementation and test results for each client. Use `$requirement-task` to pick up a task at its recorded version. For exploration, design or delivery, [`$lite-workflow`](bundles/lite-workflow/skills/lite-workflow/SKILL.md) coordinates nine specialist roles as needed. You can review, select and archive a technical design before authorizing development. You decide requirement ownership, test cases, the development plan and start scope, and what to archive.
+Use `$requirement-flow` to open a read-only business map in Codex. Follow a feature to its product documents, implementation and test results for each client. Use `$requirement-task` to pick up a task at its recorded version. For exploration, design or delivery, [`$lite-workflow`](bundles/lite-workflow/skills/lite-workflow/SKILL.md) lets the project lead coordinate nine specialist roles as needed. You can review, select and archive a technical design before authorizing development. You decide requirement ownership, test cases, the development plan and start scope, and what to archive.
 
 [Explore the LW architecture diagrams](bundles/lite-workflow/README.md#协作架构) (in Chinese) to see the role handoffs, design review and authorization to start development.
 
 ### Install
 
-LW 0.23.0 is experimental. Use an installer that matches the remote bundle. Check that `airules --help` lists `--project` and mentions required scripts (必需脚本), then run the commands below from the target project root. Older releases may install LW for the entire user account.
+LW 0.24.0 is experimental. Use an installer that matches the remote bundle. Check that `airules --help` lists `--project` and mentions required scripts (必需脚本), then run the commands below from the target project root. Older releases may install LW for the entire user account.
 
 ```bash
 airules install lite-workflow --project . --host codex

@@ -1,6 +1,6 @@
 schema_version: 2
 role_id: lite-workflow
-role_version: 0.23.0
+role_version: 0.24.0
 status: experimental
 canonical_root: bundles/lite-workflow
 description: Coordinate product discovery, technical design, independent review and implementation with versioned decisions and delivery evidence.
@@ -134,6 +134,8 @@ installation:
         - DESIGN-IT-TWICE.md
       lite-workflow:
         - agents/openai.yaml
+        - references/lw-lead.md
+        - references/flow.md
         - references/connection.md
         - scripts/connect.py
         - references/recovery.md

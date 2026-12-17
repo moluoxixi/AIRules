@@ -466,7 +466,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
         self.assertEqual(vitest.args[2], 180)
         files = [p.name for p in matrix.ORIGINAL.glob("*.test.*") if p.is_file()]
         self.assertCountEqual(matrix.VITEST_FILES, files)
-        self.assertEqual(vitest.kwargs, {"kind": "vitest", "minimum": 339, "minimum_files": len(files)})
+        self.assertEqual(vitest.kwargs, {"kind": "vitest", "minimum": 341, "minimum_files": len(files)})
         self.assertEqual([Path(name).name for name in vitest.args[1][-len(files):]], matrix.VITEST_FILES)
         declared_total = 0
         for name, call in calls.items():

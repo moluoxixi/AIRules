@@ -97,7 +97,7 @@ function fixture() {
     'scripts/compose.mjs',
     '../../scripts/lib/agent-rules.mjs',
     'commands',
-    'skills/lite-workflow/references/recovery.md',
+    'skills/lite-workflow/references',
     'skills/requirement-flow/references/project.md',
     'agents',
     'authoring/distribution.yaml',
@@ -389,14 +389,40 @@ it('prevents sidecars from enabling manual-only tools or shadowing distributed s
   expect(fs.existsSync(at('role.yaml'))).toBe(false)
 })
 
+it('ships the same lead and workflow references in profiles without a new agent or skill', () => {
+  const entry = 'skills/lite-workflow'
+  const profile = build('retail')
+  const manifest = parse(profile.outputs.get('role.yaml')).installation
+  expect(manifest.project.agents.toSorted()).toEqual(roles)
+  expect(manifest.project.orchestration.skills).not.toContain('lw-lead')
+  expect(profile.outputs.has('skills/lw-lead/SKILL.md')).toBe(false)
+  const skill = profile.outputs.get(`${entry}/SKILL.md`).toString()
+  for (const file of ['references/lw-lead.md', 'references/flow.md']) {
+    expect(skill).toContain(`](${file})`)
+    expect(manifest.distribution.required_skill_files['lite-workflow']).toContain(file)
+    expect(profile.outputs.get(`${entry}/${file}`).toString()).toBe(read(path.join(root, entry, file)))
+  }
+  const lead = profile.outputs.get(`${entry}/references/lw-lead.md`).toString()
+  expect(lead).toMatch(/不再委派负责人.*最多两层/u)
+  expect(lead).toMatch(/前置依赖.*验收依据.*并行/u)
+  expect(lead).toMatch(/原始回执.*待回.*不重复派发/u)
+  expect(lead).toMatch(/专业分歧.*成立条件.*验证办法/u)
+  expect(lead).toMatch(/新条件.*受影响岗位.*评估/u)
+  expect(lead).toMatch(/存在缺口.*部分完成.*未验证.*已满足/u)
+})
+
 it('keeps the human decisions and the integration defect handoff in the distributed workflow', () => {
   const standard = build('default')
-  const workflow = read(path.join(root, 'skills/lite-workflow/SKILL.md'))
+  const entry = read(path.join(root, 'skills/lite-workflow/SKILL.md'))
+  expect(entry).toContain('要改动源码')
+  expect(entry).toContain('Claude Code 在这些步骤前停下')
+  const workflow = read(path.join(root, 'skills/lite-workflow/references/flow.md'))
   for (const step of ['人工①', '人工②', '人工③', '人工④'])
     expect(workflow).toContain(step)
   expect(workflow).toContain('只有开发实现和缺陷修复派单')
-  expect(workflow).toContain('要改动源码')
+  expect(workflow).toMatch(/状态机.*前后端逻辑闭环.*分别明确通过/u)
   expect(workflow).toContain('均不授权开工')
+  expect(workflow).toContain('默认共享两轮')
   expect(agent(standard, 'lw-architect')).toContain('拒绝自审')
   expect(agent(standard, 'lw-bugfix')).toContain('代码审核、联调或测试')
   expect(agent(standard, 'lw-developer')).toContain('仅可写获准的方案草稿')

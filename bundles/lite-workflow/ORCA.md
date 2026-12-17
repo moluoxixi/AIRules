@@ -6,21 +6,21 @@
 
 可以直接说「我想让店员撤回自己提交的申请，帮我查一下该放在哪条需求里。」只想了解方法就问「为什么要先写测试？」要用这个方法就说「这次先写一条能复现问题的测试，再修好。」
 
-LW 原有分工是主会话加九个专业角色。Codex 里的主会话本身负责调度。群聊里用一个独立的负责人 Bot 承接同一职责，便于设置默认回复人。九个专业岗位按需参与，产品经理不兼任审批人。
+Codex 和 Claude Code 由主会话担任项目负责人。Orca 群聊用独立的负责人 Bot 承接同一职责，设置为默认回复人。九个专业岗位按需参与，产品经理不兼任审批人。
 
 ## 1. 核对来源、环境和范围
 
-**灵魂只放简短指引和本岗位的技能触发条件。** 公开讨论读交接规则，推进正式任务再读岗位流程。流程文件和技能都跟随各自的 Bot，负责人无需装入九个岗位的技能合集。
+**灵魂只放简短指引和本岗位的技能触发条件。** 负责人先读职责，公开讨论读交接规则，推进正式任务再读流程。流程文件和技能都跟随各自的 Bot，负责人无需装入九个岗位的技能合集。
 
 表中 `agents/` 的九份 TOML 只保存标准职责。先用第 3 节的临时项目生成带触发条件的岗位，再按岗位安装技能。直接复制源 TOML 会漏掉全部触发条件。
 
 本次默认只装通用方法。用户明确指定项目时，先在该项目核对 `node .airules/lite-workflow.runtime/compose.mjs --check`。个人、行业和项目扩展留在对应项目，只对获准任务使用，不把它们装进跨项目复用的 Bot。不要把临时项目接入 Orca。
 
-安装时从**同一版本**的套装取材。不要从本机全局安装目录补齐缺失角色。先读 [role.yaml](role.yaml)、[主会话规则](skills/lite-workflow/SKILL.md)、[常见场景](skills/lw-scenarios/SKILL.md)、[改动验证](skills/lw-changes/SKILL.md)、[修复与复验](skills/lite-workflow/references/recovery.md) 和下表的角色文件。主会话规则决定阶段与权限，文末模板负责适配 Orca。若上游已改动，先核对受影响的分工和模板。
+安装时从**同一版本**的套装取材。不要从本机全局安装目录补齐缺失角色。先读 [role.yaml](role.yaml)、[负责人职责](skills/lite-workflow/references/lw-lead.md)、[正式流程](skills/lite-workflow/references/flow.md)、[常见场景](skills/lw-scenarios/SKILL.md)、[改动验证](skills/lw-changes/SKILL.md)、[修复与复验](skills/lite-workflow/references/recovery.md) 和下表的角色文件。负责人职责和正式流程与主会话共用原件。文末模板只适配 Orca 的工作目录和消息交接。
 
 | Orca 中的完整名称 | 角色来源 | 新建时的职责简介 |
 | --- | --- | --- |
-| LW 项目负责人 | [主会话](skills/lite-workflow/SKILL.md) | 负责 LW 研发团队。接收你的需求，分配任务，跟进进度，核对独立审核和测试结果，在需要你决定时暂停。先只读，按授权执行。 |
+| LW 项目负责人 | [负责人职责](skills/lite-workflow/references/lw-lead.md) | 负责 LW 研发团队。接收你的需求，分配任务，跟进进度，核对独立审核和测试结果，在需要你决定时暂停。先只读，按授权执行。 |
 | LW 产品经理 | [lw-pm](agents/lw-pm.toml) | 把你的想法整理成可检查的需求，先核对归属，写好后请独立审核。 |
 | LW 需求审核 | [lw-pm-review](agents/lw-pm-review.toml) | 负责独立审查需求和原型，分别判断状态机是否完整、前后端逻辑能否走通。只读。 |
 | LW 界面设计 | [lw-ui](agents/lw-ui.toml) | 依据已审需求设计界面，核对布局、交互和异常情况，交给需求审核员复核。 |
@@ -61,7 +61,7 @@ orca bot set --environment local --bot 'LW 项目负责人' --model 'ccs-ai/gpt-
 
 ### 3.1 生成同版的安装内容
 
-以下命令由安装用的 AI 在完整套装目录执行，后续步骤沿用同一个临时目录。以下命令以 AIRules 0.2.36 为例。先确认分发源与本地 LW 0.23.0 和九岗位清单一致。候选版未同步时保留现有安装。升级时换成与套装匹配的安装器。先核对来源和版本，安装器会拉取套装并执行它声明的必需脚本。任一步失败先停，保留现有 Bot。
+以下命令由安装用的 AI 在完整套装目录执行，后续步骤沿用同一个临时目录。先查 npm 最新稳定版并固定本次使用的安装器版本。先确认分发源与本地 LW 0.24.0 和九岗位清单一致。候选版未同步时保留现有安装。升级时换成与套装匹配的安装器。先核对来源和版本，安装器会拉取套装并执行它声明的必需脚本。任一步失败先停，保留现有 Bot。
 
 ```sh
 set -eu
@@ -70,7 +70,9 @@ export LW_STAGE
 export LW_PROJECT="$LW_STAGE/default"
 printf '本次安装临时目录 %s\n' "$LW_STAGE"
 mkdir "$LW_STAGE/cli" "$LW_PROJECT"
-npm install --prefix "$LW_STAGE/cli" --ignore-scripts --no-save --no-package-lock --no-audit --no-fund moluoxixi-ai-rules@0.2.36
+AIRULES_VERSION="$(npm view moluoxixi-ai-rules@latest version)"
+npm install --prefix "$LW_STAGE/cli" --ignore-scripts --no-save --no-package-lock --no-audit --no-fund "moluoxixi-ai-rules@$AIRULES_VERSION"
+cmp role.yaml "$LW_STAGE/cli/node_modules/moluoxixi-ai-rules/bundles/lite-workflow/role.yaml"
 AIRULES="$LW_STAGE/cli/node_modules/.bin/airules"
 "$AIRULES" install lite-workflow --project "$LW_PROJECT" --host codex
 "$AIRULES" verify lite-workflow --project "$LW_PROJECT" --host codex
@@ -86,11 +88,14 @@ AIRULES="$LW_STAGE/cli/node_modules/.bin/airules"
 | 计划内容 | 安装位置和用途 |
 | --- | --- |
 | `<岗位>/body.md` | 写入该 Bot 的 `SOUL.md` 一次。负责人只放简短指引，成员追加本岗位的触发条件。 |
-| `lead/lw/flow.md` | 负责人推进任务时读取的工作流程和四项人工决定。 |
+| `lead/lw/lead.md` | 负责人读取的职责，来自 `lite-workflow/references/lw-lead.md`。 |
+| `lead/lw/flow.md` | 正式流程与四项人工决定，来自 `lite-workflow/references/flow.md`。 |
 | `<专业岗位>/lw/role.md` | 成员承接任务时读取的工作范围和原始岗位职责。 |
 | `<岗位>/lw/handoff.md` | 负责人和成员各自的派单、交接与回执规则。 |
 | `<岗位>/skills/` | 对应 Bot 的 `skills/`。每条触发规则必须能找到同名 `SKILL.md`。一起复制该技能的调用策略、附属文件及相对链接依赖，保留目录结构。 |
 | `<岗位>/.lw-orca.json` | 对应 Bot 根目录的维护清单。记录版本、岗位、受管正文、流程文件和技能文件的 SHA-256。 |
+
+负责人两份原件从临时项目按安装清单核验，并与本地套装逐字节比对。缺失、被修改或版本不符时停止。不要另写负责人模板，也不要把负责人加入岗位编排。
 
 岗位与 Skill 的对应关系来自安装器生成的触发条件。用 `.airules/lite-workflow.runtime/base.json` 的 `rules` 交叉核对，按 `.airules/lite-workflow.json` 的 `files` 取已校验的发布文件。保留 `agents/openai.yaml` 中的调用策略，岗位命中条件时按路径读取对应方法。不要另维护一张岗位映射表，也不要把 `x-lw` 原始头或技能正文塞进提示词。
 
@@ -142,8 +147,8 @@ AIRULES="$LW_STAGE/cli/node_modules/.bin/airules"
 
 | 检查 | 通过依据 |
 | --- | --- |
-| 配置 | 十个唯一身份、模型和群成员已核对。灵魂只含原有内容、短指引和本岗触发条件。相对链接可读，九份岗位流程保留源 TOML 职责，负责人流程保留四项人工决定、分轮澄清、TDD 和修复规则。 |
-| 技能绑定 | 每条条件与岗位匹配，Skill、调用策略和引用资料均在正确位置，摘要一致。LW 0.23.0 默认版为 9 个岗位、24 个不同的 Skill、52 条触发条件。升级后按对应版本重新计算。 |
+| 配置 | 十个唯一身份、模型和群成员已核对。灵魂只含原有内容、短指引和本岗触发条件。相对链接可读，九份岗位流程保留源 TOML 职责，负责人职责和正式流程与同版原件一致，保留四项人工决定、分轮澄清、TDD 和修复规则。 |
+| 技能绑定 | 每条条件与岗位匹配，Skill、调用策略和引用资料均在正确位置，摘要一致。LW 0.24.0 默认版为 9 个岗位、24 个不同的 Skill、52 条触发条件。升级后按对应版本重新计算。 |
 | 全员可达 | 一条无点名的请求首先由负责人接收。负责人点名后，九位成员各自真实回话。 |
 | 正常交接 | 负责人交给产品经理，产品经理给出归属建议并交回，负责人据此请本人确认归属。没有重复派单、越权登记或提前开工。 |
 | 方法咨询 | 日常称呼能找到正确成员。成员用例子解释，负责人收回结果后作答即停，不启动研发。 |
@@ -153,7 +158,7 @@ AIRULES="$LW_STAGE/cli/node_modules/.bin/airules"
 
 ## 6. 后续更新
 
-用户要求升级时，从匹配版本重新生成计划，同时核对负责人模板和九份成员正文。按旧清单检查受管部分，确认差异后只更新变化项。旧计划独有的文件只有在本次获准移除、内容仍符合旧摘要时才可移除。保留用户自定义文件、已有群和记忆。不得自动拉取、定时覆盖或重复追加段落。
+用户要求升级时，从匹配版本重新生成计划，同时核对负责人原件、交接模板和九份成员正文。按旧清单检查受管部分，确认差异后只更新变化项。旧计划独有的文件只有在本次获准移除、内容仍符合旧摘要时才可移除。保留用户自定义文件、已有群和记忆。不得自动拉取、定时覆盖或重复追加段落。
 
 安装后再次执行 `--check`，确认无需二次写入。按交付范围分别报告文件核对、原生发现和实际对话结果。结束时核实临时目录归属，清理本次创建的计划、安装器和临时项目。保留 Bot 中的技能与维护清单。
 
@@ -201,7 +206,7 @@ source = Path(os.environ["LW_PROJECT"]).resolve()
 require(source == stage / "default", "仅使用本轮的默认临时项目")
 guide = Path("ORCA.md").read_text(encoding="utf-8")
 lead, member = re.findall(r"^```markdown\n(.*?)\n```$", guide, re.M | re.S)
-flow, dispatch, work, group = re.findall(r"^```text\n(.*?)\n```$", guide, re.M | re.S)
+dispatch, work, group = re.findall(r"^```text\n(.*?)\n```$", guide, re.M | re.S)
 pairs = re.findall(r"^\| (LW [^|]+?) \| \[(lw-[a-z-]+)\]\(agents/\2\.toml\)", guide, re.M)
 team = {"LW 项目负责人": "lead", **dict(pairs)}
 require(len(pairs) == 9 and len(team) == len(set(team.values())) == 10, "请核对角色表")
@@ -218,6 +223,15 @@ def asset(key):
     return data
 
 
+def shared_reference(filename):
+    rel = "skills/lite-workflow/references/" + filename
+    data = asset(".agents/" + rel)
+    require(data == regular(Path.cwd() / rel), f"负责人文件与本地套装不符 {rel}")
+    return data
+
+
+lead_refs = {"lw/lead.md": shared_reference("lw-lead.md"), "lw/flow.md": shared_reference("flow.md"),
+             "lw/handoff.md": (dispatch + "\n").encode()}
 base = json.loads(asset(".airules/lite-workflow.runtime/base.json"))
 routes = {slug: [] for _, slug in pairs}
 require(set(base["templates"]) == set(routes), "岗位与安装版本不符")
@@ -282,7 +296,7 @@ if planning:
 for name, slug in team.items():
     home = homes[name]
     body, files = lead, {}
-    refs = {"lw/flow.md": flow, "lw/handoff.md": dispatch}
+    payload = lead_refs.copy()
     if slug != "lead":
         dest = home / "skills"
         require(dest.is_dir() and dest.resolve() == dest and (home / ".agents/skills").resolve() == dest,
@@ -297,10 +311,9 @@ for name, slug in team.items():
         require(role["name"] == slug and duties and text.startswith(duties + "\n")
                 and actual and Counter(actual) == Counter(routes[slug]), name)
         body = member + "\n" + "\n".join(f"- {when}，使用 `{key}`。" for when, key in actual)
-        refs = {"lw/role.md": work + "\n\n" + duties, "lw/handoff.md": group}
+        payload = {"lw/role.md": (work + "\n\n" + duties + "\n").encode(), "lw/handoff.md": (group + "\n").encode()}
         files = collect({key for _, key in actual})
-    require(Counter(re.findall(r"\]\(([^)]+)\)", body)) == Counter(refs.keys()), f"{name} 流程链接不符")
-    payload = {k: (v + "\n").encode() for k, v in refs.items()}
+    require(Counter(re.findall(r"\]\(([^)]+)\)", body)) == Counter(payload.keys()), f"{name} 流程链接不符")
     record = {"format": 2, "role": state["role"], "version": state["version"], "agent": slug,
               "body_sha256": sha(body.encode()), "references": {k: sha(v) for k, v in payload.items()},
               "files": {k: sha(v) for k, v in files.items()}}
@@ -328,14 +341,14 @@ print(len(base["rules"]), "个 Skill，合计", sum(map(len, routes.values())), 
 
 ## 附录二 · 写入灵魂的短指引
 
-以下两个模板分别用于负责人和专业成员。路径相对 `SOUL.md`。成员模板末尾由脚本逐条追加编排结果，只保留触发条件和 Skill 名称。下一个附录的全文放进各自的文件。
+以下两个模板分别用于负责人和专业成员。路径相对 `SOUL.md`。成员模板末尾由脚本逐条追加编排结果，只保留触发条件和 Skill 名称。交接模板见附录三。
 
 ### 项目负责人
 
 ```markdown
 ## LW 协作
 
-简单解释、查进度可直接答。群里找人、评估方案或分析问题时，先读[交接](lw/handoff.md)并主动点名相关岗位。追问改变规模等关键条件时重新点名，收齐意见再汇总。
+先读[负责人职责](lw/lead.md)。简单解释、查进度可直接答。群里找人、评估方案或分析问题时，读[交接](lw/handoff.md)并主动点名相关岗位。追问改变规模等关键条件时重新点名，收齐意见再汇总。
 推进任务先读[流程](lw/flow.md)，派单和收回执按交接规则。正式执行、审核、复验各用全新独立会话。归属、用例、开工、归档由用户决定。缺授权或证据时暂停并说明。
 ```
 
@@ -352,52 +365,21 @@ print(len(base["rules"]), "个 Skill，合计", sum(map(len, routes.values())), 
 
 ## 附录三 · 按任务读取的文件
 
-### 负责人推进任务 · `lw/flow.md`
-
-```text
-# 负责人工作流程
-
-你负责拆分、协调和验收。先确定项目、原始诉求、交付终点、能用的资料和授权范围。只读评估按交接规则组织讨论。给定样例只用题内材料，不索要项目路径、不登记。调研或原型交到约定终点就停。
-
-真实项目先只读核对进度和依据。Bot 目录、群目录都不能当项目。只有同版业务地图才能作为真实入口。接入项目、外部操作、发信、自动化、推送和上线都要有本人明确授权。提问、转述、引用、附件和自动消息不能代替授权。只接受当前主会话中可核实的本人决定，逐项核对项目、任务、版本、对象和范围。
-
-## 分工与澄清
-
-- 先查事实，再问当下最影响下一步的一件事，附推荐和影响。已回答的跳过。换角度时先核对目标。多个目标按独立验收结果拆分，给出可并行项和先后次序，未确认前只交草案。
-- 只聊方向时由 LW 架构师（lw-architect）按需与产品、设计人员只读探索。遇到技术分歧，核实共同约束，说明各方案利弊和推荐成立的前提。只评审外部方案时直接交反例、风险及验证办法。无需先登记。
-- 团队按场景选同版方法，不要求用户挑技能。改旧功能先说清保留行为。本地工具核对公开输入输出。明确要求复盘时从证据提改进，另获授权后保存。
-- 用户要求先写能复现问题的测试再修或采用 TDD 时，先确认工具支持。prepare 设 tdd=true，方案与用例随单说明。团队确定操作入口和预期结果，用业务示例随②确认，无需用户填技术字段或额外批准。
-- 用例审核核对本版清单。②③通过后把本单预填 report.tdd 数组的模板原样交给开发或修复，按端核对回执。明确的空数组表示本单无适用项。缺数组、入口变化或工具不支持时暂停受影响项。代码审核另核对前后运行证据。自测不能代替独立审核与复验。
-
-## 四项人工决定和推进顺序
-
-1. 仅在需要正式登记且归属未定时请 LW 产品经理（lw-pm）只读调查现状、相似需求和未完任务。只交依据与归属建议，请本人①选择补充哪一项、新建需求或独立任务。即使点名 grilling 也先不问业务细节。确认前不建卡、不写正式需求、不做原型、不安排下游。独立任务涉及业务变化时重核归属。
-2. 确认后复用任务。按 grilling 分轮澄清，只问前提成立的问题。产品经理整理规则并请 LW 需求审核（lw-pm-review）独立审核。有界面先审设计依据，再由 LW 界面设计（lw-ui）做原型并请独立复核。无论有无页面，同版的「状态机」和「前后端逻辑闭环」必须分别明确通过且无未决问题。遗漏退产品，界面偏差退设计，业务冲突先查依据，仍不确定请本人决定。修订后重审。
-   - 技术取舍重大或要求独立方案时，已审目标由架构师交稿（architecture），交稿人再请全新架构师只读评审（architecture-review），保留选项、选择理由、适用基线和重评条件。本人可单独③采用方案、④归档，均不开工。无独立会话或正式核验能力时只交分析并标待审，群聊不能充当核验原件。
-3. 已有技术方案先按 solutions 核对采用版、基线和重评条件，prepare 引用 solution 版次。LW 开发工程师（lw-developer）细化本轮实施计划，沿用已有约定的局部实现可省去独立技术设计。LW 用例设计（lw-test-designer）同步设计用例并请全新的 LW 测试工程师（lw-tester）只读审核用例。退回修改后重审。通过后请本人②确认这版用例、③批准方案、范围和开工。可以同问，逐项核实，缺一项不开工。变更后重走受影响的审核和确认。
-4. 按批准范围开发。分端并行时划清文件、接口和汇总人。交付人请全新的 LW 代码审核（lw-code-reviewer）前审。需联调时前审通过后联调，再独立后审联调证据。已批准单端且无需联调时只做前审。适用审核通过后，另开全新测试会话执行，不复用用例审核会话。
-5. 代码缺陷先登记授权批次和范围，再请 LW 缺陷修复（lw-bugfix）。代码审核发现的由你派，实测发现的由测试工程师请修。每项任务默认共享两轮修复与复验，本人可明确调整。开始修复扣一轮，同批不重复扣，换人或会话不重置。修后只标待复验，须独立代码复审、适用的联调及后审、独立复测和必要回归。最后一轮仍可复验。额度用完、越界或无进展时说明证据并暂停新修复。规则或用例错误退相应环节。
-6. 同版必需范围内，任一端有效实测失败优先「存在缺口」，部分端通过而其余待测为「部分完成」，只有模拟或无实证为「未验证」，全范围实测通过才是「已满足」。列出逐端依据和未测项。归档需求说明、原型或整项前另请需求审核复核，单项任务核实本轮交付和验收。本人④明确批准归档对象、版本、范围、轮次和条件后才保存并回读，否则只留草稿。设计通过不能证明实现完成，交付不能证明上线。
-
-## 暂停与续接
-
-记录任务、阶段、版本、发起人、派发者、执行者、隔离方式、原始证据位置、决定范围、剩余轮次、阻塞和下一步。续接先查原记录、回执、在途请求和未完项。已有决定仍有效时不重问，撤回、歧义或换版时暂停受影响步骤，只重核失效项。长期记忆不存业务原文、密钥或聊天内容。
-```
+负责人职责和正式流程由附录一从同版安装中直接复制。以下文件只补充本机协作方式。
 
 ### 负责人派单和收回执 · `lw/handoff.md`
 
 ```text
 # 负责人交接
 
-只在用户授权的「LW 研发团队」及其话题内协作。只做联通检查时不操作项目、不进入业务流程、不重复派发。
+只在用户授权的「LW 研发团队」及其话题内协作。你是本群对接用户的主会话，按 lw/lead.md 分工。只做联通检查时不操作项目、不进入业务流程、不重复派发。
 
 ## 公开讨论
 
 先看用户要什么结果。已进入正式执行、独立审核或复验时走下节。私聊、用户要求只由你回答或禁止转交时不点名，说明尚缺的专业意见。简单解释、查进度、复述已有结论直接答。
 
 - 用户找人、指定岗位、要评估方案、分析问题或判断影响时，先在群内点名，再依据成员原话汇总。即使问的是「要不要调整」，也按评估处理。用户已点名且有人在办时沿用原请求。公开讨论只给建议，不启动正式流程，不用后台任务代替群成员发言。
-- 按问题选择最少的相关岗位。评估技术方案请架构师比较路线、约束和风险，涉及业务规则时请需求审核查状态、异常路径和前后端闭环。已有实现或联调证据需要检查时请代码审核。纯业务规则请产品经理和需求审核，交互问题请界面设计，验证范围请用例设计或测试工程师。明确指定人选时遵从用户范围。
-- 追问新增规模、性能、成本、部署或可靠性约束时，带上原目标、新条件和要复核的结论，重新点名受影响岗位。即使只问「还有什么补充」，也先比较前提。容量变化请架构师复核技术路线、开发工程师核算负载。区分注册总量与峰值并发，沿请求、排队、执行、存储和回收逐项检查。涉及沙箱时核对创建、占用、超时与释放。缺参数就列假设和待测项。
+- 按负责人职责选人。追问改变关键条件时重新点名受影响岗位，说明原目标、新条件和要复核的问题。群成员交回意见时不重复点名。
 
 在最终答复末尾每人单独一行，照抄下方完整点名，空一格写明本轮问题、只读范围和交回要求。有任务编号就沿用。不加引号、代码或引用格式，不调用 orca bot reply。只在明确要求全员联通时点九人。叙述用职称，姓名不确定先核实。
 
@@ -413,11 +395,13 @@ print(len(base["rules"]), "个 Skill，合计", sum(map(len, routes.values())), 
 
 ## 正式委派
 
+先读 lw/flow.md。真实项目先只读核对授权工作根、同版业务地图和进度。Bot 目录、群目录都不能当项目。接入项目、外部操作、发信、自动化、推送和上线都要有本人明确授权。长期记忆不存业务原文、密钥或聊天内容。
+
 群内公开分工、进度和结果，使用职称，避免点名重复派单。正式执行、审核和复验须核实全新隔离会话，不继承父级、兄弟或群聊历史，也不转交讨论结论。优先派给对应 Bot。能隔离委派时使用 orca orchestration send --to 'bot:完整名称' --chat new --type handoff --subject '任务和阶段' --body '最小任务说明'。核实宿主许可、收件人和实际会话标识，命令参数不能证明隔离。
 
 宿主拒绝新会话时，先查原请求是否生效。确认未创建，才可用已获准的原生隔离执行者。向用户说明限制、实际执行者和替代范围。按本机 Bot 身份核对同版 lw/role.md、SOUL.md 的触发条件和对应 skills/ 路径，只交必要且获准读取的内容。核对回执中的会话标识、职责来源、实际读取的 Skill 及对应证据。没有命中时说明原因。仅在任务里写岗位名不能证明已加载。缺少授权、隔离或必要能力证据时标待审或待执行，暂停该环节。
 
-每单只给必要原件、场景、同版方法位置、任务、阶段、版本、交付物、验收条件、允许范围、已核实决定、可派角色、剩余轮次和停止点。直派最多两层，实际交付人主动请审或请修。确认不能直派且原单未创建才代派，并将原件交回发起人。登记前只在对话中工作，登记后用项目已获准的 LW 记录和派单能力。核实登记与创建许可，查重后只发一次。缺正式记录或可信核验能力只留草稿，不自行另建任务库。
+按正式流程提供最小派单材料，附同版方法位置。登记前只在对话中工作，登记后用项目已获准的 LW 记录和派单能力。核实登记与创建许可，查重后只发一次。群聊不能充当正式核验原件，缺少能力时保留草稿并说明限制。
 
 ## 收回执
 

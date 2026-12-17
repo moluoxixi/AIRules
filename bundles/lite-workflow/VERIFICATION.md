@@ -2,6 +2,12 @@
 
 日常测试和安装不需要历史附件。可复用的测试与样例在 [__test__/](__test__/) 中，日志、截图、对话和附件包留在仓库外。
 
+## 0.24.0 项目负责人和正式流程共用原件
+
+- 默认版及六种自选配置均完成预览、生成和校验。[负责人职责](skills/lite-workflow/references/lw-lead.md)和[正式流程](skills/lite-workflow/references/flow.md)逐字节一致。默认版仍有九个专业岗位、52 条触发条件，岗位提示长度未变。
+- [安装回归](__test__/role.test.ts)在临时项目核对 Codex、Claude Code 两端的文件和派发校验。两端均拒绝派发 `lw-lead`，任一原件被改动时阻止角色加载。用十个模拟 Bot 执行 [Orca 附录](ORCA.md)的 `--plan` 和 `--check`，验证负责人文件、摘要及版本不符时的拦截。未向真实群发消息，未核验三个宿主的实际协作回执。
+- 在 Linux、Node.js 24、Python 3.12 下，类型检查、变更文件 ESLint 和打包安装验证通过。按下方命令使用独立的临时用户目录和临时文件目录，全仓 56 个测试文件共 1,022 项通过，跳过一项 macOS 专用检查。临时目录的祖先若有空的 `.git` 占位目录，业务地图测试会把普通目录当作无法核验的仓库。
+
 ## 0.23.0 方案设计与独立评审 · 2026 年 12 月 16 日
 
 本地验证使用 Linux、Node.js 22、Python 3.12、Playwright 和无界面 Chromium。安装检查在临时项目中进行。下列结果不证明真实 Codex、Claude Code 或 Orca 成员会按预期协作，仍需在有相应授权和原生回执的宿主中验收。
@@ -39,7 +45,7 @@
   pnpm typecheck
   pnpm verify:packed-airules
   node bundles/lite-workflow/scripts/compile.mjs --check
-  HOME="$(mktemp -d)" node node_modules/vitest/vitest.mjs run --maxWorkers=2 --no-cache
+  HOME="$(mktemp -d)" TMPDIR="$(mktemp -d)" node node_modules/vitest/vitest.mjs run --maxWorkers=2 --no-cache
   node --import tsx bundles/lite-workflow/__test__/verify_skill_install.mjs
 )
 

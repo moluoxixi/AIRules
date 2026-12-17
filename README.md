@@ -33,13 +33,13 @@ airules uninstall development --project . --host codex
 
 ## `lite-workflow`
 
-用 `$requirement-flow` 请 Codex 生成只读业务地图。点开功能查产品原文、实现和各端验证结果。用 `$requirement-task` 找回任务采用的版本和下一步。需要讨论、设计或实现时用 [`$lite-workflow`](bundles/lite-workflow/skills/lite-workflow/SKILL.md) 按需调度九个角色，由你决定需求归属、验收用例、开发方案与开工范围、归档对象。技术方案可独立评审、选定和归档，以后再开发。
+用 `$requirement-flow` 请 Codex 生成只读业务地图。点开功能查产品原文、实现和各端验证结果。用 `$requirement-task` 找回任务采用的版本和下一步。需要讨论、设计或实现时，调用 [`$lite-workflow`](bundles/lite-workflow/skills/lite-workflow/SKILL.md)。项目负责人按需协调九个专业岗位。你决定需求归属、验收用例、开发方案与开工范围、归档对象。技术方案可独立评审、选定和归档，以后再开发。
 
 [查看 LW 协作架构图](bundles/lite-workflow/README.md#协作架构)，了解九个岗位如何交接，以及方案评审和开工授权分别发生在哪一步。
 
 ### 安装
 
-LW 0.23.0 为试用版。请使用与远程套装匹配的安装器，先确认 `airules --help` 列出 `--project` 和「必需脚本」，再在目标项目根目录运行以下命令。旧版安装器可能把 LW 装到用户目录。
+LW 0.24.0 为试用版。请使用与远程套装匹配的安装器，先确认 `airules --help` 列出 `--project` 和「必需脚本」，再在目标项目根目录运行以下命令。旧版安装器可能把 LW 装到用户目录。
 
 ```bash
 airules install lite-workflow --project . --host codex

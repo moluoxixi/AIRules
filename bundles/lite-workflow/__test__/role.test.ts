@@ -36,6 +36,9 @@ const tests = fileURLToPath(new URL('.', import.meta.url))
 const bundleDirectory = path.resolve(tests, '..')
 const repo = path.resolve(bundleDirectory, '../..')
 const skill = path.join('.agents', 'skills', flowSkill)
+const leadFiles = { 'lw-lead.md': 'lw/lead.md', 'flow.md': 'lw/flow.md' }
+const orcaGuide = readFileSync(path.join(bundleDirectory, 'ORCA.md'), 'utf8')
+const orcaRoles = [...orcaGuide.matchAll(/^\| (LW [^|]+?) \| \[(lw-[a-z-]+)\]\(agents\/\2\.toml\)/gmu)]
 
 function distributedSkill(file: string) {
   const original = readFileSync(file, 'utf8')
@@ -47,16 +50,14 @@ function distributedSkill(file: string) {
 }
 
 it('keeps the Orca team aligned with the local LW roles and review steps', () => {
-  const guide = readFileSync(path.join(bundleDirectory, 'ORCA.md'), 'utf8')
-  const roles = [...guide.matchAll(/^\| (LW [^|]+?) \| \[(lw-[a-z-]+)\]\(agents\/\2\.toml\)/gmu)]
-  const names = ['LW 项目负责人', ...roles.map(match => match[1])]
+  const names = ['LW 项目负责人', ...orcaRoles.map(match => match[1])]
   expect(names).toHaveLength(10)
   expect(new Set(names).size).toBe(names.length)
-  expect(roles.map(match => `${match[2]}.toml`).sort()).toEqual(readdirSync(path.join(bundleDirectory, 'agents')).sort())
-  const souls = [...guide.matchAll(/^```markdown\n([\s\S]*?)\n```$/gmu)].map(match => match[1]!)
+  expect(orcaRoles.map(match => `${match[2]}.toml`).sort()).toEqual(readdirSync(path.join(bundleDirectory, 'agents')).sort())
+  const souls = [...orcaGuide.matchAll(/^```markdown\n([\s\S]*?)\n```$/gmu)].map(match => match[1]!)
   expect(souls).toHaveLength(2)
   const links = (text: string) => [...text.matchAll(/\]\(([^)]+)\)/gu)].map(match => match[1])
-  expect(links(souls[0]!)).toEqual(['lw/handoff.md', 'lw/flow.md'])
+  expect(links(souls[0]!)).toEqual(['lw/lead.md', 'lw/handoff.md', 'lw/flow.md'])
   expect(links(souls[1]!)).toEqual(['lw/role.md', 'lw/handoff.md'])
   // Both decisions must be visible before the bot chooses which reference to open.
   expect(souls[0]).toMatch(/找人.*评估方案.*分析问题.*主动点名/u)
@@ -68,35 +69,39 @@ it('keeps the Orca team aligned with the local LW roles and review steps', () =>
     expect(soul).toContain('全新独立会话')
     expect(soul).not.toMatch(/@LW |orca orchestration|本版角色职责|report\.tdd|，使用 `/u)
   }
-  const templates = [...guide.matchAll(/^```text\n([\s\S]*?)\n```$/gmu)].map(match => match[1]!)
-  expect(templates).toHaveLength(4)
-  const [flow, dispatch, work, group] = templates
-  for (const [, name, slug] of roles)
-    expect(flow).toContain(`${name}（${slug}）`)
+  const templates = [...orcaGuide.matchAll(/^```text\n([\s\S]*?)\n```$/gmu)].map(match => match[1]!)
+  expect(templates).toHaveLength(3)
+  const [dispatch, work, group] = templates
+  const reference = (file: string) => readFileSync(path.join(bundleDirectory, 'skills/lite-workflow/references', file), 'utf8')
+  const lead = reference('lw-lead.md')
+  const flow = reference('flow.md')
+  const titles = new Map([...flow.matchAll(/(\p{Script=Han}+)（`(lw-[a-z-]+)`）/gu)].map(([, title, slug]) => [slug, title]))
+  for (const [, name, slug] of orcaRoles)
+    expect(titles.get(slug)).toContain(name.slice('LW '.length))
   // Orca treats a job title with an extra suffix as plain text, so nobody receives the handoff.
   const mentions = (text: string) => [...new Set([...text.matchAll(/@(LW [\p{L}\p{N}-]+)/gu)].map(match => match[1]))].sort()
   expect(mentions(dispatch!)).toEqual(names.slice(1).sort())
   expect(dispatch).toContain('代码审核员 → @LW 代码审核')
   const [discussion, formalAndResults] = dispatch!.split('## 正式委派')
   const [formal, results] = formalAndResults!.split('## 收回执')
-  expect(discussion).toMatch(/评估技术方案请架构师.*需求审核.*已有实现或联调证据.*代码审核/u)
-  expect(discussion).toMatch(/容量变化.*架构师.*开发工程师.*并发.*沙箱/u)
-  expect(guide).toMatch(/首轮核对架构师和需求审核.*第二轮核对架构师和开发工程师/u)
-  expect(flow).toMatch(/架构师交稿.*全新架构师只读评审/u)
+  expect(lead).toMatch(/评估技术方案请架构师.*需求审核.*已有实现或联调证据.*代码审核/u)
+  expect(lead).toMatch(/容量变化.*架构师.*开发工程师.*并发.*沙箱/u)
+  expect(orcaGuide).toMatch(/首轮核对架构师和需求审核.*第二轮核对架构师和开发工程师/u)
+  expect(flow).toMatch(/架构师.*交稿.*全新架构师.*只读评审/u)
   expect(discussion).toContain('不用后台任务代替群成员发言')
   expect(discussion).not.toContain('orchestration send')
   expect(formal).toContain('全新隔离会话')
   expect(formal).toMatch(/确认未创建.*实际执行者.*职责来源.*实际读取的 Skill.*待审/u)
   expect(results).toMatch(/未收齐.*不重复点名.*收齐后汇总/u)
   expect(mentions(group!)).toEqual(['LW 项目负责人'])
-  for (const step of ['①', '②', '③', '④', 'grilling', 'tdd=true', '单端', '独立复测'])
+  for (const step of ['①', '②', '③', '④', 'grilling', '"tdd":true', '单端', '独立复测'])
     expect(flow).toContain(step)
   expect(work).toContain('本版角色职责')
   expect(group).toContain('最终答复')
   expect(group).toContain('消息 ID')
   expect(group).toContain('不签发正式审核结论')
-  for (const text of [...souls, ...templates])
-    expect(text).not.toMatch(/\.(?:agents|codex)\/skills\/|\.local\/share\/airules\//u)
+  for (const text of [...souls, ...templates, lead, flow])
+    expect(text).not.toMatch(/\.(?:agents|codex|claude)\/skills\/|\.local\/share\/airules\//u)
 })
 
 async function stageShared(home: string, manifest: Awaited<ReturnType<typeof loadVendorManifest>>) {
@@ -121,6 +126,22 @@ async function stageShared(home: string, manifest: Awaited<ReturnType<typeof loa
       }
     }
   }
+}
+
+function mockVendorCheckout(upstream: string) {
+  return vi.spyOn(vendorSync, 'ensureVendorRepo').mockImplementation((scratch, vendor) => {
+    const clone = path.join(scratch, vendor.cloneDir)
+    cpSync(path.join(upstream, vendor.cloneDir), clone, { recursive: true, filter: () => true })
+    return clone
+  })
+}
+
+async function stageProject(upstream: string, manifest: Awaited<ReturnType<typeof loadVendorManifest>>) {
+  await stageShared(upstream, manifest)
+  const source = path.join(upstream, manifest.vendors['requirement-flow-role'].cloneDir, 'bundles', bundle)
+  for (const name of ['role.yaml', 'skills', 'agents', 'commands', 'authoring/external', 'scripts/compose.mjs'])
+    await cp(path.join(bundleDirectory, name), path.join(source, name), { recursive: true })
+  return source
 }
 
 // These fixtures simulate a pre-project installation for reading existing
@@ -472,6 +493,104 @@ it('requires an explicit project for LW before touching a user home or downloadi
   }
 })
 
+it('plans and verifies Orca from the same project references without calling a live bot', async ({ skip }) => {
+  const py = python()
+  const [, version] = JSON.parse(execFileSync(py.command, [...py.prefix, '-B', '-c', pythonIdentity], { encoding: 'utf8' }))
+  if (Number(version.split('.')[1]) < 11)
+    skip('The Orca installer requires Python 3.11 or later')
+  const stage = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'lw-orca-')))
+  const project = path.join(stage, 'default')
+  const userHome = path.join(stage, 'user')
+  const upstream = path.join(stage, 'remote')
+  const remote = mockVendorCheckout(upstream)
+  try {
+    const manifest = await loadVendorManifest(path.join(bundleDirectory, 'role.yaml'))
+    await stageProject(upstream, manifest)
+    mkdirSync(project)
+    await syncToHosts({ repoRoot: repo, home: path.join(stage, 'airules'), userHome, host: 'codex', role: bundle, project, skipVendors: false, verify: true })
+
+    const home = (id: string) => path.join(userHome, '.orca/bots', id)
+    const bots = [['LW 项目负责人', 'lead'], ...orcaRoles.map(([, name, slug]) => [name, slug])]
+      .map(([name, id]) => ({ id, name, agent: 'codex', paused: false }))
+    for (const bot of bots) {
+      const root = home(bot.id)
+      mkdirSync(path.join(root, '.agents'), { recursive: true })
+      mkdirSync(path.join(root, 'skills'))
+      try {
+        symlinkSync(path.join(root, 'skills'), path.join(root, '.agents/skills'), 'junction')
+      }
+      catch (error) {
+        if (['EPERM', 'ENOSYS', 'ENOTSUP'].includes((error as NodeJS.ErrnoException).code ?? ''))
+          skip('The Orca skill layout requires directory links')
+        throw error
+      }
+      writeFileSync(path.join(root, 'bot.json'), JSON.stringify(bot))
+    }
+    // Execute the actual appendix, replacing only its read-only roster call.
+    const script = path.join(stage, 'orca.py')
+    writeFileSync(script, /^```python\n([\s\S]*?)\n```$/mu.exec(orcaGuide)![1]!)
+    const runner = `import runpy, sys
+from unittest.mock import patch
+with patch("subprocess.Popen", side_effect=AssertionError("unexpected process")), patch("subprocess.check_output", return_value=sys.stdin.buffer.read()) as roster:
+    runpy.run_path(sys.argv.pop(1), run_name="__main__")
+    roster.assert_called_once_with(["orca", "bot", "list", "--environment", "local", "--json"])`
+    const run = (mode: string) => spawnSync(py.command, [...py.prefix, '-B', '-c', runner, script, mode], {
+      cwd: bundleDirectory,
+      env: { ...process.env, HOME: userHome, USERPROFILE: userHome, PYTHONUTF8: '1', LW_STAGE: stage, LW_PROJECT: project },
+      input: JSON.stringify({ result: { bots } }),
+      encoding: 'utf8',
+    })
+    const receipt = path.join(project, '.airules/lite-workflow.json')
+    const bytes = readFileSync(receipt)
+    const state = JSON.parse(bytes.toString())
+    writeFileSync(receipt, JSON.stringify({ ...state, version: '0.0.0' }))
+    expect(run('--plan')).toMatchObject({ status: 1, stderr: expect.stringContaining('套装或默认配置不符') })
+    // A valid project digest alone cannot prove that the local guide and installed bundle agree.
+    const key = '.agents/skills/lite-workflow/references/lw-lead.md'
+    const lead = path.join(project, key)
+    const originalLead = readFileSync(lead)
+    appendFileSync(lead, '\nother revision')
+    state.files[key] = createHash('sha256').update(readFileSync(lead)).digest('hex')
+    writeFileSync(receipt, JSON.stringify(state))
+    expect(run('--plan')).toMatchObject({ status: 1, stderr: expect.stringContaining('负责人文件与本地套装不符') })
+    expect(existsSync(path.join(stage, 'plan'))).toBe(false)
+    writeFileSync(lead, originalLead)
+    writeFileSync(receipt, bytes)
+    const plan = run('--plan')
+    expect(plan.status, plan.stderr).toBe(0)
+    for (const { id } of bots) {
+      const folder = path.join(stage, 'plan', id)
+      const body = readFileSync(path.join(folder, 'body.md'), 'utf8')
+      writeFileSync(path.join(home(id), 'SOUL.md'), `# ${id}\n\n${body}\n`)
+      for (const file of readdirSync(folder).filter(file => file !== 'body.md'))
+        cpSync(path.join(folder, file), path.join(home(id), file), { recursive: true })
+      if (id !== 'lead')
+        expect(readdirSync(path.join(home(id), 'lw')).sort()).toEqual(['handoff.md', 'role.md'])
+    }
+    const checked = run('--check')
+    expect(checked.status, checked.stderr).toBe(0)
+    const record = JSON.parse(readFileSync(path.join(home('lead'), '.lw-orca.json'), 'utf8'))
+    expect(record.files).toEqual({})
+    for (const [source, target] of Object.entries(leadFiles)) {
+      const installed = path.join(project, '.agents/skills/lite-workflow/references', source)
+      const original = readFileSync(installed)
+      const copy = path.join(home('lead'), target)
+      expect(readFileSync(copy)).toEqual(original)
+      expect(record.references[target]).toBe(createHash('sha256').update(original).digest('hex'))
+      appendFileSync(copy, '\nchanged')
+      expect(run('--check')).toMatchObject({ status: 1, stderr: expect.stringContaining(target) })
+      writeFileSync(copy, original)
+      appendFileSync(installed, '\nchanged')
+      expect(run('--check')).toMatchObject({ status: 1, stderr: expect.stringContaining(`文件与安装清单不符 .agents/skills/lite-workflow/references/${source}`) })
+      writeFileSync(installed, original)
+    }
+  }
+  finally {
+    remote.mockRestore()
+    rmSync(stage, { recursive: true, force: true })
+  }
+}, 60_000)
+
 it('installs all LW assets per project and binds each role to that installation', async () => {
   const sandbox = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'lw-project-')))
   const userHome = path.join(sandbox, 'user')
@@ -480,20 +599,13 @@ it('installs all LW assets per project and binds each role to that installation'
   // Exercise both adapters and repeat updates under a non-ASCII Windows path.
   const [first, second] = ['第一项目 demo', 'second project'].map(name => path.join(sandbox, name))
   const options = { repoRoot: repo, home, userHome, host: 'codex', role: bundle, project: first, skipVendors: false, verify: true }
-  const fetch = vi.spyOn(vendorSync, 'ensureVendorRepo').mockImplementation((scratch, vendor) => {
-    const clone = path.join(scratch, vendor.cloneDir)
-    cpSync(path.join(upstream, vendor.cloneDir), clone, { recursive: true, filter: () => true })
-    return clone
-  })
+  const fetch = mockVendorCheckout(upstream)
   try {
     const manifest = await loadVendorManifest(path.join(bundleDirectory, 'role.yaml'))
     expect(Object.keys(manifest.requiredSkillFiles!).sort()).toEqual(skills)
     expect(manifest.project?.commands).toEqual(['lw-experience'])
     expect(manifest.optionalSetup).toBeUndefined()
-    await stageShared(upstream, manifest)
-    const source = path.join(upstream, manifest.vendors['requirement-flow-role'].cloneDir, 'bundles', bundle)
-    for (const name of ['role.yaml', 'skills', 'agents', 'commands', 'authoring/external', 'scripts/compose.mjs'])
-      await cp(path.join(bundleDirectory, name), path.join(source, name), { recursive: true })
+    const source = await stageProject(upstream, manifest)
 
     mkdirSync(path.join(userHome, '.agents/skills/grilling'), { recursive: true })
     writeFileSync(path.join(userHome, '.agents/skills/grilling/SKILL.md'), 'another bundle')
@@ -567,6 +679,26 @@ it('installs all LW assets per project and binds each role to that installation'
     const roleMd = readFileSync(path.join(first, '.claude/agents/lw-pm.md'), 'utf8')
     expect(JSON.parse(claudeRun('role.py', 'lw-pm').stdout).role_markdown).toBe(roleMd)
     expect(roleMd).toContain('你是 LW 产品经理')
+    expect(manifest.project!.agents).toHaveLength(9)
+    expect(manifest.project!.agents).not.toContain('lw-lead')
+    expect(invoke(first, 'lw-lead').status).toBe(2)
+    expect(claudeRun('role.py', 'lw-lead').status).toBe(2)
+    for (const file of Object.keys(leadFiles)) {
+      const relative = `references/${file}`
+      expect(manifest.requiredSkillFiles?.[bundle]).toContain(relative)
+      for (const host of ['.agents', '.claude']) {
+        const entry = path.join(first, host, 'skills', bundle)
+        const ref = path.join(entry, relative)
+        const load = () => host === '.agents' ? invoke(first, 'lw-pm') : claudeRun('role.py', 'lw-pm')
+        expect(readFileSync(path.join(entry, 'SKILL.md'), 'utf8')).toContain(`](${relative})`)
+        const original = readFileSync(path.join(source, 'skills', bundle, relative))
+        expect(readFileSync(ref)).toEqual(original)
+        appendFileSync(ref, '\nchanged')
+        expect(load()).toMatchObject({ status: 2, stderr: expect.stringContaining('入口与安装清单不一致') })
+        writeFileSync(ref, original)
+        expect(load().status).toBe(0)
+      }
+    }
     const guides = [
       ['lw-product', 'lw-pm'],
       ['lw-test-cases', 'lw-test-designer'],
@@ -658,11 +790,7 @@ it('ships a portable composer, handles project changes offline, and preserves cu
   const config = '.airules/lite-workflow'
   const runtime = `${config}.runtime`
   const options = { repoRoot: repo, home: path.join(sandbox, 'airules'), userHome: path.join(sandbox, 'user'), host: 'all', role: bundle, project, skipVendors: false, verify: true }
-  const remote = vi.spyOn(vendorSync, 'ensureVendorRepo').mockImplementation((scratch, vendor) => {
-    const clone = path.join(scratch, vendor.cloneDir)
-    cpSync(path.join(upstream, vendor.cloneDir), clone, { recursive: true, filter: () => true })
-    return clone
-  })
+  const remote = mockVendorCheckout(upstream)
   const at = (key: string) => path.join(project, key)
   const read = (key: string) => readFileSync(at(key), 'utf8')
   const write = (key: string, text: string) => {
@@ -703,10 +831,7 @@ it('ships a portable composer, handles project changes offline, and preserves cu
   const receipt = `${config}.json`
   try {
     const manifest = await loadVendorManifest(path.join(bundleDirectory, 'role.yaml'))
-    await stageShared(upstream, manifest)
-    const source = path.join(upstream, manifest.vendors['requirement-flow-role'].cloneDir, 'bundles', bundle)
-    for (const name of ['role.yaml', 'skills', 'agents', 'commands', 'authoring/external', 'scripts/compose.mjs'])
-      await cp(path.join(bundleDirectory, name), path.join(source, name), { recursive: true })
+    const source = await stageProject(upstream, manifest)
     write('AGENTS.md', 'project instructions')
     write('CLAUDE.md', 'project instructions')
     await syncToHosts(options)
