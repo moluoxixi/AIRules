@@ -21,6 +21,7 @@ export default eslintConfig({
 
     // other
     '.cache-git',
+    'artifacts/dist/**',
     'coverage',
     'docs',
     'dist',

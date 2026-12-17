@@ -40,14 +40,15 @@ provides:
 
 ## 独立使用
 
-模板也可独立安装，直接获得共享开发 skills 和 MCP：
+在已有项目根目录用 Node.js 安装可信独立包。首次默认只装 Codex，选 Claude Code 加 `--host claude`，两端都装加 `--host all`。更新及卸载见[项目安装](../../README.md#项目安装)。
 
 ```bash
-npm install --global moluoxixi-ai-rules
-airules install development --project . --host all
-airules verify development --project . --host all
+mkdir -p .agents
+cp -R /path/to/dist/development .agents/
+node .agents/development/install.mjs
+node .agents/development/install.mjs verify
 ```
 
-安装共享 MCP 时会执行其前置工具 setup。`development` 没有专属项目 CLI，也无需 `init-project`。需要项目工作流时安装相应子套装。
+安装只合并 MCP 连接配置，所需工具和服务另行准备。`development` 没有专属项目 CLI，也无需 `init-project`。需要项目工作流时安装相应子套装。
 
 Hindsight MCP 默认连接 `http://localhost:8888/mcp/`，记忆控制台默认位于 `http://localhost:9999`。实际使用记忆前按[记忆可视化部署说明](../../capabilities/common/skills/hindsight-memory/references/visualization.md)启动服务并配置模型。

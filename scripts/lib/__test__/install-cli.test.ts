@@ -41,7 +41,10 @@ it('documents role-first install and verify commands', () => {
 it('documents package installation without a source-link workflow', () => {
   for (const readmeName of ['README.md', 'README-en.md']) {
     const readme = fs.readFileSync(path.join(repoRoot, readmeName), 'utf8')
+    expect(readme).toContain('pnpm pack:project')
     expect(readme).toContain('npm install --global moluoxixi-ai-rules')
+    for (const action of ['install', 'verify', 'uninstall'])
+      expect(readme).toMatch(new RegExp(`airules ${action} [a-z-]+ --project`, 'u'))
     expect(readme).not.toMatch(/npm install --global (?!moluoxixi-ai-rules\b)/u)
     expect(readme).toContain('`.airules/moluoxixi.packages/`')
     expect(readme).toContain('`.airules/moluoxixi/runtime/`')
@@ -72,8 +75,10 @@ it('documents package installation without a source-link workflow', () => {
       englishReadme.indexOf('\n## ', englishReadme.indexOf(`## \`${role}\``) + 1),
     )
     for (const section of [defaultRoleSection, englishRoleSection]) {
-      expect(section).toContain(`airules install ${role} --project .`)
-      expect(section).toContain(`airules verify ${role} --project .`)
+      expect(section).toContain(`cp -R /path/to/dist/${role} .agents/`)
+      expect(section).toContain(`node .agents/${role}/install.mjs\n`)
+      expect(section).toContain(`node .agents/${role}/install.mjs verify`)
+      expect(section).not.toContain('npm install --global')
     }
     expect(englishRoleSection.indexOf('### Install')).toBeLessThan(englishRoleSection.indexOf('### Features'))
     expect(englishRoleSection.indexOf('### Features')).toBeLessThan(englishRoleSection.indexOf('### Usage'))
@@ -89,7 +94,7 @@ it('documents package installation without a source-link workflow', () => {
   expect(defaultReadme).toContain('请使用 init-project 初始化当前项目的 Trellis 工作流')
   expect(defaultReadme).toContain('规划（Plan）→ 执行（Execute）→ 完成（Finish）')
   expect(defaultReadme).not.toContain('是否必须使用 init-project')
-  expect(defaultReadme).toContain('全局只需安装 AIRules 安装器')
+  expect(defaultReadme).toContain('项目只需 Node.js')
   expect(defaultReadme).toContain('`moluoxixi-research`')
   expect(defaultReadme).toContain('`moluoxixi-implement`')
   expect(defaultReadme).toContain('`moluoxixi-check`')
@@ -98,7 +103,7 @@ it('documents package installation without a source-link workflow', () => {
   expect(defaultReadme).toContain('CodeGraph、Context7、Sequential Thinking 和 Playwright MCP')
   expect(defaultReadme).toContain('`relations.json` 是机器关系的唯一事实源')
   expect(englishReadme).toContain('Plan → Execute → Finish')
-  expect(englishReadme).toContain('Only the AIRules installer needs a global installation')
+  expect(englishReadme).toContain('needs only Node.js')
   expect(englishReadme).toContain('`matt` has no project agent scheduler')
   expect(englishReadme).toContain('`trellis-implement -> trellis-check`')
   expect(fs.existsSync(path.join(repoRoot, 'README-zh.md'))).toBe(false)

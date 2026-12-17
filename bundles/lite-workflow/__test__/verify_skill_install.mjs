@@ -39,12 +39,73 @@ function prepareSample(project, { id, files, sandbox }, destination) {
   console.log(JSON.stringify({ id, sandbox, destination: path.resolve(destination) }))
 }
 
+// The CLI installation is the reference. A copied release must reproduce it
+// with just Node, then maintain both a fresh project and the CLI's receipt.
+function checkDistribution(fixture, distribution, project, userHome, receipt) {
+  const other = path.join(fixture, 'other')
+  const env = { HOME: userHome, USERPROFILE: userHome, PATH: userHome, SYSTEMROOT: process.env.SYSTEMROOT }
+  const options = { env, cwd: fixture, encoding: 'utf8' }
+  const file = root => path.join(root, '.airules/lite-workflow.json')
+  function copy(root) {
+    const dir = path.join(root, '.agents/lite-workflow')
+    fs.cpSync(distribution, dir, { recursive: true })
+    return (...args) => execFileSync(process.execPath, [path.join(dir, 'install.mjs'), ...args], options)
+  }
+  const run = copy(other)
+  run()
+  assert.deepEqual(JSON.parse(fs.readFileSync(file(other), 'utf8')).hosts, ['codex'])
+  run('--host', 'all')
+  run('verify')
+  const state = JSON.parse(fs.readFileSync(file(other), 'utf8'))
+  assert.equal(state.assets.skills.length, 35)
+  assert.deepEqual(state.assets.commands, ['lw-experience'])
+  assert.deepEqual(state.files, receipt.files)
+  const skill = path.join(other, '.airules/lite-workflow/skills/local-guide/SKILL.md')
+  const content = [
+    '---',
+    'name: local-guide',
+    'description: 仓库交接',
+    'x-lw:',
+    '  version: 1',
+    '  triggers:',
+    '    - agent: lw-pm',
+    '      when: 需要交付仓管手册时',
+    '---',
+    '',
+    '# 仓库交接',
+    '',
+  ].join('\n')
+  fs.mkdirSync(path.dirname(skill), { recursive: true })
+  fs.writeFileSync(skill, content)
+  const compose = path.join(other, '.airules/lite-workflow.runtime/compose.mjs')
+  execFileSync(process.execPath, [compose, '--write'], options)
+  run()
+  execFileSync(process.execPath, [compose, '--check'], options)
+  for (const agent of ['.codex/agents/lw-pm.toml', '.claude/agents/lw-pm.md'])
+    assert.match(fs.readFileSync(path.join(other, agent), 'utf8'), /local-guide/u)
+  assert.deepEqual(JSON.parse(fs.readFileSync(file(project), 'utf8')), receipt)
+  run('uninstall', '--host', 'codex')
+  run()
+  assert.deepEqual(JSON.parse(fs.readFileSync(file(other), 'utf8')).hosts, ['claude'])
+  run('uninstall')
+  assert.equal(fs.readFileSync(skill, 'utf8'), content)
+  const maintain = copy(project)
+  maintain('verify')
+  maintain()
+  maintain('uninstall')
+  assert.deepEqual(fs.readdirSync(path.join(project, '.agents')), ['lite-workflow'])
+  fs.rmSync(path.join(project, '.agents'), { recursive: true })
+}
+
 async function main() {
   const args = process.argv.slice(2)
   const mirrors = args.length && !args[0].startsWith('--') ? args.shift() : undefined
   const profile = args[0] === '--profile' ? args.splice(0, 2)[1] : 'default'
   assert.ok(profile)
-  assert.ok(!args.length || (args.length === 3 && args[0] === '--sample'), 'Expected [mirrors] [--profile NAME] [--sample CASE NEW_DIRECTORY]')
+  if (args[0] === '--distribution')
+    assert.ok(args[1] && !args[1].startsWith('--'), 'Expected a standalone distribution directory')
+  const distribution = args[0] === '--distribution' ? args.splice(0, 2)[1] : undefined
+  assert.ok(!args.length || (args.length === 3 && args[0] === '--sample'), 'Expected [mirrors] [--profile NAME] [--distribution DIRECTORY] [--sample CASE NEW_DIRECTORY]')
   const sample = args.length ? readSample(args[1]) : undefined
   const fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lw-install-')))
   const project = path.join(fixture, 'project')
@@ -63,7 +124,8 @@ async function main() {
     for (const [key, mirror] of [['mattpocock', 'mattpocock'], ['cursor-plugins', 'cursor']]) {
       const vendor = manifest.vendors[key]
       assert.match(vendor.revision, /^[0-9a-f]{40}$/u)
-      vendor.repo = mirrors ? fs.realpathSync(path.resolve(mirrors, mirror)) : fetchRevision(fixture, mirror, vendor)
+      const local = mirrors && fs.existsSync(path.join(mirrors, key)) ? key : mirror
+      vendor.repo = mirrors ? fs.realpathSync(path.resolve(mirrors, local)) : fetchRevision(fixture, mirror, vendor)
       for (const link of vendor.links) {
         const name = path.posix.basename(link.target)
         const files = new Set(['SKILL.md', ...manifest.requiredSkillFiles[name]])
@@ -120,7 +182,10 @@ async function main() {
     }
     if (sample)
       prepareSample(project, sample, args[2])
-    run('uninstall')
+    if (distribution)
+      checkDistribution(fixture, distribution, project, userHome, receipt)
+    else
+      run('uninstall')
     assert.deepEqual(fs.readdirSync(project), [])
     assert.deepEqual(fs.readdirSync(userHome), [])
     console.log(JSON.stringify({ profile, roles: receipt.assets.agents.length * 2, version: receipt.version, files: Object.keys(receipt.files).length, external: sources.length * 2 }))

@@ -32,6 +32,7 @@
     ".claude",
     ".git",
     ".idea",
+    "artifacts/dist",
     "coverage",
     "dist",
     "node_modules",

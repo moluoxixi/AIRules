@@ -39,6 +39,8 @@ try {
     temporaryRoot,
   ], { capture: true })
   const packed = JSON.parse(packOutput)
+  if (packed[0]?.files?.some(({ path }) => path.startsWith('artifacts/') || /^bundles\/[^/]+\/install\.mjs$/u.test(path)))
+    throw new Error('Standalone project distributions must not enter the npm package')
   const filename = packed[0]?.filename
   if (typeof filename !== 'string')
     throw new Error(`npm pack did not return a tarball filename: ${packOutput}`)

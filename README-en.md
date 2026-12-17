@@ -6,15 +6,19 @@ AIRules distributes versioned capability bundles to AI hosts. A bundle combines 
 
 ## Project installation
 
-**Codex and Claude Code** are the supported hosts. All seven bundles require an existing project directory. Only the AIRules installer needs a global installation. Use a matching remote distribution and check that `airules --help` lists `--project`.
+All seven bundles support **Codex and Claude Code**. A standalone distribution needs only Node.js. Get the complete directory from a trusted publisher. The digest detects corruption and cannot authenticate the publisher. For a first install, run these commands at the root of an existing project.
 
 ```bash
-airules install development --project . --host codex
-airules verify development --project . --host codex
-airules uninstall development --project . --host codex
+mkdir -p .agents
+cp -R /path/to/dist/lite-workflow .agents/
+node .agents/lite-workflow/install.mjs
 ```
 
-Use `--host claude` or `--host claude-code` for Claude Code. Installation defaults to both hosts. You can add the second host later. Select a single host when verifying or removing that installation. Uninstall without a host removes all installed projections for that bundle.
+The entry locates the project from its real path. It installs and verifies Codex on first use. Add `--host claude` to install Claude Code or `--host all` for both. Repeating the command updates every installed host for this bundle, including a Claude-only installation. Adding a host keeps the others on the same version.
+
+- Use `node .agents/lite-workflow/install.mjs verify` to check the installation. Use `uninstall` to remove it. Omit the host to cover all installed hosts, or use `--host codex` or `--host claude` to select one.
+- Keep the directory for offline maintenance. Before upgrading, move the old directory outside the project and copy the complete new one into place. Merging directories can leave stale files. If an upgrade fails or cannot safely identify old assets, restore the old directory to verify or uninstall. Remove the distribution manually after uninstalling.
+- Installation needs no global AIRules, npm, Git or network access. Set up MCP services separately. Workflow initialization and Python tools have their own prerequisites. Installation leaves project dependencies, user settings and PATH alone.
 
 | Asset | Codex | Claude Code |
 | --- | --- | --- |
@@ -39,11 +43,13 @@ Use `$requirement-flow` to open a read-only business map in Codex. Follow a feat
 
 ### Install
 
-LW 0.24.0 is experimental. Use an installer that matches the remote bundle. Check that `airules --help` lists `--project` and mentions required scripts (必需脚本), then run the commands below from the target project root. Older releases may install LW for the entire user account.
+LW 0.24.0 is experimental.
 
 ```bash
-airules install lite-workflow --project . --host codex
-airules verify lite-workflow --project . --host codex
+mkdir -p .agents
+cp -R /path/to/dist/lite-workflow .agents/
+node .agents/lite-workflow/install.mjs
+node .agents/lite-workflow/install.mjs verify
 ```
 
 LW ships 35 skills, nine roles and one manual command by default. Use [compose-agents](capabilities/agent-orchestration/skills/compose-agents/SKILL.md) to add a project skill. Its YAML header selects roles and trigger conditions. The installed tool can preview, apply and verify changes offline for both hosts. Claude Code supports project skills, roles, the manual command and read-only inspection. Formal onboarding, approvals and independent review receipts still require a Codex desktop session.
@@ -67,9 +73,10 @@ For users who need to remember decisions across sessions, write skills, and orga
 ### Install
 
 ```bash
-npm install --global moluoxixi-ai-rules
-airules install general --project . --host all
-airules verify general --project . --host all
+mkdir -p .agents
+cp -R /path/to/dist/general .agents/
+node .agents/general/install.mjs
+node .agents/general/install.mjs verify
 ```
 
 ### Features
@@ -107,9 +114,10 @@ The shared development template adds `coding`, `productivity`, and `frontend` to
 ### Install
 
 ```bash
-npm install --global moluoxixi-ai-rules
-airules install development --project . --host all
-airules verify development --project . --host all
+mkdir -p .agents
+cp -R /path/to/dist/development .agents/
+node .agents/development/install.mjs
+node .agents/development/install.mjs verify
 ```
 
 ### Features
@@ -140,9 +148,10 @@ For users who want a complete AI development workflow with the native Moluoxixi 
 ### Install
 
 ```bash
-npm install --global moluoxixi-ai-rules
-airules install moluoxixi --project . --host all
-airules verify moluoxixi --project . --host all
+mkdir -p .agents
+cp -R /path/to/dist/moluoxixi .agents/
+node .agents/moluoxixi/install.mjs
+node .agents/moluoxixi/install.mjs verify
 ```
 
 The installer places the bundle's package sources in `.airules/moluoxixi.packages/`. The first invocation of `init-project` requires Node.js, npm and network access to build the project CLI in `.airules/moluoxixi/runtime/`.
@@ -253,9 +262,10 @@ For users who want Matt Pocock's engineering and productivity methods together w
 ### Install
 
 ```bash
-npm install --global moluoxixi-ai-rules
-airules install matt --project . --host all
-airules verify matt --project . --host all
+mkdir -p .agents
+cp -R /path/to/dist/matt .agents/
+node .agents/matt/install.mjs
+node .agents/matt/install.mjs verify
 ```
 
 ### Features
@@ -325,13 +335,13 @@ For users who want the native [Trellis](https://github.com/mindfold-ai/Trellis) 
 ### Install
 
 ```bash
-npm install --global moluoxixi-ai-rules
-airules install trellis --project . --host all
-airules verify trellis --project . --host all
-trellis --version
+mkdir -p .agents
+cp -R /path/to/dist/trellis .agents/
+node .agents/trellis/install.mjs
+node .agents/trellis/install.mjs verify
 ```
 
-When invoked, `init-project` prepares the CLI in `.airules/trellis/runtime/` and adds native workflow files and project extensions.
+The first `init-project` run needs npm and network access. It prepares the CLI in `.airules/trellis/runtime/` and adds native workflow files and project extensions.
 
 ### Local task dashboard
 
@@ -434,7 +444,14 @@ Bundle source: [`bundles/trellis`](bundles/trellis).
 
 ### Install
 
-Run `airules install memory-superpowers --project . --host codex` and `airules verify memory-superpowers --project . --host codex`. Use `--host claude` for Claude Code. Initialization requires uv, Git, Python 3.12 and network access. See the [setup guide](bundles/memory-superpowers/README.md).
+```bash
+mkdir -p .agents
+cp -R /path/to/dist/memory-superpowers .agents/
+node .agents/memory-superpowers/install.mjs
+node .agents/memory-superpowers/install.mjs verify
+```
+
+Separate initialization requires uv, Git, Python 3.12 and network access. See the [setup guide](bundles/memory-superpowers/README.md).
 
 ### Features
 
@@ -446,7 +463,27 @@ Initialize each target project with `memory-superpowers` after installing the bu
 
 ## Shared distribution
 
-The [capability catalog](capabilities/README.md) owns reusable skills, commands and MCP definitions. Each `bundles/<role>/role.yaml` selects capabilities and declares its own entry points. Inheritance composes capabilities. The selected bundle determines the installation scope. The installer downloads the remote bundle and pinned vendor assets.
+The [capability catalog](capabilities/README.md) owns reusable skills, commands and MCP definitions. Each `bundles/<role>/role.yaml` selects capabilities and declares its own entry points. Inheritance composes capabilities. The selected bundle determines the installation scope.
+
+Build from a clean checkout. The packer excludes `.env`, `.env.*`, `.npmrc`, `*.local`, `.sync` and common caches by name. It keeps `.env.example`, `.env.sample` and `.env.template`. Review templates and other retained files before distribution because the packer does not scan their contents.
+
+Maintainers build standalone directories from the source tree with the repository dependencies installed. Use a fresh output directory. Omit the bundle name to build all seven. The build resolves pinned upstream commits over the network or from local Git mirrors at `<mirrors>/<vendor-id>` with `--mirrors <mirrors>`. The resulting `artifacts/dist/` is separate from the npm CLI's `dist/`.
+
+```bash
+pnpm pack:project lite-workflow
+pnpm pack:project --out-dir /path/to/dist
+```
+
+### Remote CLI compatibility
+
+For the existing remote channel, use a matching installer with `--project` and required script support. The CLI defaults to both hosts on install. Pass the desired host explicitly.
+
+```bash
+npm install --global moluoxixi-ai-rules
+airules install development --project . --host codex
+airules verify development --project . --host codex
+airules uninstall development --project . --host codex
+```
 
 The [host registry](hosts/README.md) limits accepted platform IDs. Adapters render skills, manual commands, agent definitions and MCP entries in each project's native format. Workflow initialization adds project instructions and hooks on request. Installing LW alone leaves project rules and settings intact.
 

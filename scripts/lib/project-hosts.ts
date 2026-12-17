@@ -8,6 +8,7 @@ import { parse, stringify } from 'yaml'
 import { renderCommandFiles } from './command-projection.js'
 import { HOST_CONFIGS, resolveHostDeclarationPath } from './hosts.js'
 import { readRoleContract } from './role-contract.js'
+import { assertProjectionDirectory } from './skill-projection.js'
 import { copyStagedSkill } from './vendor-staging.js'
 
 export interface ProjectHost {
@@ -82,7 +83,12 @@ export function projectHost(id: string) {
   return host
 }
 
-export type ProjectManifest = VendorManifest & { project: NonNullable<VendorManifest['project']> }
+export interface ProjectManifest extends VendorManifest {
+  project: NonNullable<VendorManifest['project']>
+  // Present when the distribution already knows every managed resource and MCP name.
+  scope?: { resources: string[], servers: string[] }
+}
+
 export interface ProjectAssets {
   skills: string[]
   agents: string[]
@@ -125,7 +131,7 @@ export function declaredAssets(manifest: ProjectManifest): ProjectAssets {
     skills: Object.keys(manifest.requiredSkillFiles ?? {}).sort(),
     agents: [...manifest.project.agents].sort(),
     commands: [...manifest.project.commands].sort(),
-    resources: [],
+    resources: manifest.scope?.resources ?? [],
     ...(manifest.packages?.length ? { packages: true } : {}),
     ...(manifest.project.requiredScripts?.some(script => script.retain) ? { runtime: true } : {}),
     ...(manifest.project.orchestration ? { localSkills: [] } : {}),
@@ -224,29 +230,73 @@ export function stageHost(host: ProjectHost, root: string, next: string, sources
   }
 }
 
+const excludedInputs = new Set([
+  '.git',
+  '.sync',
+  '.airules',
+  '.cache',
+  '.venv',
+  '.pytest_cache',
+  '.pnpm-store',
+  '.env',
+  '.npmrc',
+  'node_modules',
+  '__test__',
+  '__tests__',
+  '__pycache__',
+  '.ds_store',
+])
+const envTemplates = new Set(['.env.example', '.env.sample', '.env.template'])
+
+export function isExcludedProjectInput(name: string): boolean {
+  const key = name.toLowerCase()
+  return excludedInputs.has(key) || key.endsWith('.local') || /\.py[co]$/u.test(key)
+    || (key.startsWith('.env.') && !envTemplates.has(key))
+}
+
+// Use the same rules for distribution assets and package subtrees. Create
+// parents only for retained files so private-only folders leave no empty assets.
+export function copyProjectInput(source: string, destination: string) {
+  assertProjectionDirectory(path.dirname(source))
+  function copy(file: string, target: string) {
+    const stat = fs.lstatSync(file)
+    if (!stat.isDirectory() && !stat.isFile())
+      throw new Error(`Unexpected link or special file: ${file}`)
+    if (isExcludedProjectInput(path.basename(file)))
+      return
+    if (stat.isDirectory()) {
+      for (const child of fs.readdirSync(file))
+        copy(path.join(file, child), path.join(target, child))
+      return
+    }
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.copyFileSync(file, target, fs.constants.COPYFILE_EXCL)
+  }
+  copy(source, destination)
+}
+
 // Keep the declared package inputs separate from generated code and caches.
 // Both adapters use one copy. No unrelated role files are installed.
 export function stagePackages(next: string, roleSource: string, role: string, manifest: ProjectManifest) {
+  copyProjectPackages(roleSource, path.join(next, '.airules', `${role}.packages`), manifest)
+}
+
+export function copyProjectPackages(roleSource: string, destination: string, manifest: ProjectManifest) {
   for (const pkg of manifest.packages ?? []) {
     if (!/^packages\/[\w-]+$/u.test(pkg.path))
       throw new Error(`Invalid project package path: ${pkg.path}`)
     const source = path.join(roleSource, pkg.path)
-    const target = path.join(next, '.airules', `${role}.packages`, path.basename(pkg.path))
+    const target = path.join(destination, path.basename(pkg.path))
+    assertProjectionDirectory(source)
+    if (!fs.lstatSync(path.join(source, 'package.json')).isFile())
+      throw new Error(`Invalid project package manifest at ${pkg.path}`)
     const meta = JSON.parse(fs.readFileSync(path.join(source, 'package.json'), 'utf8'))
     if (meta.name !== pkg.name)
       throw new Error(`Unexpected project package at ${pkg.path}`)
     for (const name of ['package.json', 'tsconfig.json', 'src', 'scripts', 'bin']) {
       const input = path.join(source, name)
-      if (fs.existsSync(input)) {
-        fs.cpSync(input, path.join(target, name), {
-          recursive: true,
-          filter: (file) => {
-            if (fs.lstatSync(file).isSymbolicLink())
-              throw new Error(`Unexpected link in project package: ${file}`)
-            return !['node_modules', '.sync', '.git', '__pycache__', '.DS_Store'].includes(path.basename(file))
-          },
-        })
-      }
+      if (fs.lstatSync(input, { throwIfNoEntry: false }))
+        copyProjectInput(input, path.join(target, name))
     }
   }
 }

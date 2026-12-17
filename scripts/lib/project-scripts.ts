@@ -9,13 +9,15 @@ import { resolveHostDeclarationPath } from './hosts.js'
 import { requireRoleName } from './role-assets.js'
 
 let cached: Buffer | undefined
-function runtimeBytes() {
+export function runtimeBytes() {
   if (!cached) {
     const location = fileURLToPath(import.meta.url)
     const scripts = path.resolve(path.dirname(location), '..')
+    // A detached installer already is the runtime it must retain.
+    const bundled = path.basename(location) === 'airules.mjs' ? location : path.join(scripts, 'project-runtime.mjs')
     cached = location.endsWith('.ts')
       ? execFileSync(process.execPath, [path.join(scripts, 'build-project-runtime.mjs'), '--stdout'], { maxBuffer: 8 * 1024 * 1024 })
-      : fs.readFileSync(path.join(scripts, 'project-runtime.mjs'))
+      : fs.readFileSync(bundled)
   }
   return cached
 }
@@ -24,7 +26,7 @@ export function runtimePath(role: string) {
   return `.airules/${requireRoleName(role)}.runtime`
 }
 
-function checkedScript(root: string, file: string, digest: string) {
+export function checkedScript(root: string, file: string, digest: string) {
   const target = path.join(fs.realpathSync(root), file)
   if (!/^scripts\/[a-z][a-z0-9_-]*\.(?:mjs|py)$/u.test(file)
     || !fs.lstatSync(target, { throwIfNoEntry: false })?.isFile() || fs.realpathSync(target) !== target) {

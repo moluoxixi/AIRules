@@ -146,17 +146,23 @@ function validateAssets(state: Receipt, manifest: ProjectManifest, action: Actio
         throw new Error(`Missing or modified retained script: ${script.path}`)
     }
   }
-  if (!current && action === 'verify')
-    throw new Error(`Installed ${state.role} ${state.version}, expected ${manifest.project.version}. Run install --project again.`)
-  for (const key of ['agents', 'commands', 'skills'] as const) {
-    if (key === 'skills' && !manifest.requiredSkillFiles)
+  if (!current && action === 'verify') {
+    const hint = manifest.scope ? 'Run install.mjs to update or restore the previous distribution.' : 'Run install --project again.'
+    throw new Error(`Installed ${state.role} ${state.version}, expected ${manifest.project.version}. ${hint}`)
+  }
+  function checkScope(key: string, names: string[], allowed: string[]) {
+    if (names.some(n => !allowed.includes(n)) || (current && names.length !== allowed.length))
+      throw new Error(`Unexpected project ${key} in installation receipt for ${state.role}. Restore the previous distribution to verify or uninstall.`)
+  }
+  for (const key of ['agents', 'commands', 'skills', 'resources'] as const) {
+    if ((key === 'skills' && !manifest.requiredSkillFiles) || (key === 'resources' && !manifest.scope))
       continue
-    const names = state.assets[key]
-    if (names.some(n => !declared[key].includes(n)) || (current && names.length !== declared[key].length))
-      throw new Error(`Unexpected project ${key} in installation receipt for ${state.role}`)
+    checkScope(key, state.assets[key], declared[key])
   }
   for (const id of state.hosts) {
     const host = projectHost(id)
+    if (manifest.scope)
+      checkScope('MCP servers', Object.keys(state.configs[id]?.servers ?? {}), manifest.scope.servers)
     for (const name of state.assets.skills) {
       for (const file of ['SKILL.md', ...((current && manifest.requiredSkillFiles?.[name]) || [])]) {
         if (!state.files[`${host.skills}/${name}/${file}`])
@@ -469,22 +475,53 @@ function commit(root: string, role: string, manifest: ProjectManifest, previous:
   }
 }
 
+interface ProjectOptions {
+  // Never infer permission to remove retired assets from a receipt alone.
+  previous?: Pick<ProjectManifest, 'project' | 'requiredSkillFiles'>
+  explicitHosts?: boolean
+}
+
+interface ProjectPaths { role: string, userHome: string, moluoHome: string }
+
 export function runProject(
   action: Action,
   manifest: VendorManifest,
-  paths: { role: string, userHome: string, moluoHome: string },
+  paths: ProjectPaths,
   targetsForHost: string[],
   directory?: string,
   skipVendors = false,
   all = false,
-  options: {
-    // A trusted previous distribution can own files no longer present in the
-    // incoming one. Never infer permission to remove them from a receipt alone.
-    previous?: Pick<ProjectManifest, 'project' | 'requiredSkillFiles'>
-    explicitHosts?: boolean
-  } = {},
+  options: ProjectOptions = {},
+): string {
+  return runPreparedProject(action, manifest, paths, targetsForHost, directory, all, (apply) => {
+    if (skipVendors)
+      throw new Error('Project installation requires fresh vendor sources. Remove --skip-vendors.')
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'airules-project-'))
+    try {
+      for (const vendor of Object.values(manifest.vendors))
+        ensureVendorRepo(scratch, vendor)
+      apply(buildStagingPlan(manifest, scratch, paths.role))
+    }
+    finally {
+      fs.rmSync(scratch, { recursive: true, force: true })
+    }
+  }, options)
+}
+
+// Both sources use the same preflight, transaction and receipts. Only the
+// remote CLI supplies a fetcher. The bundled runtime has no remote fallback.
+export function runPreparedProject(
+  action: Action,
+  manifest: VendorManifest,
+  paths: ProjectPaths,
+  targetsForHost: string[],
+  directory: string | undefined,
+  all: boolean,
+  withPlan: (apply: (plan: VendorStagingPlan) => void) => void,
+  options: ProjectOptions = {},
 ): string {
   const { role, userHome, moluoHome } = paths
+  requireRoleName(role)
   if (!manifest.project)
     throw new Error(`${role} does not support --project or project uninstall`)
   const selected = { ...manifest, project: manifest.project }
@@ -501,19 +538,14 @@ export function runProject(
     if (options.explicitHosts && previous?.hosts.some(id => !targetsForHost.includes(id)))
       throw new Error('This project shares one distribution across hosts. Select all installed hosts with --host all.')
     const hosts = [...new Set([...(previous?.hosts ?? []), ...targetsForHost])].sort()
+    if (!hosts.length)
+      hosts.push('codex')
+    const allowed = manifest.hosts
+    if (allowed && hosts.some(id => !allowed.includes(id)))
+      throw new Error(`Unsupported host for ${role}: ${hosts.join(', ')}`)
     const existing = [...otherReceipts(root, role), ...(previous ? [previous] : [])]
     checkDestinations(root, targets(role, hosts, declaredAssets(selected)), existing)
-    if (skipVendors)
-      throw new Error('Project installation requires fresh vendor sources. Remove --skip-vendors.')
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'airules-project-'))
-    try {
-      for (const vendor of Object.values(manifest.vendors))
-        ensureVendorRepo(scratch, vendor)
-      commit(root, role, selected, previous, hosts, buildStagingPlan(selected, scratch, role), installed)
-    }
-    finally {
-      fs.rmSync(scratch, { recursive: true, force: true })
-    }
+    withPlan(plan => commit(root, role, selected, previous, hosts, plan, installed))
   }
   else if (action === 'uninstall') {
     commit(root, role, selected, previous, all ? [] : previous!.hosts.filter(id => !targetsForHost.includes(id)))

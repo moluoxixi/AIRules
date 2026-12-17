@@ -124,19 +124,22 @@
 
 ### 在目标项目中安装
 
-**0.24.0 为试用版。** 见[安装和项目编排验证](VERIFICATION.md)。请使用与远程套装匹配的安装器，先运行 `airules --help` 确认有 `--project` 和「必需脚本」，再在希望启用 LW 的项目根目录执行以下命令。旧版项目也需重新安装，核验通过后再开新会话。
+**0.24.0 为试用版。** 见[安装和项目编排验证](VERIFICATION.md)。从可信发布方取得完整独立包，在已有项目根目录用 Node.js 安装。默认只装 Codex。整个安装过程可以离线完成。
 
 ```bash
-airules install lite-workflow --project . --host codex
-airules verify lite-workflow --project . --host codex
+mkdir -p .agents
+cp -R /path/to/dist/lite-workflow .agents/
+node .agents/lite-workflow/install.mjs
+node .agents/lite-workflow/install.mjs verify
 ```
 
-Claude Code 可将上面两条命令的 `--host codex` 换成 `--host claude`。同时安装两端可选 `--host all`。Claude Code 提供项目技能、角色、手动命令和只读核对，正式接入、审批和独立审核凭据仍由 Codex 桌面会话核实。
+首次只装 Claude Code 时在安装命令后加 `--host claude`。两端都装可用 `--host all`。再次运行默认更新已装的宿主。Claude Code 提供项目技能、角色、手动命令和只读核对，正式接入、审批和独立审核凭据仍由 Codex 桌面会话核实。
 
-`.` 指当前目录，也可以换成已有项目的完整路径。只选择这个项目的工作根，避免选多个项目共用的上层目录。安装和更新从远程读取套装与指定版本的共享技能，临时源码在完成后清理。缺少 `--project` 会停止。打开项目中的新 Codex 会话，即可使用 `$lite-workflow`、`$requirement-flow` 和 `$requirement-task`。
+打开项目中的新 Codex 会话，即可使用 `$lite-workflow`、`$requirement-flow` 和 `$requirement-task`。使用业务地图等 Python 工具时需另备 Python 3。
 
 | 项目内的位置 | 内容 |
 |---|---|
+| `.agents/lite-workflow/` | 可整体替换的独立包，保留它可离线维护 |
 | `.claude/skills/`、`.claude/commands/`、`.claude/agents/` | Claude Code 默认 35 个技能、1 个手动命令和 9 个角色 |
 | `.agents/skills/` | Codex 默认 35 个技能及只在明确调用时执行的 `lw-experience` |
 | `.codex/agents/` | 9 个角色的 TOML 文件 |
@@ -144,7 +147,7 @@ Claude Code 可将上面两条命令的 `--host codex` 换成 `--host claude`。
 | `.airules/lite-workflow.runtime/` | 两端共用的编排脚本、运行库、宿主布局和本版岗位与条件数据，由安装器管理 |
 | `.airules/lite-workflow.json` | 套装版本、受管文件摘要和安装时新建的目录 |
 
-再次运行 `install` 更新当前项目。要卸载时，在同一项目根运行 `airules uninstall lite-workflow --project .`。`verify` 和 `uninstall` 都能离线执行。不要手动删除安装清单。遇到同名文件、链接或本地修改时，先按提示备份并核对差异，恢复受管文件后再重试。卸载只清理登记的资产及安装时新建且已空的目录。
+升级前把旧分发目录移到项目外备份，完整换入新版后重跑安装命令。升级失败可换回旧包核验或卸载。卸载用 `node .agents/lite-workflow/install.mjs uninstall`，完成后可移走分发目录。不要手动删除安装清单。遇到同名文件、链接或本地修改时，先按提示备份并核对差异，恢复受管文件后再重试。卸载只清理登记的资产及安装时新建且已空的目录。
 
 ### 项目与用户的边界
 

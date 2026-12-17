@@ -1,13 +1,16 @@
 # General
 
-`general` 提供长期记忆、skill 编写和知识整理等通用能力。套装在 [`role.yaml`](role.yaml) 中选择 `common`，资产从远程供应商同步。
+`general` 提供长期记忆、skill 编写和知识整理等通用能力。套装在 [`role.yaml`](role.yaml) 中选择 `common`，共享资产随独立包交付。
 
 ## 安装
 
+在已有项目根目录用 Node.js 安装可信独立包。首次默认只装 Codex，选 Claude Code 加 `--host claude`，两端都装加 `--host all`。更新及卸载见[项目安装](../../README.md#项目安装)。
+
 ```bash
-npm install --global moluoxixi-ai-rules
-airules install general --project . --host all
-airules verify general --project . --host all
+mkdir -p .agents
+cp -R /path/to/dist/general .agents/
+node .agents/general/install.mjs
+node .agents/general/install.mjs verify
 ```
 
 安装后可在宿主中直接使用以下能力：

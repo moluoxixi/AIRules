@@ -4,9 +4,20 @@
 
 ## 安装
 
+在已有项目根目录用 Node.js 安装可信独立包。首次默认只装 Codex，选 Claude Code 加 `--host claude`，两端都装加 `--host all`。更新及卸载见[项目安装](../../README.md#项目安装)。
+
+```bash
+mkdir -p .agents
+cp -R /path/to/dist/memory-superpowers .agents/
+node .agents/memory-superpowers/install.mjs
+node .agents/memory-superpowers/install.mjs verify
+```
+
+## 单独初始化
+
+安装时不会下载上游工作流。需要启用时再执行以下命令。
+
 ```sh
-airules install memory-superpowers --project . --host codex
-airules verify memory-superpowers --project . --host codex
 uv run "./.agents/skills/memory-superpowers/scripts/project.py" init --project /absolute/project --host codex
 ```
 

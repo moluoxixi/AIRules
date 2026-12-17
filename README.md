@@ -6,15 +6,19 @@ AIRules 为 AI 宿主分发带版本的能力套装。一个 bundle 按需组合
 
 ## 项目安装
 
-当前只支持 **Codex** 和 **Claude Code**。七个套装都必须指定已有项目目录。全局只需安装 AIRules 安装器。此版需要配套的远程分发源，使用前检查 `airules --help` 中是否有 `--project`。
+七个套装都支持 **Codex** 和 **Claude Code**。使用独立分发包时，项目只需 Node.js。请从可信发布方取得完整目录。文件摘要能发现损坏，不能证明发布者身份。以首次安装 LW 为例，在已有项目的根目录运行以下命令。
 
 ```bash
-airules install development --project . --host codex
-airules verify development --project . --host codex
-airules uninstall development --project . --host codex
+mkdir -p .agents
+cp -R /path/to/dist/lite-workflow .agents/
+node .agents/lite-workflow/install.mjs
 ```
 
-`--host claude` 或 `--host claude-code` 选 Claude Code。安装时省略 `--host` 或指定 `all` 会选择两端。可在同一项目追加另一端。只校验或卸载一端时显式指定该端。卸载时省略宿主会移除本套装已装的全部平台。
+入口根据文件的真实位置定位项目。首次默认只安装 Codex 并校验。只装 Claude Code 时加 `--host claude`，两端都装用 `--host all`。再次运行会更新本套装已安装的宿主，原先只装 Claude 的项目仍只更新 Claude。追加宿主时两端共用同一版本。
+
+- 校验用 `node .agents/lite-workflow/install.mjs verify`，卸载时将 `verify` 换成 `uninstall`。默认处理本套装已装的全部宿主，指定 `--host codex` 或 `--host claude` 可选择单端。
+- 保留分发目录即可离线维护。升级前把旧目录移到项目外备份，再复制完整新目录，避免递归覆盖残留旧文件。升级失败或无法安全判断旧资产归属时，把旧目录放回原位核验或卸载。卸载完毕可手动移走分发目录。
+- 安装无需全局 AIRules、npm、Git 或网络，不改项目依赖、用户设置或 PATH。MCP 服务需另行准备。工作流初始化和 Python 工具各有独立的运行条件。
 
 | 资产 | Codex | Claude Code |
 | --- | --- | --- |
@@ -39,11 +43,13 @@ airules uninstall development --project . --host codex
 
 ### 安装
 
-LW 0.24.0 为试用版。请使用与远程套装匹配的安装器，先确认 `airules --help` 列出 `--project` 和「必需脚本」，再在目标项目根目录运行以下命令。旧版安装器可能把 LW 装到用户目录。
+LW 0.24.0 为试用版。
 
 ```bash
-airules install lite-workflow --project . --host codex
-airules verify lite-workflow --project . --host codex
+mkdir -p .agents
+cp -R /path/to/dist/lite-workflow .agents/
+node .agents/lite-workflow/install.mjs
+node .agents/lite-workflow/install.mjs verify
 ```
 
 LW 默认提供 35 个技能、9 个角色和 1 个手动命令。用 [compose-agents](capabilities/agent-orchestration/skills/compose-agents/SKILL.md) 给当前项目扩展专业技能。同一份 `SKILL.md` 的 YAML 头决定哪些岗位在什么场景使用，正文保存方法。安装后可[在项目内离线更新](bundles/lite-workflow/authoring/README.md#给已安装的项目扩展能力)。Claude Code 提供项目技能、角色、手动命令与只读核对。正式接入、人工审批和独立审核凭据仍须由 Codex 桌面会话核实。
@@ -67,9 +73,10 @@ LW 默认提供 35 个技能、9 个角色和 1 个手动命令。用 [compose-a
 ### 安装
 
 ```bash
-npm install --global moluoxixi-ai-rules
-airules install general --project . --host all
-airules verify general --project . --host all
+mkdir -p .agents
+cp -R /path/to/dist/general .agents/
+node .agents/general/install.mjs
+node .agents/general/install.mjs verify
 ```
 
 ### 功能
@@ -107,9 +114,10 @@ Hindsight MCP 默认连接 `http://localhost:8888/mcp/`。官方控制台默认�
 ### 安装
 
 ```bash
-npm install --global moluoxixi-ai-rules
-airules install development --project . --host all
-airules verify development --project . --host all
+mkdir -p .agents
+cp -R /path/to/dist/development .agents/
+node .agents/development/install.mjs
+node .agents/development/install.mjs verify
 ```
 
 ### 功能
@@ -140,9 +148,10 @@ general
 ### 安装
 
 ```bash
-npm install --global moluoxixi-ai-rules
-airules install moluoxixi --project . --host all
-airules verify moluoxixi --project . --host all
+mkdir -p .agents
+cp -R /path/to/dist/moluoxixi .agents/
+node .agents/moluoxixi/install.mjs
+node .agents/moluoxixi/install.mjs verify
 ```
 
 安装器在项目的 `.airules/moluoxixi.packages/` 保留一份套装自带的运行源码。首次使用 `init-project` 时，需要 Node.js、npm 和网络连接。初始化器把 CLI 构建到 `.airules/moluoxixi/runtime/`。
@@ -260,9 +269,10 @@ SubagentStart
 ### 安装
 
 ```bash
-npm install --global moluoxixi-ai-rules
-airules install matt --project . --host all
-airules verify matt --project . --host all
+mkdir -p .agents
+cp -R /path/to/dist/matt .agents/
+node .agents/matt/install.mjs
+node .agents/matt/install.mjs verify
 ```
 
 ### 功能
@@ -332,13 +342,13 @@ airules verify matt --project . --host all
 ### 安装
 
 ```bash
-npm install --global moluoxixi-ai-rules
-airules install trellis --project . --host all
-airules verify trellis --project . --host all
-trellis --version
+mkdir -p .agents
+cp -R /path/to/dist/trellis .agents/
+node .agents/trellis/install.mjs
+node .agents/trellis/install.mjs verify
 ```
 
-运行 `init-project` 时，初始化器在项目的 `.airules/trellis/runtime/` 准备 Trellis CLI，然后写入原生工作流和扩展。
+首次运行 `init-project` 需要 npm 和网络。初始化器在项目的 `.airules/trellis/runtime/` 准备 Trellis CLI，然后写入原生工作流和扩展。
 
 ### 本地任务看板
 
@@ -441,7 +451,14 @@ Plan 阶段创建并确认 PRD，复杂任务补齐 design/implement 后 `task.p
 
 ### 安装
 
-使用 `airules install memory-superpowers --project . --host codex` 安装，再执行 `airules verify memory-superpowers --project . --host codex`。Claude Code 将 `codex` 换成 `claude`。初始化需要 uv、Git、Python 3.12 和网络。详见[使用说明](bundles/memory-superpowers/README.md)。
+```bash
+mkdir -p .agents
+cp -R /path/to/dist/memory-superpowers .agents/
+node .agents/memory-superpowers/install.mjs
+node .agents/memory-superpowers/install.mjs verify
+```
+
+单独初始化需要 uv、Git、Python 3.12 和网络。详见[使用说明](bundles/memory-superpowers/README.md)。
 
 ### 功能
 
@@ -453,7 +470,27 @@ Plan 阶段创建并确认 PRD，复杂任务补齐 design/implement 后 `task.p
 
 ## 公共分发机制
 
-共享技能、命令和 MCP 清单位于 [capabilities](capabilities/README.md)。每个套装在 `bundles/<role>/role.yaml` 中选择公共能力并声明自己的入口。继承只组合能力，安装范围由选中的套装决定。安装器拉取远程套装与固定版本的供应商资源，不把本机工作区、同步镜像或项目数据作为分发源。
+共享技能、命令和 MCP 清单位于 [capabilities](capabilities/README.md)。每个套装在 `bundles/<role>/role.yaml` 中选择公共能力并声明自己的入口。继承只组合能力，安装范围由选中的套装决定。
+
+请从干净的源码副本构建。打包时按名称排除 `.env`、`.env.*`、`.npmrc`、`*.local`、`.sync` 和常见缓存，保留 `.env.example`、`.env.sample` 和 `.env.template`。打包器不扫描文件内容，分发前请检查模板和其他保留文件。
+
+维护者在已安装仓库依赖的源码目录打包。请用新的输出目录，省略套装名即构建全部七套。构建时联网获取固定提交，也可通过 `--mirrors <目录>` 从 `<目录>/<供应商 ID>` 的 Git 镜像读取。默认产物 `artifacts/dist/` 与 npm CLI 使用的 `dist/` 分开。
+
+```bash
+pnpm pack:project lite-workflow
+pnpm pack:project --out-dir /path/to/dist
+```
+
+### 兼容原有远程 CLI
+
+使用原有远程渠道时，选用与远程套装配套、支持 `--project` 和必需脚本的安装器。CLI 安装默认选择两端，建议明确指定宿主。
+
+```bash
+npm install --global moluoxixi-ai-rules
+airules install development --project . --host codex
+airules verify development --project . --host codex
+airules uninstall development --project . --host codex
+```
 
 [平台配置](hosts/README.md)限定可用的宿主。适配层把同一份技能、手动命令、角色和 MCP 定义生成到各自的项目目录。工作流套装在用户发起初始化时才写项目规则和钩子。单纯安装 LW 不会改写规则或项目配置。
 
