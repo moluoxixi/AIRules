@@ -37,6 +37,8 @@ it('installs core assets, optional extensions, and protects changed files', () =
       '.agents/skills/requirement-flow/scripts/project.py',
       '.agents/skills/requirement-flow/references/project.md',
       '.agents/skills/requirement-flow/reader/metadata.mjs',
+      '.agents/skills/requirement-flow/reader/assets/vendor/parse5.cjs',
+      '.agents/skills/requirement-flow/reader/assets/vendor/marked.umd.js',
       '.agents/skills/lite-workflow/scripts/role.py',
       '.agents/skills/requirement-task/agents/openai.yaml',
     ])
