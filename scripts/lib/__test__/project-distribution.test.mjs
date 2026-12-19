@@ -318,6 +318,7 @@ it('packs the new source layout and resolves agents from its core directory', as
   expect(fs.readFileSync(path.join(packed, 'software-engineering/core/skills/core/SKILL.md'), 'utf8')).toBe('core')
   expect(fs.readFileSync(path.join(packed, 'commands/manual.md'), 'utf8')).toBe('manual')
   expect(fs.readFileSync(path.join(packed, 'scripts/check.mjs'), 'utf8')).toContain('check')
+  expect(fs.readFileSync(path.join(packed, 'skills/note/SKILL.md'), 'utf8')).toBe('first')
   expect(fs.readFileSync(path.join(packed, 'install.mjs'), 'utf8')).toContain('standalone')
   expect(fs.existsSync(path.join(packed, 'airules-install.mjs'))).toBe(true)
 }, 30000)
