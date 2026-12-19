@@ -1,0 +1,4 @@
+interface:
+  display_name: 业务全景图
+  short_description: 从任务、产品需求与产品功能查看系统现状、迭代影响和交付证据
+  default_prompt: 使用 $requirement-flow 盘点这个模块已有的功能，核对需求变更与任务当时的证据。

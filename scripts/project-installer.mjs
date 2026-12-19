@@ -43,7 +43,7 @@ export function inputPath(dir, target) {
 }
 
 function argumentsForProject(args) {
-  const usage = 'node .agents/<role>/install.mjs [install|verify|uninstall] [--host codex|claude|all]'
+  const usage = 'node .agents/<role>/airules-install.mjs [install|verify|uninstall] [--host codex|claude|all]'
   const action = args[0] === '--host' || !args.length ? 'install' : args.shift()
   if (!['install', 'verify', 'uninstall'].includes(action)
     || (args.length && (args.length !== 2 || args[0] !== '--host' || !['codex', 'claude', 'all'].includes(args[1])))) {
@@ -59,10 +59,12 @@ async function install() {
   const agents = path.dirname(dir)
   const project = path.dirname(agents)
   const requested = process.argv[1]
-  if (path.basename(entry) !== 'install.mjs' || path.basename(agents) !== '.agents'
-    || !fs.lstatSync(requested).isFile() || path.basename(requested) !== 'install.mjs'
+  const installerName = path.basename(entry)
+  // Keep accepting distributions made before the installer was given a distinct name.
+  if (!['airules-install.mjs', 'install.mjs'].includes(installerName) || path.basename(agents) !== '.agents'
+    || !fs.lstatSync(requested).isFile() || path.basename(requested) !== installerName
     || path.basename(path.dirname(requested)) !== role || path.basename(path.dirname(path.dirname(requested))) !== '.agents') {
-    throw new Error('Expected <project>/.agents/<role>/install.mjs without links')
+    throw new Error('Expected <project>/.agents/<role>/airules-install.mjs without links')
   }
   const expected = bundleDigest(dir)
   const checksum = path.join(dir, 'SHA256')

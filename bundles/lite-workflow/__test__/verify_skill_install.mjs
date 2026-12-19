@@ -58,7 +58,7 @@ function checkDistribution(fixture, distribution, project, userHome, receipt) {
   run('verify')
   const state = JSON.parse(fs.readFileSync(file(other), 'utf8'))
   assert.equal(state.assets.skills.length, 35)
-  assert.deepEqual(state.assets.commands, ['lw-experience'])
+  assert.deepEqual(state.assets.commands, ['lw-evolution', 'lw-experience'])
   assert.deepEqual(state.files, receipt.files)
   const skill = path.join(other, '.airules/lite-workflow/skills/local-guide/SKILL.md')
   const content = [

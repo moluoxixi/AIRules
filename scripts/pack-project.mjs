@@ -42,6 +42,26 @@ function localInputs(root, target, role, vendor, contract) {
   }
 }
 
+function roleAgentFile(source, name) {
+  for (const relative of [`agents/${name}.toml`, `software-engineering/core/agents/${name}.toml`]) {
+    const file = path.join(source, relative)
+    if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile())
+      return file
+  }
+  throw new Error(`Missing project role: ${name}`)
+}
+
+function copySupplementalSource(dir, source) {
+  for (const name of ['software-engineering', 'commands', 'scripts']) {
+    const input = path.join(source, name)
+    if (fs.lstatSync(input, { throwIfNoEntry: false })?.isDirectory())
+      copyInput(input, path.join(dir, name))
+  }
+  const installer = path.join(source, 'install.mjs')
+  if (fs.lstatSync(installer, { throwIfNoEntry: false })?.isFile())
+    copyInput(installer, path.join(dir, 'install.mjs'))
+}
+
 function writeBundle(dir, role, manifest, plan, revisions, source) {
   const { assets } = projectSources(plan, manifest)
   for (const host of manifest.hosts)
@@ -52,8 +72,8 @@ function writeBundle(dir, role, manifest, plan, revisions, source) {
   if (plan.roleMcpPath)
     copyInput(plan.roleMcpPath, path.join(roleDir, 'mcp.json'))
   for (const name of assets.agents) {
-    const file = `agents/${name}.toml`
-    copyInput(path.join(source, file), path.join(roleDir, file))
+    const agent = roleAgentFile(source, name)
+    copyInput(agent, path.join(roleDir, 'agents', `${name}.toml`))
   }
   for (const script of manifest.project.requiredScripts ?? []) {
     if (!script.path.endsWith('.mjs'))
@@ -68,10 +88,11 @@ function writeBundle(dir, role, manifest, plan, revisions, source) {
     copyInput(path.join(source, file), path.join(roleDir, file))
   }
   copyProjectPackages(source, path.join(roleDir, 'packages'), manifest)
+  copySupplementalSource(dir, source)
   for (const file of ['hosts/hosts.yaml', 'hosts/project.json'])
     copyInput(path.join(repo, file), path.join(dir, file))
   fs.writeFileSync(path.join(dir, 'airules.mjs'), runtimeBytes())
-  fs.copyFileSync(new URL('./project-installer.mjs', import.meta.url), path.join(dir, 'install.mjs'))
+  fs.copyFileSync(new URL('./project-installer.mjs', import.meta.url), path.join(dir, 'airules-install.mjs'))
 
   // Freeze the exact discovered names even for roles without required_skill_files.
   // No checkout paths, mutable caches or remote resolution instructions travel.

@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { packProject } from '../../pack-project.mjs'
+import { bundleDigest } from '../../project-installer.mjs'
 import { syncToHosts } from '../tool.ts'
 import * as sync from '../vendor-sync.ts'
 
@@ -39,7 +40,7 @@ function fixture({ onTestFinished }) {
   const project = path.join(base, '业务 project')
   const bundle = path.join(project, '.agents/demo')
   const receipt = path.join(project, '.airules/demo.json')
-  const entry = path.join(bundle, 'install.mjs')
+  const entry = path.join(bundle, 'airules-install.mjs')
   const outside = path.join(base, 'outside')
   for (const dir of [home, project, outside])
     fs.mkdirSync(dir)
@@ -92,7 +93,7 @@ function fixture({ onTestFinished }) {
     expect(snapshot(base)).toEqual(before)
     return result.stderr
   }
-  return { base, root, source, home, project, bundle, receipt, entry, outside, contract, build, replace, ok, refused }
+  return { base, root, source, home, project, bundle, receipt, entry, outside, contract, build, replace, call, ok, refused }
 }
 
 it('keeps private inputs out of skills, shared assets, commands and runtime packages', async (ctx) => {
@@ -202,7 +203,7 @@ it('rejects bad locations, links, invalid flags and damaged inputs before writin
   const f = fixture(ctx)
   const packed = await f.build()
   f.replace(packed)
-  f.refused([], path.join(packed, 'install.mjs'))
+  f.refused([], path.join(packed, 'airules-install.mjs'))
   f.refused(['--host', 'invalid'])
   f.refused(['--project', f.outside])
   f.refused(['uninstall', '--host', 'all', '--host', 'codex'])
@@ -211,14 +212,14 @@ it('rejects bad locations, links, invalid flags and damaged inputs before writin
   f.refused([], f.entry, { CLAUDE_CONFIG_DIR: f.project })
   const wrong = path.join(f.project, '.agents/wrong')
   fs.cpSync(packed, wrong, { recursive: true })
-  f.refused([], path.join(wrong, 'install.mjs'))
+  f.refused([], path.join(wrong, 'airules-install.mjs'))
   const redirected = path.join(f.home, '.agents/demo')
   fs.mkdirSync(path.dirname(redirected))
   fs.symlinkSync(f.bundle, redirected, 'junction')
-  f.refused([], path.join(redirected, 'install.mjs'))
+  f.refused([], path.join(redirected, 'airules-install.mjs'))
   fs.symlinkSync(f.outside, path.join(f.bundle, 'link'), 'junction')
   f.refused()
-  for (const file of ['SHA256', 'airules.mjs', 'hosts/project.json', 'bundle.json', 'inputs/skills/note/SKILL.md', 'install.mjs']) {
+  for (const file of ['SHA256', 'airules.mjs', 'hosts/project.json', 'bundle.json', 'inputs/skills/note/SKILL.md', 'airules-install.mjs']) {
     f.replace(packed)
     fs.appendFileSync(path.join(f.bundle, file), '\n')
     expect(f.refused()).toMatch(/integrity/u)
@@ -293,4 +294,45 @@ it('checks, upgrades and uninstalls a legacy CLI receipt with no fetch after pac
   expect(fs.readFileSync(path.join(f.project, '.agents/skills/note/SKILL.md'), 'utf8')).toBe('second')
   f.ok('uninstall')
   expect(fs.existsSync(f.receipt)).toBe(false)
+}, 30000)
+
+it('packs the new source layout and resolves agents from its core directory', async (ctx) => {
+  const f = fixture(ctx)
+  f.contract.installation.project.agents.push('writer')
+  f.contract.installation.project.commands.push('manual')
+  write(path.join(f.source, 'software-engineering/core/agents/writer.toml'), [
+    'name = "writer"',
+    'description = "Writer"',
+    'developer_instructions = """',
+    'Write.',
+    '"""',
+    '',
+  ].join('\n'))
+  write(path.join(f.source, 'software-engineering/core/skills/core/SKILL.md'), 'core')
+  write(path.join(f.source, 'commands/manual.md'), 'manual')
+  write(path.join(f.source, 'scripts/check.mjs'), 'console.log("check")')
+  write(path.join(f.source, 'install.mjs'), 'console.log("standalone")')
+  const packed = await f.build()
+  expect(fs.readFileSync(path.join(packed, 'role/agents/writer.toml'), 'utf8'))
+    .toContain('name = "writer"')
+  expect(fs.readFileSync(path.join(packed, 'software-engineering/core/skills/core/SKILL.md'), 'utf8')).toBe('core')
+  expect(fs.readFileSync(path.join(packed, 'commands/manual.md'), 'utf8')).toBe('manual')
+  expect(fs.readFileSync(path.join(packed, 'scripts/check.mjs'), 'utf8')).toContain('check')
+  expect(fs.readFileSync(path.join(packed, 'install.mjs'), 'utf8')).toContain('standalone')
+  expect(fs.existsSync(path.join(packed, 'airules-install.mjs'))).toBe(true)
+}, 30000)
+
+it('keeps the generic installer compatible with its legacy filename', async (ctx) => {
+  const f = fixture(ctx)
+  const packed = await f.build()
+  const legacy = path.join(f.base, 'legacy')
+  fs.cpSync(packed, legacy, { recursive: true })
+  fs.renameSync(path.join(legacy, 'airules-install.mjs'), path.join(legacy, 'install.mjs'))
+  fs.writeFileSync(path.join(legacy, 'SHA256'), bundleDigest(legacy))
+  f.replace(legacy)
+  const entry = path.join(f.bundle, 'install.mjs')
+  for (const action of [[], ['verify'], ['uninstall']]) {
+    const result = f.call(action, entry)
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0)
+  }
 }, 30000)

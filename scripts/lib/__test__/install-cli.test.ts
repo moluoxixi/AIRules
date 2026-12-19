@@ -76,8 +76,9 @@ it('documents package installation without a source-link workflow', () => {
     )
     for (const section of [defaultRoleSection, englishRoleSection]) {
       expect(section).toContain(`cp -R /path/to/dist/${role} .agents/`)
-      expect(section.split(/\r?\n/u)).toContain(`node .agents/${role}/install.mjs`)
-      expect(section).toContain(`node .agents/${role}/install.mjs verify`)
+      const installer = role === 'lite-workflow' ? 'install.mjs' : 'airules-install.mjs'
+      expect(section.split(/\r?\n/u)).toContain(`node .agents/${role}/${installer}`)
+      expect(section).toContain(`node .agents/${role}/${installer} verify`)
       expect(section).not.toContain('npm install --global')
     }
     expect(englishRoleSection.indexOf('### Install')).toBeLessThan(englishRoleSection.indexOf('### Features'))

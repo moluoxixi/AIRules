@@ -52,7 +52,7 @@ node .agents/lite-workflow/install.mjs
 node .agents/lite-workflow/install.mjs verify
 ```
 
-LW 默认提供 35 个技能、9 个角色和 1 个手动命令。用 [compose-agents](capabilities/agent-orchestration/skills/compose-agents/SKILL.md) 给当前项目扩展专业技能。同一份 `SKILL.md` 的 YAML 头决定哪些岗位在什么场景使用，正文保存方法。安装后可[在项目内离线更新](bundles/lite-workflow/authoring/README.md#给已安装的项目扩展能力)。Claude Code 提供项目技能、角色、手动命令与只读核对。正式接入、人工审批和独立审核凭据仍须由 Codex 桌面会话核实。
+LW 默认提供 6 个核心技能、9 个 Agent 和 2 个手动命令，另有 2 个可选扩展技能。用 [compose-agents](capabilities/agent-orchestration/skills/compose-agents/SKILL.md) 给当前项目扩展专业技能。同一份 `SKILL.md` 的 YAML 头决定哪些岗位在什么场景使用，正文保存方法。安装后可[在项目内离线更新](bundles/lite-workflow/authoring/README.md#给已安装的项目扩展能力)。Claude Code 提供项目技能、角色、手动命令与只读核对。正式接入、人工审批和独立审核凭据仍须由 Codex 桌面会话核实。
 
 ### 功能
 
@@ -75,8 +75,8 @@ LW 默认提供 35 个技能、9 个角色和 1 个手动命令。用 [compose-a
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/general .agents/
-node .agents/general/install.mjs
-node .agents/general/install.mjs verify
+node .agents/general/airules-install.mjs
+node .agents/general/airules-install.mjs verify
 ```
 
 ### 功能
@@ -116,8 +116,8 @@ Hindsight MCP 默认连接 `http://localhost:8888/mcp/`。官方控制台默认�
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/development .agents/
-node .agents/development/install.mjs
-node .agents/development/install.mjs verify
+node .agents/development/airules-install.mjs
+node .agents/development/airules-install.mjs verify
 ```
 
 ### 功能
@@ -150,8 +150,8 @@ general
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/moluoxixi .agents/
-node .agents/moluoxixi/install.mjs
-node .agents/moluoxixi/install.mjs verify
+node .agents/moluoxixi/airules-install.mjs
+node .agents/moluoxixi/airules-install.mjs verify
 ```
 
 安装器在项目的 `.airules/moluoxixi.packages/` 保留一份套装自带的运行源码。首次使用 `init-project` 时，需要 Node.js、npm 和网络连接。初始化器把 CLI 构建到 `.airules/moluoxixi/runtime/`。
@@ -271,8 +271,8 @@ SubagentStart
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/matt .agents/
-node .agents/matt/install.mjs
-node .agents/matt/install.mjs verify
+node .agents/matt/airules-install.mjs
+node .agents/matt/airules-install.mjs verify
 ```
 
 ### 功能
@@ -344,8 +344,8 @@ node .agents/matt/install.mjs verify
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/trellis .agents/
-node .agents/trellis/install.mjs
-node .agents/trellis/install.mjs verify
+node .agents/trellis/airules-install.mjs
+node .agents/trellis/airules-install.mjs verify
 ```
 
 首次运行 `init-project` 需要 npm 和网络。初始化器在项目的 `.airules/trellis/runtime/` 准备 Trellis CLI，然后写入原生工作流和扩展。
@@ -454,8 +454,8 @@ Plan 阶段创建并确认 PRD，复杂任务补齐 design/implement 后 `task.p
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/memory-superpowers .agents/
-node .agents/memory-superpowers/install.mjs
-node .agents/memory-superpowers/install.mjs verify
+node .agents/memory-superpowers/airules-install.mjs
+node .agents/memory-superpowers/airules-install.mjs verify
 ```
 
 单独初始化需要 uv、Git、Python 3.12 和网络。详见[使用说明](bundles/memory-superpowers/README.md)。
@@ -480,6 +480,8 @@ node .agents/memory-superpowers/install.mjs verify
 pnpm pack:project lite-workflow
 pnpm pack:project --out-dir /path/to/dist
 ```
+
+`lite-workflow` 产物还会保留 `software-engineering`、`commands` 和 `scripts` 源目录。它的项目内安装器保留为根目录的 `install.mjs`，通用项目分发安装器使用 `airules-install.mjs`。
 
 ### 兼容原有远程 CLI
 

@@ -9,8 +9,8 @@
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/memory-superpowers .agents/
-node .agents/memory-superpowers/install.mjs
-node .agents/memory-superpowers/install.mjs verify
+node .agents/memory-superpowers/airules-install.mjs
+node .agents/memory-superpowers/airules-install.mjs verify
 ```
 
 ## 单独初始化

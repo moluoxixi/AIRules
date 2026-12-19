@@ -307,12 +307,14 @@ class LifecycleFixture(unittest.TestCase):
         if stage in ("test", "integration"):
             task = self.tools["by_id"](self.model()["tasks"], key)
             document = self.tools["life"]["dispatcher"]()["observation_document"]
+            execution_at = row["request"]["history"][-1]["at"]
             for i, obs in enumerate(report["observations"]):
-                obs["at"] = datetime.now(timezone.utc).isoformat()
+                # Anchor synthetic evidence to the opening record so parallel tests cannot cross a wall-clock boundary.
+                obs["at"] = execution_at
                 proof = document(task, task["rounds"][-1], row["template"], obs)
                 obs.update(self.file(f"evidence-{key}-{self.n}-{i}.json", json.dumps(proof)))
             for i, milestone in enumerate(report.get("milestones", [])):
-                milestone.update(at=datetime.now(timezone.utc).isoformat(), candidateKey=row["candidateKey"])
+                milestone.update(at=execution_at, candidateKey=row["candidateKey"])
                 document = self.tools["life"]["dispatcher"]()["milestone_document"]
                 proof = document(task, task["rounds"][-1], row["template"], milestone)
                 milestone.update(self.file(f"milestone-{key}-{self.n}-{i}.json", json.dumps(proof)))

@@ -277,7 +277,7 @@ it.concurrent('checks compatibility of legacy projections for the LW entry and C
     async function projectRole() {
       const inventory = await rebuildVendorAssets({ homeDir, role: bundle, manifestPath, manifest })
       expect(inventory.skills).toEqual(skills)
-      expect(inventory.commands).toEqual(['lw-experience'])
+      expect(inventory.commands).toEqual(['lw-evolution', 'lw-experience'])
       expect(manifest.optionalSetup).toBeUndefined()
       // LW supplies project-scoped definitions. Installing the bundle must not
       // register them as global Codex roles or drop them on refresh.
@@ -603,7 +603,7 @@ it('installs all LW assets per project and binds each role to that installation'
   try {
     const manifest = await loadVendorManifest(path.join(bundleDirectory, 'role.yaml'))
     expect(Object.keys(manifest.requiredSkillFiles!).sort()).toEqual(skills)
-    expect(manifest.project?.commands).toEqual(['lw-experience'])
+    expect(manifest.project?.commands).toEqual(['lw-evolution', 'lw-experience'])
     expect(manifest.optionalSetup).toBeUndefined()
     const source = await stageProject(upstream, manifest)
 
@@ -622,7 +622,7 @@ it('installs all LW assets per project and binds each role to that installation'
       const result = await syncToHosts({ ...options, project })
       expect(result.project).toBe(project)
       expect(await verifyHosts({ ...options, project })).toEqual(['codex'])
-      expect(readdirSync(path.join(project, '.agents/skills')).sort()).toEqual([...skills, 'lw-experience'].sort())
+      expect(readdirSync(path.join(project, '.agents/skills')).sort()).toEqual([...skills, 'lw-evolution', 'lw-experience'].sort())
       for (const name of manifest.project!.agents) {
         const template = readFileSync(path.join(source, 'agents', `${name}.toml`), 'utf8')
         const rendered = readFileSync(path.join(project, '.codex/agents', `${name}.toml`), 'utf8')
@@ -630,7 +630,7 @@ it('installs all LW assets per project and binds each role to that installation'
         expect(rendered.startsWith(template.slice(0, -4))).toBe(true)
         expect(rendered).toContain('，使用 `')
       }
-      for (const name of ['lw-experience', 'reframe', 'sharpen']) {
+      for (const name of ['lw-evolution', 'lw-experience', 'reframe', 'sharpen']) {
         const policy = path.join(project, '.agents/skills', name, 'agents/openai.yaml')
         expect(parse(readFileSync(policy, 'utf8')).policy.allow_implicit_invocation).toBe(false)
       }

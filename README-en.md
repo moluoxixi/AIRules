@@ -52,7 +52,7 @@ node .agents/lite-workflow/install.mjs
 node .agents/lite-workflow/install.mjs verify
 ```
 
-LW ships 35 skills, nine roles and one manual command by default. Use [compose-agents](capabilities/agent-orchestration/skills/compose-agents/SKILL.md) to add a project skill. Its YAML header selects roles and trigger conditions. The installed tool can preview, apply and verify changes offline for both hosts. Claude Code supports project skills, roles, the manual command and read-only inspection. Formal onboarding, approvals and independent review receipts still require a Codex desktop session.
+LW ships six core skills, 9 agents and two manual commands by default, with two optional extension skills. Use [compose-agents](capabilities/agent-orchestration/skills/compose-agents/SKILL.md) to add a project skill. Its YAML header selects roles and trigger conditions. The installed tool can preview, apply and verify changes offline for both hosts. Claude Code supports project skills, roles, the manual commands and read-only inspection. Formal onboarding, approvals and independent review receipts still require a Codex desktop session.
 
 ### Features
 
@@ -75,8 +75,8 @@ For users who need to remember decisions across sessions, write skills, and orga
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/general .agents/
-node .agents/general/install.mjs
-node .agents/general/install.mjs verify
+node .agents/general/airules-install.mjs
+node .agents/general/airules-install.mjs verify
 ```
 
 ### Features
@@ -116,8 +116,8 @@ The shared development template adds `coding`, `productivity`, and `frontend` to
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/development .agents/
-node .agents/development/install.mjs
-node .agents/development/install.mjs verify
+node .agents/development/airules-install.mjs
+node .agents/development/airules-install.mjs verify
 ```
 
 ### Features
@@ -150,8 +150,8 @@ For users who want a complete AI development workflow with the native Moluoxixi 
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/moluoxixi .agents/
-node .agents/moluoxixi/install.mjs
-node .agents/moluoxixi/install.mjs verify
+node .agents/moluoxixi/airules-install.mjs
+node .agents/moluoxixi/airules-install.mjs verify
 ```
 
 The installer places the bundle's package sources in `.airules/moluoxixi.packages/`. The first invocation of `init-project` requires Node.js, npm and network access to build the project CLI in `.airules/moluoxixi/runtime/`.
@@ -264,8 +264,8 @@ For users who want Matt Pocock's engineering and productivity methods together w
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/matt .agents/
-node .agents/matt/install.mjs
-node .agents/matt/install.mjs verify
+node .agents/matt/airules-install.mjs
+node .agents/matt/airules-install.mjs verify
 ```
 
 ### Features
@@ -337,8 +337,8 @@ For users who want the native [Trellis](https://github.com/mindfold-ai/Trellis) 
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/trellis .agents/
-node .agents/trellis/install.mjs
-node .agents/trellis/install.mjs verify
+node .agents/trellis/airules-install.mjs
+node .agents/trellis/airules-install.mjs verify
 ```
 
 The first `init-project` run needs npm and network access. It prepares the CLI in `.airules/trellis/runtime/` and adds native workflow files and project extensions.
@@ -447,8 +447,8 @@ Bundle source: [`bundles/trellis`](bundles/trellis).
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/memory-superpowers .agents/
-node .agents/memory-superpowers/install.mjs
-node .agents/memory-superpowers/install.mjs verify
+node .agents/memory-superpowers/airules-install.mjs
+node .agents/memory-superpowers/airules-install.mjs verify
 ```
 
 Separate initialization requires uv, Git, Python 3.12 and network access. See the [setup guide](bundles/memory-superpowers/README.md).
@@ -473,6 +473,8 @@ Maintainers build standalone directories from the source tree with the repositor
 pnpm pack:project lite-workflow
 pnpm pack:project --out-dir /path/to/dist
 ```
+
+The `lite-workflow` output also keeps the `software-engineering`, `commands` and `scripts` source directories. Its project installer remains `install.mjs`, while the generic project distribution installer is `airules-install.mjs`.
 
 ### Remote CLI compatibility
 

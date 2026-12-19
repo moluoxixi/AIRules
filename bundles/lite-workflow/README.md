@@ -140,9 +140,9 @@ node .agents/lite-workflow/install.mjs verify
 | 项目内的位置 | 内容 |
 |---|---|
 | `.agents/lite-workflow/` | 可整体替换的独立包，保留它可离线维护 |
-| `.claude/skills/`、`.claude/commands/`、`.claude/agents/` | Claude Code 默认 35 个技能、1 个手动命令和 9 个角色 |
-| `.agents/skills/` | Codex 默认 35 个技能及只在明确调用时执行的 `lw-experience` |
-| `.codex/agents/` | 9 个角色的 TOML 文件 |
+| `.claude/skills/`、`.claude/commands/`、`.claude/agents/` | Claude Code 默认 6 个核心技能、2 个手动命令和 9 个 Agent |
+| `.agents/skills/` | Codex 默认 6 个核心技能，可选安装 `code-review`、`test-design` |
+| `.codex/agents/` | 9 个 Agent 的 TOML 文件 |
 | `.airules/lite-workflow/` | 用户自定义源，第一次增加方法时创建 |
 | `.airules/lite-workflow.runtime/` | 两端共用的编排脚本、运行库、宿主布局和本版岗位与条件数据，由安装器管理 |
 | `.airules/lite-workflow.json` | 套装版本、受管文件摘要和安装时新建的目录 |

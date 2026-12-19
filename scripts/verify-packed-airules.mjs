@@ -39,7 +39,7 @@ try {
     temporaryRoot,
   ], { capture: true })
   const packed = JSON.parse(packOutput)
-  if (packed[0]?.files?.some(({ path }) => path.startsWith('artifacts/') || /^bundles\/[^/]+\/install\.mjs$/u.test(path)))
+  if (packed[0]?.files?.some(({ path }) => path.startsWith('artifacts/') || /^bundles\/[^/]+\/(?:install|airules-install)\.mjs$/u.test(path)))
     throw new Error('Standalone project distributions must not enter the npm package')
   const filename = packed[0]?.filename
   if (typeof filename !== 'string')
