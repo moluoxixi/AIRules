@@ -45,8 +45,8 @@ provides:
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/development .agents/
-node .agents/development/install.mjs
-node .agents/development/install.mjs verify
+node .agents/development/airules-install.mjs
+node .agents/development/airules-install.mjs verify
 ```
 
 安装只合并 MCP 连接配置，所需工具和服务另行准备。`development` 没有专属项目 CLI，也无需 `init-project`。需要项目工作流时安装相应子套装。

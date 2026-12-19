@@ -37,7 +37,7 @@ READER_FILES = [
     "role.test.ts", "reader-search.test.ts", "reader-metadata.test.ts",
     "reader-links.test.ts", "reader-anchors.test.ts", "reader-records.test.ts",
 ]
-WORKFLOW_FILES = ["role-workflow.test.ts", "orchestration.test.mjs"]
+WORKFLOW_FILES = ["role-workflow.test.ts", "orchestration.test.mjs", "lite-workflow-install.test.mjs"]
 VITEST_FILES = READER_FILES + WORKFLOW_FILES
 READER_SUITES = [
     ("test_evidence.py", 29), ("test_panorama.py", 17), ("test_second_projects.py", 6),
@@ -52,9 +52,9 @@ WORKFLOW_SUITES = [
 ]
 PYTHON_SUITES = READER_SUITES + WORKFLOW_SUITES
 GROUPS = {
-    "full": (VITEST_FILES, 341, PYTHON_SUITES),
+    "full": (VITEST_FILES, 342, PYTHON_SUITES),
     "reader": (READER_FILES, 321, READER_SUITES),
-    "workflow": (WORKFLOW_FILES, 20, WORKFLOW_SUITES),
+    "workflow": (WORKFLOW_FILES, 21, WORKFLOW_SUITES),
 }
 BROWSER_ATLAS_MINIMUM = 33
 CODEX_BASELINE = "0.177.3"

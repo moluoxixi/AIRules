@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>项目业务地图</title>
+  <link rel="stylesheet" href="/assets/atlas.css">
+  <script defer src="/assets/vendor/minisearch.umd.js"></script>
+  <script defer src="/assets/search.js"></script>
+  <script defer src="/assets/vendor/marked.umd.js"></script>
+  <script defer src="/assets/vendor/purify.min.js"></script>
+  <script defer src="/assets/vendor/mermaid.tiny.js"></script>
+  <script defer src="/assets/atlas.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">跳到正文</a>
+  <header id="top"></header>
+  <main id="content" tabindex="-1"><div class="notice" role="status">正在核对所选资料…</div></main>
+  <dialog id="search" aria-label="搜索项目">
+    <div class="search-field">
+      <label for="query">搜索</label>
+      <input type="search" autocomplete="off" id="query" placeholder="功能、需求、任务、代码或证据" maxlength="120">
+      <button type="button" data-close>关闭</button>
+    </div>
+    <div id="matches" aria-live="polite"></div>
+  </dialog>
+  <noscript>本机阅读器需要启用 JavaScript。</noscript>
+</body>
+</html>

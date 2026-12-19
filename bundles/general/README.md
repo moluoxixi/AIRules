@@ -9,8 +9,8 @@
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/general .agents/
-node .agents/general/install.mjs
-node .agents/general/install.mjs verify
+node .agents/general/airules-install.mjs
+node .agents/general/airules-install.mjs verify
 ```
 
 安装后可在宿主中直接使用以下能力：

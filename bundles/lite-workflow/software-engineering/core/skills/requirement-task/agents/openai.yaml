@@ -1,0 +1,4 @@
+interface:
+  display_name: 任务卡
+  short_description: 用对话或文档新开任务卡，接续时找回当时的需求、系统状态与遗留工作
+  default_prompt: 使用 $requirement-task 根据当前描述开一张任务卡，并给我可打开的任务入口。

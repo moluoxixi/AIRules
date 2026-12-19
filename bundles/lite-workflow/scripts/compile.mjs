@@ -13,6 +13,7 @@ const repository = path.resolve(bundle, '../..')
 const hash = data => createHash('sha256').update(data).digest('hex')
 const read = file => fs.readFileSync(file, 'utf8')
 const text = file => read(file).replaceAll('\r\n', '\n')
+const inventory = JSON.parse(read(path.join(bundle, 'software-engineering/core/inventory.json')))
 
 function ensure(ok, message) {
   if (!ok)
@@ -46,6 +47,38 @@ const validateProfile = ajv.compile(schema('profile'))
 
 function validate(test, value, file) {
   ensure(test(value), `${file} ${ajv.errorsText(test.errors, { dataVar: '' })}`)
+}
+
+function sameNames(left, right) {
+  return JSON.stringify([...left].sort()) === JSON.stringify([...right].sort())
+}
+
+function inventoryNames(value, label) {
+  ensure(Array.isArray(value) && value.length && value.every(name => typeof name === 'string' && /^[a-z][a-z0-9-]*$/u.test(name))
+    && new Set(value).size === value.length, `清单中的${label}无效`)
+  return value
+}
+
+function directoryNames(root) {
+  return list(root).filter(entry => fs.statSync(plain(root, entry)).isDirectory())
+}
+
+function checkInventory(distribution) {
+  ensure(inventory.version === 1, 'Lite Workflow 清单版本无效')
+  const agents = inventoryNames(inventory.agents, 'Agent')
+  const coreSkills = inventoryNames(inventory.skills?.core, '核心 Skill')
+  const roleSkills = inventoryNames(inventory.skills?.role, '角色 Skill')
+  const extensions = inventoryNames(inventory.skills?.extensions, '扩展 Skill')
+  const install = distribution.installation
+  const projection = install.role_vendor.projections.find(item => item.kind === 'skills')
+  ensure(sameNames(agents, roles), '清单中的角色与触发器 Schema 不一致')
+  ensure(sameNames(install.project.agents, agents), '分发清单中的角色与共享清单不一致')
+  ensure(sameNames(list(plain(bundle, 'agents')).filter(file => file.endsWith('.toml')).map(file => file.slice(0, -5)), agents), 'agents 目录与共享清单不一致')
+  ensure(roleSkills.every(skill => projection.skills.includes(skill)), 'role.yaml 的 Skill 与共享清单不一致')
+  ensure(roleSkills.every(skill => directoryNames(plain(bundle, 'skills')).includes(skill)), 'skills 目录与共享清单不一致')
+  ensure(sameNames(directoryNames(plain(bundle, 'software-engineering/core/skills')), coreSkills), '核心 Skill 目录与共享清单不一致')
+  ensure(sameNames(directoryNames(plain(bundle, 'software-engineering/extensions/skills')), extensions), '扩展 Skill 目录与共享清单不一致')
+  return { agents, coreSkills, roleSkills, extensions }
 }
 
 function filesUnder(root, dir = '') {
@@ -277,6 +310,7 @@ export function build(profileName) {
       outputs.set(`skills/${key}/${rel}`, data)
   }
   local.sort()
+  checkInventory(distribution)
   // Distinguish personalized releases without embedding the author's name.
   const digest = createHash('sha256').update(JSON.stringify(distribution))
   if (shared)

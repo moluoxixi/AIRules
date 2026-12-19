@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "agents": [
+    "lw-architect",
+    "lw-bugfix",
+    "lw-code-reviewer",
+    "lw-developer",
+    "lw-pm",
+    "lw-pm-review",
+    "lw-test-designer",
+    "lw-tester",
+    "lw-ui"
+  ],
+  "skills": {
+    "core": [
+      "lite-workflow",
+      "lw-evolution",
+      "lw-glossary",
+      "lw-rephrase",
+      "requirement-flow",
+      "requirement-task"
+    ],
+    "role": [
+      "backend-review",
+      "frontend-review",
+      "lite-workflow",
+      "lw-architecture",
+      "lw-business-process",
+      "lw-changes",
+      "lw-code-review",
+      "lw-data-consistency",
+      "lw-development",
+      "lw-metrics",
+      "lw-permissions",
+      "lw-platform-design",
+      "lw-product",
+      "lw-requirements-review",
+      "lw-rules",
+      "lw-scenarios",
+      "lw-test-cases",
+      "lw-test-execution",
+      "lw-user-journey",
+      "lw-writing",
+      "requirement-flow",
+      "requirement-task",
+      "ui-review"
+    ],
+    "extensions": [
+      "code-review",
+      "test-design"
+    ]
+  }
+}

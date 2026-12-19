@@ -14,6 +14,10 @@ const read = file => fs.readFileSync(file, 'utf8')
 const agent = (plan, role) => toml(plan.outputs.get(`agents/${role}.toml`)).developer_instructions
 const roleFiles = fs.readdirSync(path.join(root, 'agents')).sort()
 const roles = roleFiles.map(file => path.basename(file, '.toml')).sort()
+const inventory = JSON.parse(read(path.join(root, 'software-engineering/core/inventory.json')))
+const coreSkills = fs.readdirSync(path.join(root, 'software-engineering/core/skills')).sort()
+const extensionSkills = fs.readdirSync(path.join(root, 'software-engineering/extensions/skills')).sort()
+const roleSkills = fs.readdirSync(path.join(root, 'skills')).sort()
 const core = ['lite-workflow', 'requirement-flow', 'requirement-task']
 const common = fs.readdirSync(path.join(root, 'skills'), { withFileTypes: true })
   .filter(d => d.isDirectory() && !core.includes(d.name))
@@ -30,6 +34,10 @@ it('ships exactly nine up-to-date roles, with only short conditions and resolvab
   const plan = build('default')
   sync(plan, false)
   expect(roles).toHaveLength(9)
+  expect(inventory.agents).toEqual(roles)
+  expect(inventory.skills.core).toEqual(coreSkills)
+  expect(inventory.skills.extensions).toEqual(extensionSkills)
+  expect(inventory.skills.role).toEqual(roleSkills)
   expect(fs.existsSync(path.join(root, 'authoring/agents'))).toBe(false)
   const manifest = parse(plan.outputs.get('role.yaml'))
   const local = manifest.installation.role_vendor.projections.find(p => p.kind === 'skills').skills
@@ -96,6 +104,8 @@ function fixture() {
     'scripts/compile.mjs',
     'scripts/compose.mjs',
     '../../scripts/lib/agent-rules.mjs',
+    'software-engineering/core',
+    'software-engineering/extensions',
     'commands',
     'skills/lite-workflow/references',
     'skills/requirement-flow/references/project.md',

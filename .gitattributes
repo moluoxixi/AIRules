@@ -16,6 +16,9 @@ bundles/moluoxixi/__test__/** text eol=lf
 bundles/moluoxixi/constants/** text eol=lf
 bundles/moluoxixi/role.yaml text eol=lf
 
+# Preserve bundled reader runtime assets byte-for-byte.
+bundles/lite-workflow/software-engineering/core/skills/requirement-flow/reader/assets/vendor/** -text whitespace=-trailing-space
+
 # Trellis: append-only developer journals should merge cleanly across
 # parallel sessions/worktrees — each session only appends a new block, so
 # there is nothing to actually conflict on.
