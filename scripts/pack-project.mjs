@@ -52,7 +52,7 @@ function roleAgentFile(source, name) {
 }
 
 function copySupplementalSource(dir, source) {
-  for (const name of ['software-engineering', 'commands', 'scripts']) {
+  for (const name of ['software-engineering', 'skills', 'commands', 'scripts']) {
     const input = path.join(source, name)
     if (fs.lstatSync(input, { throwIfNoEntry: false })?.isDirectory())
       copyInput(input, path.join(dir, name))
