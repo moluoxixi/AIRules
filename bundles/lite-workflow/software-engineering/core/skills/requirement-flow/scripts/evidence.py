@@ -101,15 +101,36 @@ def capture_log(destination, project, roots, output_dir):
 
 
 def execute(command, project, output, problems):
+    process = None
+    launch_error = None
+    pending = []
+
+    def defer(signum, _frame):
+        pending.append(signal.Signals(signum).name)
+
+    handlers = {signum: signal.signal(signum, defer)
+                for signum in (signal.SIGINT, signal.SIGTERM)}
     try:
-        process = subprocess.Popen(command, cwd=project, stdin=subprocess.DEVNULL, stdout=output,
-                                   stderr=subprocess.STDOUT, start_new_session=os.name == "posix")
-    except OSError as error:
-        return None, None, str(error)
+        try:
+            process = subprocess.Popen(command, cwd=project, stdin=subprocess.DEVNULL, stdout=output,
+                                       stderr=subprocess.STDOUT, start_new_session=os.name == "posix")
+        except OSError as error:
+            launch_error = str(error)
+    finally:
+        for signum, handler in handlers.items():
+            try:
+                signal.signal(signum, handler)
+            except KeyboardInterrupt as error:
+                pending.append(str(error) or signal.Signals(signum).name)
+    if process is None:
+        return None, pending[0] if pending else None, launch_error
     with process:
         try:
-            code = wait_command(process)
-            interruption = CHILD_INTERRUPTS.get(code)
+            if pending:
+                code, interruption = None, pending[0]
+            else:
+                code = wait_command(process)
+                interruption = CHILD_INTERRUPTS.get(code)
         except KeyboardInterrupt as error:
             code, interruption = None, str(error) or "SIGINT"
         if interruption:
