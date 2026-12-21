@@ -37,8 +37,17 @@ READER_FILES = [
     "role.test.ts", "reader-search.test.ts", "reader-metadata.test.ts",
     "reader-links.test.ts", "reader-anchors.test.ts", "reader-records.test.ts",
 ]
-WORKFLOW_FILES = ["role-workflow.test.ts", "orchestration.test.mjs", "lite-workflow-install.test.mjs"]
-VITEST_FILES = READER_FILES + WORKFLOW_FILES
+# Keep expensive project fixtures out of the other files' 180-second budgets.
+# Every platform runs the same batches, regardless of how CI divides the jobs.
+READER_BATCHES = [
+    ("existing_vitest", READER_FILES, 320),
+    ("atlas_vitest", ["role-atlas.test.ts"], 2),
+]
+WORKFLOW_BATCHES = [
+    ("lifecycle_vitest", ["role-lifecycle.test.ts"], 2),
+    ("workflow_vitest", ["role-workflow.test.ts"], 6),
+    ("assets_vitest", ["orchestration.test.mjs", "lite-workflow-install.test.mjs"], 17),
+]
 READER_SUITES = [
     ("test_evidence.py", 30), ("test_panorama.py", 17), ("test_second_projects.py", 6),
     ("test_reader.py", 101), ("test_ponytail.py", 43),
@@ -52,11 +61,11 @@ WORKFLOW_SUITES = [
 ]
 PYTHON_SUITES = READER_SUITES + WORKFLOW_SUITES
 GROUPS = {
-    "full": (VITEST_FILES, 345, PYTHON_SUITES),
-    "reader": (READER_FILES, 321, READER_SUITES),
-    "workflow": (WORKFLOW_FILES, 24, WORKFLOW_SUITES),
+    "full": (READER_BATCHES + WORKFLOW_BATCHES, PYTHON_SUITES),
+    "reader": (READER_BATCHES, READER_SUITES),
+    "workflow": (WORKFLOW_BATCHES, WORKFLOW_SUITES),
 }
-WINDOWS_PARTITIONS = ("test_lifecycle.py", "test_atlas.py")
+PARTITIONED_SUITES = ("test_lifecycle.py", "test_atlas.py")
 BROWSER_ATLAS_MINIMUM = 42
 CODEX_BASELINE = "0.177.3"
 WINDOWS_PATHS = "test_evidence.EvidenceTest.test_partly_anchored_windows_paths_are_rejected_before_execution"
@@ -653,7 +662,7 @@ class Run:
         if timeout is None:
             # Match the existing platform-specific deadline in role.test.ts.
             timeout = 90 if existing and name == "test_reader.py" and os.name == "nt" else 60
-        if existing and os.name == "nt" and name in WINDOWS_PARTITIONS:
+        if existing and name in PARTITIONED_SUITES:
             for index in (0, 1):
                 self.stage(f"{name[:-3]}_part{index + 1}",
                            [self.python, "-B", directory / "suite_workers.py", name, str(index)],
@@ -687,20 +696,8 @@ class Run:
         # Windows and macOS check both groups independently. Neither group
         # can make up for a missing test, skip or timeout in the other.
         group = getattr(self.args, "group", "full")
-        files, minimum, suites = GROUPS[group]
+        batches, suites = GROUPS[group]
         if not self.args.python_only:
-            batches = [("existing_vitest", files, minimum)]
-            if os.name == "nt":
-                # The two large Python suites each register one additional Vitest case.
-                # Keep role regressions separate from the JS install/build work on Windows.
-                batches = []
-                if group != "workflow":
-                    batches.append(("existing_vitest", READER_FILES, GROUPS["reader"][1] + 1))
-                if group != "reader":
-                    title = "existing_vitest" if group == "workflow" else "workflow_vitest"
-                    batches.append((title, ["role-workflow.test.ts"], len(WORKFLOW_SUITES) + 1))
-                    batches.append(("assets_vitest", [f for f in WORKFLOW_FILES if f != "role-workflow.test.ts"],
-                                    GROUPS["workflow"][1] - len(WORKFLOW_SUITES)))
             for label, paths, required in batches:
                 self.stage(
                     label,
@@ -716,7 +713,7 @@ class Run:
             self.python_suite(ORIGINAL, name, minimum, existing=True)
         if group == "workflow":
             return
-        self.python_suite(HERE, "test_compat_runner.py", 26)
+        self.python_suite(HERE, "test_compat_runner.py", 27)
         self.python_suite(HERE, "test_reader_compat.py", 8)
         self.python_suite(HERE, "test_core_without_node.py", 9)
         if not self.args.python_only:

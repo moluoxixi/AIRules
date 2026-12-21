@@ -154,13 +154,11 @@ const runPython = promisify(execFile)
 export const regressionName = 'runs the role regressions in %s'
 export const regressionTimeout = process.platform === 'win32' ? 95_000 : 65_000
 
-// Windows workers spend most of these two suites in durable project writes.
-// Keep the same cases and individual process deadlines as the direct runner.
+// The direct compatibility runner uses the same two sets of case IDs.
 export function registerProjectRegression(name: 'test_atlas.py' | 'test_lifecycle.py') {
-  const parts = process.platform === 'win32' ? [0, 1] : [undefined]
-  for (const part of parts) {
-    const suffix = part === undefined ? '' : ` (part ${part + 1}/2)`
-    it.sequential(regressionName.replace('%s', name) + suffix, () => executeRegression(name, part), regressionTimeout)
+  for (const part of [0, 1]) {
+    const title = `${regressionName.replace('%s', name)} (part ${part + 1}/2)`
+    it.sequential(title, () => executeRegression(name, part), regressionTimeout)
   }
 }
 

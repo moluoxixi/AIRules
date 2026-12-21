@@ -135,6 +135,10 @@ class ProjectSuite(unittest.TestSuite):
                 result.stream.flush()
                 result.testsRun += len(started)
                 for field, issues in details.items():
+                    # Class/module fixtures have no individual case ID. Preserve
+                    # the real diagnostic instead of masking it with a KeyError.
+                    if any(name not in by_id for name, _ in issues):
+                        raise RuntimeError("Worker fixture failed:\n" + output)
                     getattr(result, field).extend((by_id[name], reason) for name, reason in issues)
                 result.unexpectedSuccesses.extend(by_id[name] for name in unexpected)
         if remaining:
