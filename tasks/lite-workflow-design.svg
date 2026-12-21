@@ -337,7 +337,7 @@
     <text x="64" y="1860" class="body violet">技术方案</text>
     <text x="224" y="1860" class="note">架构师交稿后请另一架构师会话独立评审。用户可单独采用和归档技术方案，开工另行确认。</text>
     <text x="64" y="1902" class="body violet">修复和归档</text>
-    <text x="224" y="1902" class="note">所有角色默认共用两轮自动修复预算。归档 PRD、UI 或整项需求前，主会话另请需求审核员核对相应版本。</text>
+    <text x="224" y="1902" class="note">所有角色默认先共用两轮自动修复预算，可由本人追加更多轮次且不重置已用轮次。归档 PRD、UI 或整项需求前，主会话另请需求审核员核对相应版本。</text>
   </g>
 
   <g id="project-config">

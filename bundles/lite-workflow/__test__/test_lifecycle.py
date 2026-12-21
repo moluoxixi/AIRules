@@ -3694,7 +3694,7 @@ class LifecycleTest(LifecycleFixture):
             self.stage("fix", lambda: {**self.code(value=value), "rootCause": "局部缺失", "fixedAt": AT},
                        more=("--bug", "B1"))
         self.stage("pre", failed)
-        with self.assertRaisesRegex(ValueError, "额度已用尽"):
+        with self.assertRaisesRegex(ValueError, "额度已用尽.*请本人决定/追加轮次"):
             self.dispatch("T1", "fix", request="more", more=("--bug", "B1"))
         self.assertEqual(len(self.model()["tasks"][0]["bugs"]), 1)
         self.assertEqual(len(self.model()["tasks"][0]["bugs"][0]["findings"]), 3)
@@ -3704,6 +3704,26 @@ class LifecycleTest(LifecycleFixture):
         self.reject("budget", "T1", "--limit", 3)
         self.approved("budget", "T1", "--limit", 3)
         self.assertEqual(self.cmd("resume", "T1")["status"]["remaining"], 1)
+
+    def test_explicit_limit_four_dispatches_four_batches_without_resetting_usage(self):
+        self.use_prefix(LifecycleTest.review_prefix)
+        for issue in ("B1", "B2"):
+            self.stage("pre", self.defect(issue))
+            self.stage("fix", lambda issue=issue: {**self.code(value=issue),
+                                                    "rootCause": "局部缺失", "fixedAt": AT},
+                       more=("--bug", issue))
+        self.assertEqual(self.cmd("resume", "T1")["status"]["remaining"], 0)
+        self.approved("budget", "T1", "--limit", 4)
+        for issue in ("B3", "B4"):
+            self.stage("pre", self.defect(issue))
+            self.stage("fix", lambda issue=issue: {**self.code(value=issue),
+                                                    "rootCause": "局部缺失", "fixedAt": AT},
+                       more=("--bug", issue))
+        task = self.model()["tasks"][0]
+        self.assertEqual(len(task["batches"]), 4)
+        self.assertEqual([row["used"] for row in task["budget"]], [2])
+        self.assertEqual(task["limit"], 4)
+        self.assertEqual(self.cmd("resume", "T1")["status"]["remaining"], 0)
 
     def test_bound_delegation_restriction_before_proxy_open(self):
         self.add(req=None)
