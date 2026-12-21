@@ -741,7 +741,7 @@ def check_budget(flow, task):
 def fix_batch(flow, task, rd, args, previous=None):
     used = len(task.get("batches", []))
     limit = check_budget(flow, task)
-    require(used < limit, "本任务自动修复额度已用尽，请保留现场并请本人决定")
+    require(used < limit, "本任务自动修复额度已用尽，请保留现场并提示“请本人决定/追加轮次”；不得自动继续")
     require(not any(b["status"] == "fixing" for b in task.get("bugs", [])), "请先核对原修复批次及已写范围")
     checked_candidate(flow, task, rd)
     bugs = words(args.bug or (previous or {}).get("bugs"), "待修缺陷")
