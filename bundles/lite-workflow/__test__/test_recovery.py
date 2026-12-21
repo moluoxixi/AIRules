@@ -1053,7 +1053,7 @@ class RecoveryTest(unittest.TestCase):
             f.stage(missing, f.observations() if missing == "integration" else PASS)
         f.stage("test", {**f.observations(), "regression": "跨店仍拒绝", "retested": ["B1"]})
         self.assertEqual(self.task()["bugs"][0]["status"], "closed")
-        self.assertEqual(f.cmd("resume", "T1")["status"]["remaining"], 1)
+        self.assertEqual(f.cmd("resume", "T1")["status"]["used"], 1)
 
     def test_two_failed_endpoints_need_both_findings_and_each_original_input_after_repair(self):
         f = self.f
@@ -1142,7 +1142,7 @@ class RecoveryTest(unittest.TestCase):
         saved = self.task()
         self.assertEqual(saved["bugs"][0]["verification"], saved["rounds"][1]["delivery"]["test"])
         self.assertEqual([b["status"] for b in saved["batches"]], ["failed"])
-        self.assertEqual(f.cmd("resume", "T1")["status"]["remaining"], 1)
+        self.assertEqual(f.cmd("resume", "T1")["status"]["used"], 1)
         f.approved("archive", "T1", "task", "--round", 2)
 
     def test_dependency_redelivery_invalidates_previous_test_even_after_fresh_approval(self):

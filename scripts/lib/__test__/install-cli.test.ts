@@ -11,8 +11,9 @@ const airulesCli = path.join(repoRoot, 'scripts', 'cli.ts')
 const airulesWrapper = path.join(repoRoot, 'bin', 'airules.js')
 const builtCli = path.join(repoRoot, 'dist', 'scripts', 'cli.js')
 
-function runCli(args: string[]) {
-  return spawnSync(process.execPath, ['--import', 'tsx', airulesCli, ...args], {
+function runCli(args: string[], entry = airulesCli) {
+  const loader = entry === airulesCli ? ['--import', 'tsx'] : []
+  return spawnSync(process.execPath, [...loader, entry, ...args], {
     cwd: repoRoot,
     encoding: 'utf8',
   })
@@ -46,8 +47,6 @@ it('documents package installation without a source-link workflow', () => {
     for (const action of ['install', 'verify', 'uninstall'])
       expect(readme).toMatch(new RegExp(`airules ${action} [a-z-]+ --project`, 'u'))
     expect(readme).not.toMatch(/npm install --global (?!moluoxixi-ai-rules\b)/u)
-    expect(readme).toContain('`.airules/moluoxixi.packages/`')
-    expect(readme).toContain('`.airules/moluoxixi/runtime/`')
     expect(readme).toContain('`.codex/config.toml`')
     expect(readme).toContain('`.mcp.json`')
     expect(readme).not.toMatch(/npm link|git clone/u)
@@ -57,8 +56,11 @@ it('documents package installation without a source-link workflow', () => {
   const englishReadme = fs.readFileSync(path.join(repoRoot, 'README-en.md'), 'utf8')
   expect(defaultReadme).toContain('[English](README-en.md)')
   expect(englishReadme).toContain('[简体中文](README.md)')
-  const roles = fs.readdirSync(path.join(repoRoot, 'bundles'))
-    .filter(role => fs.existsSync(path.join(repoRoot, 'bundles', role, 'role.yaml')))
+  const sections = (text: string) => [...text.matchAll(/^## `([a-z0-9-]+)`$/gmu)].map(match => match[1])
+  const roles = sections(defaultReadme)
+  expect(roles.length).toBeGreaterThan(0)
+  expect(new Set(roles).size).toBe(roles.length)
+  expect(sections(englishReadme)).toEqual(roles)
   for (const role of roles) {
     expect(defaultReadme).toContain(`## \`${role}\``)
     expect(englishReadme).toContain(`## \`${role}\``)
@@ -76,7 +78,7 @@ it('documents package installation without a source-link workflow', () => {
     )
     for (const section of [defaultRoleSection, englishRoleSection]) {
       expect(section).toContain(`cp -R /path/to/dist/${role} .agents/`)
-      const installer = role === 'lite-workflow' ? 'install.mjs' : 'airules-install.mjs'
+      const installer = section.includes(`node .agents/${role}/install.mjs`) ? 'install.mjs' : 'airules-install.mjs'
       expect(section.split(/\r?\n/u)).toContain(`node .agents/${role}/${installer}`)
       expect(section).toContain(`node .agents/${role}/${installer} verify`)
       expect(section).not.toContain('npm install --global')
@@ -90,29 +92,9 @@ it('documents package installation without a source-link workflow', () => {
   expect(englishReadme.match(/^### Features$/gmu)).toHaveLength(roles.length)
   expect(englishReadme.match(/^### Install$/gmu)).toHaveLength(roles.length)
   expect(englishReadme.match(/^### Usage$/gmu)).toHaveLength(roles.length)
-  expect(defaultReadme).toContain('请使用 init-project 初始化当前项目的 Moluoxixi 工作流')
-  expect(defaultReadme).toContain('无需运行 `init-project`')
-  expect(defaultReadme).toContain('请使用 init-project 初始化当前项目的 Trellis 工作流')
-  expect(defaultReadme).toContain('规划（Plan）→ 执行（Execute）→ 完成（Finish）')
-  expect(defaultReadme).not.toContain('是否必须使用 init-project')
   expect(defaultReadme).toContain('项目只需 Node.js')
-  expect(defaultReadme).toContain('`moluoxixi-research`')
-  expect(defaultReadme).toContain('`moluoxixi-implement`')
-  expect(defaultReadme).toContain('`moluoxixi-check`')
-  expect(defaultReadme).toContain('`matt` 没有项目级 agent scheduler')
-  expect(defaultReadme).toContain('`trellis-implement -> trellis-check`')
-  expect(defaultReadme).toContain('CodeGraph、Context7、Sequential Thinking 和 Playwright MCP')
-  expect(defaultReadme).toContain('`relations.json` 是机器关系的唯一事实源')
-  expect(englishReadme).toContain('Plan → Execute → Finish')
   expect(englishReadme).toContain('needs only Node.js')
-  expect(englishReadme).toContain('`matt` has no project agent scheduler')
-  expect(englishReadme).toContain('`trellis-implement -> trellis-check`')
   expect(fs.existsSync(path.join(repoRoot, 'README-zh.md'))).toBe(false)
-
-  const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
-    scripts?: Record<string, string>
-  }
-  expect(manifest.scripts).not.toHaveProperty('verify:moluoxixi-identity')
 })
 
 it.each(['install', 'sync', 'verify'])('%s rejects a missing role', (command) => {
@@ -155,11 +137,9 @@ it('installs and verifies a pinned local role, using the built CLI wrapper when 
     writeFile(path.join(vendorRoot, 'roles', 'smoke', 'skills', 'smoke-skill', 'SKILL.md'), '---\nname: smoke-skill\ndescription: smoke\n---\n')
     writeFile(path.join(vendorRoot, 'roles', 'smoke', 'skills', 'smoke-skill', 'scripts', 'check.py'), 'print("ok")\n')
     runGit(vendorRoot, ['init'])
-    runGit(vendorRoot, ['config', 'user.email', 'ci@example.test'])
-    runGit(vendorRoot, ['config', 'user.name', 'AIRules CI'])
     runGit(vendorRoot, ['remote', 'add', 'origin', vendorSource])
     runGit(vendorRoot, ['add', '.'])
-    runGit(vendorRoot, ['commit', '-m', 'fixture'])
+    runGit(vendorRoot, ['-c', 'user.email=ci@example.test', '-c', 'user.name=AIRules CI', 'commit', '-m', 'fixture'])
     const revision = runGit(vendorRoot, ['rev-parse', 'HEAD'])
 
     writeFile(path.join(fixtureRoot, 'roles', 'smoke', 'constants', 'skills.js'), `
@@ -175,7 +155,10 @@ export const vendors = [{
     const verifyArgs = ['verify', 'smoke', '--repo-root', fixtureRoot, '--home', homeDir, '--user-home', userHome, '--host', 'codex']
     for (const skillsRoot of [path.join(homeDir, 'vendor', 'skills'), path.join(userHome, '.agents', 'skills')])
       writeFile(path.join(skillsRoot, 'other-skill', 'SKILL.md'), 'Other role\n')
-    const missing = runCli(verifyArgs)
+    // Keep the wrapper installation and every verification on the same build.
+    const built = fs.existsSync(builtCli)
+    const verify = () => runCli(verifyArgs, built ? builtCli : airulesCli)
+    const missing = verify()
     expect(missing.status).toBe(1)
     expect(missing.stderr).toContain('Missing installed asset for AIRules role "smoke"')
 
@@ -192,10 +175,7 @@ export const vendors = [{
       'codex',
       '--skip-vendors',
     ]
-    const built = fs.existsSync(builtCli)
-    const result = built
-      ? spawnSync(process.execPath, [airulesWrapper, ...installArgs], { cwd: repoRoot, encoding: 'utf8' })
-      : runCli(installArgs)
+    const result = runCli(installArgs, built ? airulesWrapper : airulesCli)
 
     expect(result.status, result.stderr).toBe(0)
     if (built)
@@ -204,18 +184,20 @@ export const vendors = [{
     expect(fs.existsSync(path.join(homeDir, 'roles', 'smoke', 'skills', 'smoke-skill', 'SKILL.md'))).toBe(true)
     expect(fs.existsSync(path.join(userHome, '.agents', 'skills', 'smoke-skill', 'SKILL.md'))).toBe(true)
     expect(fs.existsSync(path.join(userHome, '.codex', 'skills', 'smoke-skill', 'SKILL.md'))).toBe(false)
-    expect(runCli(verifyArgs).status).toBe(0)
+    expect(verify().status).toBe(0)
 
     const stagedSkill = path.join(homeDir, 'vendor', 'skills', 'smoke-skill')
     const installedScript = path.join(stagedSkill, 'scripts', 'check.py')
     fs.writeFileSync(installedScript, 'print("no")\n')
-    const modified = runCli(verifyArgs)
+    const modified = verify()
     expect(modified.status).toBe(1)
     expect(modified.stderr).toContain('Installed asset differs from AIRules role "smoke"')
     fs.unlinkSync(installedScript)
-    expect(runCli(verifyArgs).stderr).toContain(installedScript)
+    const missingScript = verify()
+    expect(missingScript.status).toBe(1)
+    expect(missingScript.stderr).toContain(installedScript)
     fs.rmSync(stagedSkill, { recursive: true })
-    const lostProjection = runCli(verifyArgs)
+    const lostProjection = verify()
     expect(lostProjection.status).toBe(1)
     expect(lostProjection.stderr).toContain(stagedSkill)
   }

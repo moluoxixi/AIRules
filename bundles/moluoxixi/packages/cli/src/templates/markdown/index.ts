@@ -24,7 +24,7 @@ function readLocalTemplate(filename: string): string {
 // Root files for new projects
 // =============================================================================
 
-export const agentsMdContent: string = readLocalTemplate("agents.md");
+export const agentsMdContent: string = readLocalTemplate("AGENTS.md.tmpl");
 
 // Workspace index template (developer work records)
 export const workspaceIndexContent: string =

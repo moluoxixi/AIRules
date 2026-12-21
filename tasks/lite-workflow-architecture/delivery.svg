@@ -4,7 +4,7 @@
 <style>text{font-family:system-ui,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}path,rect,circle{vector-effect:non-scaling-stroke}</style>
 <rect width="775" height="731" fill="#ffffff"/>
 <text x="20" y="32" font-size="18" font-weight="600" fill="#1a1c1f">LW 协作架构 · 做开发</text>
-<text x="755" y="32" font-size="13" text-anchor="end" fill="#54585d">0.24.0 · 试用版</text>
+<text x="755" y="32" font-size="13" text-anchor="end" fill="#54585d">0.25.0 · 试用版</text>
 <path d="M20 49H755" fill="none" stroke="#d2d2d2"/>
 <g transform="translate(20 56)">
 <g transform="translate(0 0)" stroke-linecap="round" stroke-linejoin="round">
@@ -251,7 +251,7 @@
 <text x="617.89" y="427.95" font-size="15.68" fill="#1a1c1f" text-anchor="middle" font-weight="550">测试工程师</text>
 <text x="617.9" y="451.48" font-size="13" fill="#5a5c5e" text-anchor="middle">新会话执行与复测</text>
 <text x="177.77" y="594.63" font-size="15.68" fill="#1a1c1f" text-anchor="middle" font-weight="550">缺陷修复工程师</text>
-<text x="177.78" y="618.16" font-size="13" fill="#5a5c5e" text-anchor="middle">每个任务初始两轮，可追加更多</text>
+<text x="177.78" y="618.16" font-size="13" fill="#5a5c5e" text-anchor="middle">按授权范围分批修复，不限轮数</text>
 <text x="177.78" y="640.3" font-size="13" fill="#5a5c5e" text-anchor="middle">修后独立复审、按需联调和复测</text>
 <text x="557.31" y="594.63" font-size="15.68" fill="#1a1c1f" text-anchor="middle" font-weight="550">主会话核对交付</text>
 <text x="557.32" y="618.16" font-size="13" fill="#5a5c5e" text-anchor="middle">实测结果、未验证项与风险</text>

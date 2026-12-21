@@ -35,8 +35,15 @@ describe("getAllMigrationVersions", () => {
     }
   });
 
-  it("does not advertise upstream-only known in the standalone package", () => {
-    expect(getAllMigrationVersions()).toEqual([]);
+  it("ships only the standalone agent reference migration", () => {
+    expect(getAllMigrationVersions()).toEqual(["0.6.28"]);
+    const reference = "skills/moluoxixi-meta/references/platform-files";
+    expect(getAllMigrations().map(({ type, from, to }) => ({ type, from, to })))
+      .toEqual([".agents", ".claude"].map((root) => ({
+        type: "safe-file-delete",
+        from: [root, reference, "agents.md"].join("/"),
+        to: [root, reference, "agent-files.md"].join("/"),
+      })));
   });
 
   it("returns consistent results across calls (cache works)", () => {

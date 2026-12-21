@@ -2,6 +2,8 @@
 import json
 import os
 from pathlib import Path
+from runpy import run_path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -193,6 +195,39 @@ while True:
                 self.assertEqual(self.report(checked)["freshness"], "current")
                 log.write_text("edited", encoding="utf-8")
                 self.assert_stale(self.check(output))
+
+    def test_interrupt_at_child_launch_reaps_process_and_preserves_receipt(self):
+        from types import SimpleNamespace
+
+        run = run_path(str(SCRIPT))["run"]
+        original = subprocess.Popen
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=sig):
+                prior = signal.getsignal(sig)
+                children = []
+
+                def launch(*args, **kwargs):
+                    child = original(*args, **kwargs)
+                    children.append(child)
+                    signal.getsignal(sig)(sig, None)
+                    return child
+
+                receipt = self.project / f"launch-{sig.name}.json"
+                args = SimpleNamespace(project=str(self.project), input=["src"], output=receipt.name,
+                                       command=[sys.executable, "-c", "import time; time.sleep(10)"])
+                try:
+                    with patch.object(subprocess, "Popen", launch):
+                        run(args, self.project)
+                    self.assertIsNotNone(children[0].poll())
+                finally:
+                    for child in children:
+                        if child.poll() is None:
+                            child.kill()
+                        child.wait(timeout=5)
+                self.assertIs(signal.getsignal(sig), prior)
+                record = json.loads(receipt.read_text(encoding="utf-8"))
+                self.assertEqual((record["execution"], record["interruption"]), ("interrupted", sig.name))
+                self.assertEqual(self.check(receipt).returncode, 1)
 
     def test_child_interrupted_without_a_signal_to_the_collector(self):
         windows = sys.platform == "win32"

@@ -3,14 +3,15 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 from urllib.parse import parse_qs
 
-from atlas_facts import Facts, brief, requirement_progress
+from atlas_facts import Facts, brief, requirement_progress, task_references
 from atlas_sources import LOST, OUTSIDE, Selection, boundary, digest, display_text, mapping, readable
 from cli_output import print_json, print_text
 from panorama import atomic, parse_json, writer_lock
-from reader import ReaderError, checked_path, path_parts, source_mime
+from reader import MAX_BYTES, ReaderError, checked_path, path_parts, source_mime
 
 
 NO_COMMIT = "所选 Git 来源尚无首个提交，无法核实来源历史。当前只能预览，请在原仓有首个提交后重新选择来源，核对后再保存。"
@@ -59,7 +60,8 @@ class Atlas:
             self.selected.files[key]["key"] = short
         try:
             risk_links = []
-            self.facts = Facts(self.selected).build(self.guide, risk_links=risk_links)
+            projection = Facts(self.selected)
+            self.facts = projection.build(self.guide, risk_links=risk_links)
         except (TypeError, KeyError, IndexError, AttributeError, RecursionError):
             raise ValueError("地图格式或引用有误，请核对来源、条款和关联记录。") from None
         self.version = self._version(self.selected.sources)
@@ -68,14 +70,33 @@ class Atlas:
                              + " 的资料、关联或来源历史。原地图已保留，请重新选择来源，更新版本前复核依据。")
         # Reader destinations are derived exclusively from the versioned facts above.
         self.data = dict(self.facts, riskLinks=risk_links, requirementProgress=requirement_progress(self.facts),
+                         taskReferences={r["id"]: task_references(r) for r in self.facts["requirements"]},
                          snapshot=self.version)
+        if projection.repair_links:
+            self.data["repairProgress"] = projection.repair_links
         self.body = json.dumps(self.data, ensure_ascii=False).encode()
         self.selected.verify()
 
-    def _version(self, sources):
+    def _version(self, sources, *, facts=None):
         # Equal bytes can resolve project-relative aliases differently after a remap.
+        selected_facts = self.facts if facts is None else facts
         return digest({"guide": self.guide, "files": self.selected.fingerprint,
-                       "facts": {**self.facts, "sources": sources}})
+                       "facts": {**selected_facts, "sources": sources}})
+
+    def _matches_version(self, version, sources):
+        if version == (self.version if sources is self.selected.sources else self._version(sources)):
+            return True
+        if not any(m.get("schema") == "project-panorama/2" and m.get("tasks")
+                   for _, m in self.selected.models):
+            return False
+        # Both earlier projections predate the current release, handoff and
+        # proof checks. Only the first also showed a remaining repair count.
+        # Compare each complete snapshot, never mixing old and current facts.
+        for old_repairs in (False, True):
+            prior = Facts(self.selected, previous_release=True, old_repairs=old_repairs).build(self.guide)
+            if version == self._version(sources, facts=prior):
+                return True
+        return False
 
     def _matches(self, record):
         if digest(record.get("files")) != self.selected.fingerprint or record["guide"] != self.guide:
@@ -92,15 +113,15 @@ class Atlas:
                              "请在原仓有提交后重新选择来源，复核资料再保存。")
         if "heads" not in record:
             if not self.selected.revisions:
-                return version == self.version
+                return self._matches_version(version, self.selected.sources)
             # Older records have no original HEAD to replay. Require the exact
             # old snapshot, including its then-current Git version fields.
             legacy = [{k: v for k, v in s.items() if k != "scope"} for s in self.selected.sources]
-            return version == self._version(legacy)
+            return self._matches_version(version, legacy)
         if heads.keys() != self.selected.revisions.keys():
             return False
         if heads == self.selected.revisions:
-            return version == self.version
+            return self._matches_version(version, self.selected.sources)
         # Replay only Git-derived fields on copies. The live data, service
         # checks and any subsequent save always use the new checkout.
         explicit = {s["id"] for s in self.guide.get("sources", []) if s.get("version")}
@@ -113,42 +134,88 @@ class Atlas:
                 source["head"] = heads[key]
                 if key not in explicit:
                     source["version"] = heads[key][:12]
-        return version == self._version(original) and self.selected.matches_history(heads)
+        return self._matches_version(version, original) and self.selected.matches_history(heads)
 
     def save_sentence(self):
         title = re.sub(r"[^\w ·.-]+", "", self.data["title"])[:80] or "所选项目"
         return f"确认保存业务地图 {title} · {len(self.keys)} 份资料的索引与解读 [{self.version[:16]}]"
 
-    def save(self):
-        from codex_host import require_decision
-        if not all(self.selected.revisions.values()):
-            raise ValueError(NO_COMMIT)
-        if not self.keys or any(not s["count"] for s in self.selected.sources):
-            raise ValueError("请先选定并核实全部拟共享来源，无法保存缺失的资料。")
-        self.selected.verify_guide_paths(self.guide)
-        self.selected.verify()
-        permit = require_decision(self.project, self.save_sentence())
-        dest = ".requirements/atlas/" + self.version + ".json"
-        path, _ = checked_path(self.project, dest)
-        record = dict(schema="lw-map/1", version=self.version, decision=permit, guide=self.guide,
+    def _save_record(self, decision):
+        record = dict(schema="lw-map/1", version=self.version, decision=decision, guide=self.guide,
                       files={k: v["sha256"] for k, v in self.selected.files.items()})
         if self.selected.revisions:
             record["heads"] = self.selected.revisions
         content = (json.dumps(record, ensure_ascii=False, indent=2) + "\n").encode()
-        if len(content) > 2 * 1024 * 1024:
+        if len(content) > MAX_BYTES:
             raise ValueError("共享地图超过 2 MiB，请精简解读。")
+        return record, content
+
+    def _save_target(self, record):
+        dest = ".requirements/atlas/" + self.version + ".json"
+        path, exists = checked_path(self.project, dest)
+        parent = self.project
+        for directory in (path.parent.parent, path.parent):
+            name = directory.relative_to(self.project).as_posix()
+            _, info = checked_path(self.project, name)
+            if info and not stat.S_ISDIR(info.st_mode):
+                raise ValueError(f"{name} 已被占用，保存业务地图需要目录。请核对原件后重新预览。")
+            if info:
+                parent = directory
+        if exists:
+            prior = parse_json(readable(self.project, dest).decode())
+            if not isinstance(prior, dict) or prior != {**record, "decision": prior.get("decision")}:
+                raise ValueError("同版地图内容已有差异，已保留原件。")
+        else:
+            # Check the directory where the first new entry belongs, without
+            # creating a probe. On POSIX writer_lock also opens atlas for reading.
+            access = os.W_OK | os.X_OK
+            if os.name != "nt" and parent == path.parent:
+                access |= os.R_OK
+            if not parent.stat().st_mode & 0o222 or not os.access(parent, access):
+                name = "项目根目录" if parent == self.project else parent.relative_to(self.project).as_posix()
+                raise ValueError(f"无法在 {name} 写入业务地图。请核对目录权限后重新预览。")
+        return path, exists
+
+    def prepare_save(self):
+        """Offer confirmation only after checking the same inputs used for publication."""
+        if not all(self.selected.revisions.values()):
+            raise ValueError(NO_COMMIT)
+        missing = [s["id"] for s in self.selected.sources if not s["count"]]
+        if not self.keys or missing:
+            scope = "、".join(missing) or "所选范围"
+            raise ValueError(f"{scope} 缺少可读资料。请用 --source 补选，或移除无效来源后重新预览。")
+        self.selected.verify_guide_paths(self.guide)
+        self.selected.verify()
+        # The three host IDs must be nonempty. Measure the smallest possible
+        # receipt here and recheck the real serialized bytes after consent.
+        minimum, _ = self._save_record(dict(thread="x", turn="x", item="x", sha256="0" * 64))
+        self._save_target(minimum)
+        return self.save_sentence()
+
+    def preview_save(self):
+        if not all(self.selected.revisions.values()):
+            return NO_COMMIT
+        sentence = self.prepare_save()
+        if Path(__file__).resolve().parents[3].name == ".claude":
+            return (f"地图版本 [{self.version[:16]}]。Claude Code 仅可预览。"
+                    "请转交 Codex 桌面主会话，用相同来源和解读重新运行 --preview-save，"
+                    "核对版本并取得本人明确同意后，再用 --save-map 保存。")
+        return sentence
+
+    def save(self):
+        from codex_host import require_decision
+        sentence = self.prepare_save()
+        permit = require_decision(self.project, sentence)
+        record, content = self._save_record(permit)
+        path, _ = self._save_target(record)
         path.parent.mkdir(parents=True, exist_ok=True)
         with writer_lock(path.parent):
             self.selected.verify()
-            require_decision(self.project, self.save_sentence(), previous=permit)
-            _, exists = checked_path(self.project, dest)
-            if exists:
-                prior = parse_json(readable(self.project, dest).decode())
-                if not isinstance(prior, dict) or prior != {**record, "decision": prior.get("decision")}:
-                    raise ValueError("同版地图内容已有差异，已保留原件。")
-            else:
+            require_decision(self.project, sentence, previous=permit)
+            _, exists = self._save_target(record)
+            if not exists:
                 atomic(path, content)
-        return dest
+        return path.relative_to(self.project).as_posix()
 
     def answer(self, handler, route, query):
         mime, policy, download = "application/json; charset=utf-8", None, None
@@ -233,7 +300,7 @@ def start(args):
         for source in reader.selected.sources:
             print_text(f'{source["id"]} {source["label"]} {source["status"]} {source["version"]} '
                        f'{source["count"]} 份', sys.stdout)
-        print_text(reader.save_sentence() if all(reader.selected.revisions.values()) else NO_COMMIT, sys.stdout)
+        print_text(reader.preview_save(), sys.stdout)
     elif args.save_map:
         print_text(reader.save(), sys.stdout)
     else:

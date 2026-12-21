@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -24,6 +25,16 @@ afterEach(() => {
 })
 
 describe('local Trellis Dashboard', () => {
+  it('shows help when the installed launcher is reached through a linked directory', () => {
+    const cwd = project()
+    expect(installExtension({ project: cwd, platforms: ['codex'] }).conflicts).toEqual([])
+    const alias = path.join(cwd, 'linked scripts')
+    fs.symlinkSync(path.dirname(path.join(cwd, relative)), alias, 'junction')
+    const help = spawnSync(process.execPath, [path.join(alias, path.basename(relative)), '--help'], { cwd, encoding: 'utf8' })
+    expect(help.status, help.stderr).toBe(0)
+    expect(help.stdout).toContain('Usage: node .trellis/scripts/airules-dashboard.mjs')
+  })
+
   it('runs the pinned package from the project with only supported options', () => {
     const cwd = project()
     const spawn = vi.fn(() => ({ status: 4 }))

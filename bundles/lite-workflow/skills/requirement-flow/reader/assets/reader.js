@@ -1614,7 +1614,10 @@
   function renderOriginalTask(page, info, version = renderVersion) {
     delete ui.article.dataset.failedSource
     delete ui.article.dataset.documentPath
-    setHeader({ title: page.title, kind: page.archived ? '已归档' : '', description: '只读查看已有需求全景图与 AI 记录；页面中的状态保留原文含义。', path: page.path })
+    const description = page.old_limit
+      ? '旧手册保留当时记录。历史轮数不再限制当前修复，请核对当前授权与实际进展。'
+      : '只读查看已有需求全景图与 AI 记录。页面中的状态保留原文含义。'
+    setHeader({ title: page.title, kind: page.archived ? '已归档' : '', description, path: page.path })
     ui['phase-filter'].replaceChildren()
     const params = new URLSearchParams(info.taskQuery)
     const base = taskFileUrl(page, page.path)

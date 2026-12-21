@@ -103,6 +103,13 @@ try {
 
   const roles = fs.readdirSync(path.join(repoRoot, 'bundles'))
     .filter(role => fs.existsSync(path.join(repoRoot, 'bundles', role, 'role.yaml')))
+  for (const readme of ['README.md', 'README-en.md']) {
+    const sections = new Set(Array.from(fs.readFileSync(path.join(repoRoot, readme), 'utf8').matchAll(/^## `([a-z0-9-]+)`$/gmu), match => match[1]))
+    for (const role of roles) {
+      if (!sections.has(role))
+        throw new Error(`Missing bundle instructions in ${readme}: ${role}`)
+    }
+  }
   const { loadVendorManifest } = await import(pathToFileURL(path.join(installedPackageRoot, 'dist', 'scripts', 'lib', 'vendors.js')).href)
   const { roleOverlayOrder } = await import(pathToFileURL(path.join(installedPackageRoot, 'dist', 'scripts', 'lib', 'roles.js')).href)
   const { readRoleContract } = await import(pathToFileURL(path.join(installedPackageRoot, 'dist', 'scripts', 'lib', 'role-contract.js')).href)
@@ -111,10 +118,10 @@ try {
     if (!fs.existsSync(manifestPath))
       throw new Error(`Packed AIRules is missing a role declaration: ${role}`)
     const lineage = await roleOverlayOrder(installedPackageRoot, role)
-    const capabilities = new Set(lineage.flatMap((ancestor) => {
-      const contract = readRoleContract(path.join(installedPackageRoot, 'bundles', ancestor, 'role.yaml'))
-      return contract.capabilities ?? []
-    }))
+    if (lineage.length !== 1 || lineage[0] !== role)
+      throw new Error(`Built-in bundles must declare capabilities directly: ${role} requires ${lineage.join(' → ')}`)
+    const roleContract = readRoleContract(manifestPath)
+    const capabilities = new Set(roleContract.capabilities ?? [])
     const loaded = await loadVendorManifest(manifestPath)
     if (capabilities.has('frontend') && loaded.vendors['anthropic-skills']?.revision !== '3b3fad96af16a10759d930941b4520ba0c40edae')
       throw new Error(`Packed role manifest does not pin frontend-design: ${manifestPath}`)
@@ -126,7 +133,6 @@ try {
         throw new Error(`Packed role manifest is missing pinned ${namespace}: ${manifestPath}`)
       }
     }
-    const roleContract = readRoleContract(manifestPath)
     const roleVendorName = roleContract.roleVendor?.name
     if (!roleVendorName)
       throw new Error(`Packed role YAML does not declare installation.role_vendor.name: ${manifestPath}`)

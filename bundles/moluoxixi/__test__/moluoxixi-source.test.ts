@@ -106,6 +106,7 @@ describe('moluoxixi finalized role assets', () => {
     const distributedEntries = fs.readdirSync(roleRoot).filter(name => !['.sync', 'node_modules', 'pnpm-lock.yaml'].includes(name))
     expect(sortPaths(distributedEntries)).toEqual(sortPaths([
       '.gitignore',
+      'README.md',
       '__test__',
       'mcp',
       'package.json',
@@ -121,11 +122,21 @@ describe('moluoxixi finalized role assets', () => {
     expect(distributedSkills.map(entry => entry.name)).toEqual(['init-project'])
     expect(collectFiles('skills/init-project').filter(file => path.posix.basename(file) === 'SKILL.md')).toEqual([
       'skills/init-project/SKILL.md',
-      'skills/init-project/assets/project-extension/skill/SKILL.md',
     ])
 
     expect(fs.readFileSync(resolveRolePath('.gitignore'), 'utf8')).toContain('.sync/')
     expect(fs.existsSync(resolveRolePath('overlays'))).toBe(false)
+  })
+
+  it('keeps native templates and skill references out of automatic host discovery', () => {
+    const root = 'packages/cli/src/templates'
+    const meta = `${root}/common/bundled-skills/moluoxixi-meta`
+    const reference = 'references/platform-files/agent-files.md'
+    expect(collectFiles(root).filter(file => /^(?:agents|claude)\.md$/i.test(path.posix.basename(file)))).toEqual([])
+    expect(fs.readFileSync(resolveRolePath(`${root}/markdown/index.ts`), 'utf8')).toContain('readLocalTemplate("AGENTS.md.tmpl")')
+    expect(fs.statSync(resolveRolePath(`${root}/markdown/AGENTS.md.tmpl`)).isFile()).toBe(true)
+    expect(fs.readFileSync(resolveRolePath(`${meta}/SKILL.md`), 'utf8')).toContain(reference)
+    expect(fs.statSync(resolveRolePath(`${meta}/${reference}`)).isFile()).toBe(true)
   })
 
   it('keeps the AIRules extension separate from synchronized package assets', () => {
@@ -165,7 +176,7 @@ describe('moluoxixi finalized role assets', () => {
   it('maps native assets and distributes the self-contained initializer', async () => {
     const manifest = readRoleManifest()
     expect(manifest).toMatchObject({
-      provides: { capabilities: [] },
+      provides: { capabilities: ['common', 'coding', 'productivity', 'frontend'] },
       installation: {
         assets: {
           mcp: 'mcp',
@@ -184,7 +195,7 @@ describe('moluoxixi finalized role assets', () => {
       },
       canonical_root: 'bundles/moluoxixi',
       role_id: 'moluoxixi',
-      role_version: '0.5.0',
+      role_version: '0.5.1',
     })
     expect(fs.statSync(resolveRolePath(manifest.installation.assets.skills)).isDirectory()).toBe(true)
     expect(fs.statSync(resolveRolePath(manifest.installation.assets.mcp)).isDirectory()).toBe(true)
@@ -192,7 +203,7 @@ describe('moluoxixi finalized role assets', () => {
     expect(fs.statSync(resolveRolePath(manifest.installation.entrypoints.initialize_project_script)).isFile()).toBe(true)
     expect(fs.existsSync(resolveRolePath('skills/init-project/scripts/migrations/manifests'))).toBe(false)
 
-    expect(manifest.extends_roles).toEqual(['development'])
+    expect(manifest.extends_roles).toEqual([])
     expect(manifest.installation.hosts).toBe('all')
     expect(manifest.installation.packages).toEqual([
       {
@@ -362,4 +373,20 @@ describe('moluoxixi finalized role assets', () => {
       expect(content).toContain('.moluoxixi')
     }
   })
+})
+
+it('documents the moluoxixi workflow and its project boundaries', () => {
+  const guide = fs.readFileSync(path.join(roleRoot, '../../README.md'), 'utf8')
+  expect(guide).toContain('请使用 init-project 初始化当前项目的 Moluoxixi 工作流')
+  expect(guide).toContain('`moluoxixi-research`')
+  expect(guide).toContain('`moluoxixi-implement`')
+  expect(guide).toContain('`moluoxixi-check`')
+  expect(guide).toContain('`relations.json` 是机器关系的唯一事实源')
+  for (const name of ['README.md', 'README-en.md']) {
+    const readme = fs.readFileSync(path.join(roleRoot, '../..', name), 'utf8')
+    expect(readme).toContain('`.airules/moluoxixi.packages/`')
+    expect(readme).toContain('`.airules/moluoxixi/runtime/`')
+  }
+  const manifest = JSON.parse(fs.readFileSync(path.join(roleRoot, '../../package.json'), 'utf8'))
+  expect(manifest.scripts).not.toHaveProperty('verify:moluoxixi-identity')
 })

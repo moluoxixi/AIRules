@@ -14,11 +14,7 @@ const read = file => fs.readFileSync(file, 'utf8')
 const agent = (plan, role) => toml(plan.outputs.get(`agents/${role}.toml`)).developer_instructions
 const roleFiles = fs.readdirSync(path.join(root, 'agents')).sort()
 const roles = roleFiles.map(file => path.basename(file, '.toml')).sort()
-const inventory = JSON.parse(read(path.join(root, 'software-engineering/core/inventory.json')))
-const coreSkills = fs.readdirSync(path.join(root, 'software-engineering/core/skills')).sort()
-const extensionSkills = fs.readdirSync(path.join(root, 'software-engineering/extensions/skills')).sort()
-const roleSkills = fs.readdirSync(path.join(root, 'skills')).sort()
-const core = ['lite-workflow', 'requirement-flow', 'requirement-task']
+const core = ['lite-workflow', 'lw-glossary', 'lw-rephrase', 'requirement-flow', 'requirement-task']
 const common = fs.readdirSync(path.join(root, 'skills'), { withFileTypes: true })
   .filter(d => d.isDirectory() && !core.includes(d.name))
   .map(d => d.name)
@@ -30,18 +26,27 @@ afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true })
 })
 
+it('keeps maintenance guides outside the host instruction search path', () => {
+  for (const dir of [root, path.join(root, 'authoring')]) {
+    expect(fs.readdirSync(dir)).not.toContain('AGENTS.md')
+    expect(fs.readdirSync(dir)).not.toContain('CLAUDE.md')
+  }
+  expect(read(path.join(root, 'README.md'))).toContain('(MAINTAINING.md)')
+  expect(read(path.join(root, 'MAINTAINING.md'))).toContain('(authoring/SKILL-AUTHORING.md)')
+  expect(fs.statSync(path.join(root, 'authoring', 'SKILL-AUTHORING.md')).isFile()).toBe(true)
+})
+
 it('ships exactly nine up-to-date roles, with only short conditions and resolvable skill names injected', () => {
   const plan = build('default')
   sync(plan, false)
   expect(roles).toHaveLength(9)
-  expect(inventory.agents).toEqual(roles)
-  expect(inventory.skills.core).toEqual(coreSkills)
-  expect(inventory.skills.extensions).toEqual(extensionSkills)
-  expect(inventory.skills.role).toEqual(roleSkills)
   expect(fs.existsSync(path.join(root, 'authoring/agents'))).toBe(false)
   const manifest = parse(plan.outputs.get('role.yaml'))
   const local = manifest.installation.role_vendor.projections.find(p => p.kind === 'skills').skills
   expect(local).toEqual(fs.readdirSync(path.join(root, 'skills'), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name).sort())
+  expect(manifest.installation.project.agents.toSorted()).toEqual(roles)
+  expect(manifest.installation.project.read_only_agents).toEqual(['lw-pm-review', 'lw-code-reviewer'])
+  expect(manifest.installation.distribution.optional_skills).toEqual(fs.readdirSync(path.join(root, 'extensions/skills')).sort())
   const required = manifest.installation.distribution.required_skill_files
   const used = new Set()
   for (const role of roles) {
@@ -104,11 +109,11 @@ function fixture() {
     'scripts/compile.mjs',
     'scripts/compose.mjs',
     '../../scripts/lib/agent-rules.mjs',
-    'software-engineering/core',
-    'software-engineering/extensions',
+    'extensions',
     'commands',
     'skills/lite-workflow/references',
     'skills/requirement-flow/references/project.md',
+    'skills/requirement-flow/references/solutions.md',
     'agents',
     'authoring/distribution.yaml',
     'authoring/external',
@@ -150,6 +155,47 @@ const sample = [
   '仅给仓管写明交接时点。',
   '',
 ].join('\n')
+
+it('keeps technical guidance reachable from author and reviewer roles without injecting the checklists', () => {
+  const routes = [
+    ['lw-architect', 'lw-architecture', ['design', 'frontend', 'backend', 'rollout']],
+    ['lw-developer', 'lw-development', ['design', 'frontend', 'backend', 'rollout']],
+    ['lw-code-reviewer', 'lw-code-review', ['design', 'rollout']],
+    ['lw-code-reviewer', 'frontend-review', ['frontend']],
+    ['lw-code-reviewer', 'backend-review', ['backend']],
+    ['lw-test-designer', 'lw-test-cases', ['rollout']],
+    ['lw-tester', 'lw-test-cases', ['rollout']],
+  ]
+  for (const profile of fs.readdirSync(path.join(root, 'authoring/profiles')).filter(file => file.endsWith('.yaml'))) {
+    const plan = build(path.basename(profile, '.yaml'))
+    const required = parse(plan.outputs.get('role.yaml')).installation.distribution.required_skill_files
+    for (const [role, method, guides] of routes) {
+      const instructions = agent(plan, role)
+      expect([...instructions.matchAll(routePattern)].map(m => m[2])).toContain(method)
+      expect(instructions).not.toMatch(/references\/(?:frontend|backend|rollout|design)\.md|缓存击穿|告警阈值/u)
+      const doc = plan.outputs.get(`skills/${method}/SKILL.md`).toString()
+      const links = [...doc.matchAll(/\]\(([^)#]+)\)/gu)].map(m => path.posix.join(method, m[1]))
+      for (const part of guides) {
+        const relative = `references/${part}.md`
+        expect(links).toContain(`lw-architecture/${relative}`)
+        expect(required['lw-architecture']).toContain(relative)
+        const file = `skills/lw-architecture/${relative}`
+        expect(plan.outputs.get(file).toString()).toBe(read(path.join(root, file)))
+      }
+    }
+  }
+})
+
+it('rejects a broken link inside a nested technical reference before writing the distribution', () => {
+  const { at, run } = fixture()
+  const guide = at('skills/lw-architecture/references/design.md')
+  fs.appendFileSync(guide, '\n[待补的恢复步骤](missing-rollback.md)\n')
+  const result = run('--write')
+  expect(result.status).toBe(1)
+  expect(result.stderr).toContain('lw-architecture/references/design.md')
+  expect(result.stderr).toContain('missing-rollback.md')
+  expect(fs.existsSync(at('role.yaml'))).toBe(false)
+})
 
 it('compiles shared source headers only for selected namespaces and leaves their bodies intact', () => {
   const { at, run, write } = fixture()
@@ -432,9 +478,12 @@ it('keeps the human decisions and the integration defect handoff in the distribu
   expect(workflow).toContain('只有开发实现和缺陷修复派单')
   expect(workflow).toMatch(/状态机.*前后端逻辑闭环.*分别明确通过/u)
   expect(workflow).toContain('均不授权开工')
-  expect(workflow).toContain('默认先有两轮修复与复验额度')
-  expect(workflow).toContain('追加第 3 轮及更多轮次')
-  expect(workflow).toContain('已用轮次不重置')
+  expect(workflow).toContain('修复不限制轮数')
+  expect(workflow).toContain('每批都要核对当前授权')
+  expect(workflow).toContain('独立复测和必要回归')
+  for (const instructions of [workflow, agent(standard, 'lw-tester'), agent(standard, 'lw-bugfix')]) {
+    expect(instructions).not.toMatch(/修复额度|追加轮次|剩余轮次|修复预算/u)
+  }
   expect(agent(standard, 'lw-architect')).toContain('拒绝自审')
   expect(agent(standard, 'lw-bugfix')).toContain('代码审核、联调或测试')
   expect(agent(standard, 'lw-developer')).toContain('仅可写获准的方案草稿')

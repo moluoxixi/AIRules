@@ -37,26 +37,36 @@ READER_FILES = [
     "role.test.ts", "reader-search.test.ts", "reader-metadata.test.ts",
     "reader-links.test.ts", "reader-anchors.test.ts", "reader-records.test.ts",
 ]
-WORKFLOW_FILES = ["role-workflow.test.ts", "orchestration.test.mjs", "lite-workflow-install.test.mjs"]
-VITEST_FILES = READER_FILES + WORKFLOW_FILES
+# Keep expensive project fixtures out of the other files' 180-second budgets.
+# Every platform runs the same batches, regardless of how CI divides the jobs.
+READER_BATCHES = [
+    ("existing_vitest", READER_FILES, 320),
+    ("atlas_vitest", ["role-atlas.test.ts"], 2),
+]
+WORKFLOW_BATCHES = [
+    ("lifecycle_vitest", ["role-lifecycle.test.ts"], 2),
+    ("workflow_vitest", ["role-workflow.test.ts"], 6),
+    ("assets_vitest", ["orchestration.test.mjs", "lite-workflow-install.test.mjs"], 17),
+]
 READER_SUITES = [
-    ("test_evidence.py", 29), ("test_panorama.py", 17), ("test_second_projects.py", 6),
-    ("test_reader.py", 101), ("test_ponytail.py", 40),
-    ("test_workflow_conflicts.py", 33), ("test_atlas.py", 111), ("test_codex_host.py", 71),
+    ("test_evidence.py", 30), ("test_panorama.py", 17), ("test_second_projects.py", 6),
+    ("test_reader.py", 101), ("test_ponytail.py", 43),
+    ("test_workflow_conflicts.py", 33), ("test_atlas.py", 124), ("test_codex_host.py", 72),
     ("test_lw_connect.py", 37),
 ]
 WORKFLOW_SUITES = [
-    ("test_lifecycle.py", 104), ("test_archive.py", 17), ("test_lw_dispatch.py", 13),
-    ("test_solutions.py", 11),
+    ("test_lifecycle.py", 150), ("test_archive.py", 20), ("test_lw_dispatch.py", 14),
+    ("test_solutions.py", 20),
     ("test_feature_scan.py", 21), ("test_project.py", 26), ("test_recovery.py", 44),
 ]
 PYTHON_SUITES = READER_SUITES + WORKFLOW_SUITES
 GROUPS = {
-    "full": (VITEST_FILES, 342, PYTHON_SUITES),
-    "reader": (READER_FILES, 321, READER_SUITES),
-    "workflow": (WORKFLOW_FILES, 21, WORKFLOW_SUITES),
+    "full": (READER_BATCHES + WORKFLOW_BATCHES, PYTHON_SUITES),
+    "reader": (READER_BATCHES, READER_SUITES),
+    "workflow": (WORKFLOW_BATCHES, WORKFLOW_SUITES),
 }
-BROWSER_ATLAS_MINIMUM = 33
+PARTITIONED_SUITES = ("test_lifecycle.py", "test_atlas.py")
+BROWSER_ATLAS_MINIMUM = 42
 CODEX_BASELINE = "0.177.3"
 WINDOWS_PATHS = "test_evidence.EvidenceTest.test_partly_anchored_windows_paths_are_rejected_before_execution"
 POSIX_DIRECTORY = "test_lw_connect.ConnectTests.test_directory_swap_cannot_redirect_writes_or_cleanup_into_another_root"
@@ -399,6 +409,13 @@ def expected_skips(suite, counts, environment):
     return expected
 
 
+def declared_cases(suite):
+    source = ast.parse((ORIGINAL / (suite + ".py")).read_bytes())
+    return {f"{suite}.{cls.name}.{method.name}" for cls in source.body
+            if isinstance(cls, ast.ClassDef) for method in cls.body
+            if isinstance(method, ast.FunctionDef) and method.name.startswith("test_")}
+
+
 def quality_problems(counts, kind, minimum, minimum_files=0, *, suite=None, environment=None):
     """A framework's zero exit status is insufficient evidence of real passes."""
     problems = []
@@ -411,10 +428,7 @@ def quality_problems(counts, kind, minimum, minimum_files=0, *, suite=None, envi
         if suite in ("test_evidence", "test_lw_connect"):
             # The two suites with exceptions must account for every declared
             # method exactly once, including the applicable native test.
-            source = ast.parse((ORIGINAL / (suite + ".py")).read_bytes())
-            declared = {f"{suite}.{cls.name}.{method.name}" for cls in source.body
-                        if isinstance(cls, ast.ClassDef) for method in cls.body
-                        if isinstance(method, ast.FunctionDef) and method.name.startswith("test_")}
+            declared = declared_cases(suite)
             required = {WINDOWS_PATHS} if suite == "test_evidence" else {
                 POSIX_DIRECTORY, POSIX_RENAME, *MACOS_BUSY, NATIVE_CONNECT,
             }
@@ -422,6 +436,12 @@ def quality_problems(counts, kind, minimum, minimum_files=0, *, suite=None, envi
             if (not required <= declared or set(seen) != declared
                     or len(seen) != len(declared) or len(seen) != counts["total"]):
                 problems.append("Unittest identities do not match the complete suite")
+        partition = re.fullmatch(r"(test_lifecycle|test_atlas)_part([12])", suite or "")
+        if partition:
+            index = int(partition[2]) - 1
+            required = sorted(declared_cases(partition[1]))[index::2]
+            if sorted(counts["passed_ids"]) != required or counts["total"] != len(required):
+                problems.append("Unittest identities do not match the assigned partition")
         if (counts["skipped"] != len(expected) or len(details) != len(expected)
                 or {item["id"]: item["reason"] for item in details}
                 != {key: value[0] for key, value in expected.items()}):
@@ -642,6 +662,12 @@ class Run:
         if timeout is None:
             # Match the existing platform-specific deadline in role.test.ts.
             timeout = 90 if existing and name == "test_reader.py" and os.name == "nt" else 60
+        if existing and name in PARTITIONED_SUITES:
+            for index in (0, 1):
+                self.stage(f"{name[:-3]}_part{index + 1}",
+                           [self.python, "-B", directory / "suite_workers.py", name, str(index)],
+                           timeout, kind="unittest", minimum=(minimum + 1 - index) // 2)
+            return
         command = [self.python, "-B", "-m", "unittest", "discover", "-s", directory,
                    "-p", name, "-v"]
         if existing and name == "test_reader.py":
@@ -670,15 +696,16 @@ class Run:
         # Windows and macOS check both groups independently. Neither group
         # can make up for a missing test, skip or timeout in the other.
         group = getattr(self.args, "group", "full")
-        files, minimum, suites = GROUPS[group]
+        batches, suites = GROUPS[group]
         if not self.args.python_only:
-            self.stage(
-                "existing_vitest",
-                [self.node, REPO / "node_modules/vitest/vitest.mjs", "run",
-                 "--configLoader", "runner", "--maxWorkers=1",
-                 *[str(ORIGINAL / name) for name in files]],
-                180, kind="vitest", minimum=minimum, minimum_files=len(files),
-            )
+            for label, paths, required in batches:
+                self.stage(
+                    label,
+                    [self.node, REPO / "node_modules/vitest/vitest.mjs", "run",
+                     "--configLoader", "runner", "--maxWorkers=1",
+                     *[str(ORIGINAL / name) for name in paths]],
+                    180, kind="vitest", minimum=required, minimum_files=len(paths),
+                )
         # Successful Vitest wrappers suppress Python stderr. Execute their Python
         # suites directly to retain exact skip identities and enforce the same
         # strict compatibility gate and platform deadlines from role.test.ts.
@@ -686,7 +713,7 @@ class Run:
             self.python_suite(ORIGINAL, name, minimum, existing=True)
         if group == "workflow":
             return
-        self.python_suite(HERE, "test_compat_runner.py", 25)
+        self.python_suite(HERE, "test_compat_runner.py", 27)
         self.python_suite(HERE, "test_reader_compat.py", 8)
         self.python_suite(HERE, "test_core_without_node.py", 9)
         if not self.args.python_only:

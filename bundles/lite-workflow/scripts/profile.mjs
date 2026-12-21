@@ -76,7 +76,10 @@ function history(project, storage) {
     return !(type === 'agents' && ['.codex', '.claude'].includes(host))
       && !(type === 'skills' && ['.agents', '.claude'].includes(host) && local.has(name))
   })
+  // Refreshing roles also records their former digests. Keep these on the
+  // project receipt for replay, outside the lookup key for the installed base.
   const key = { ...state, assets: { ...state.assets, localSkills: [] }, files: Object.fromEntries(fixed) }
+  delete key.retiredAgents
   return storage(createHash('sha256').update(JSON.stringify(key)).digest('hex'))
 }
 

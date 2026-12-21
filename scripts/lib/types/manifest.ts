@@ -91,6 +91,7 @@ export interface RequiredProjectScript {
 export interface ProjectInstallation {
   version: string
   agents: string[]
+  readOnlyAgents?: string[]
   commands: string[]
   requiredScripts?: RequiredProjectScript[]
   orchestration?: {

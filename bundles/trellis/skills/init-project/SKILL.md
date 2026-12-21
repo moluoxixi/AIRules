@@ -97,3 +97,38 @@ For a proven fresh bootstrap:
 - The temporary Simplified Chinese task convention is isolated between
   `AIRULES:TRELLIS-ZH-COMPAT` markers in the selected host’s `AGENTS.md` or
   `CLAUDE.md` block. Remove only that inner block after upstream Trellis provides equivalent localization.
+
+## Knowledge extension maintenance
+
+A conflicting runtime script or module prevents registration of a knowledge
+hook. The installer removes a matching managed registration on the selected
+host and leaves manual commands and unsupported settings intact. Check the
+paths listed under `uncheckedHooks` before using an unselected host. Its
+registration may still point to the conflicting script.
+
+The private `.trellis/airules-init-manifest.json` records hashes and ownership.
+Ordinary merges do not save the original settings. Forced replacements and
+older installations can require a private, Git-ignored backup under
+`.trellis/.airules-init-backups/`. Keep these files local until removal.
+Restoration keeps only permissions allowed by both the original and the
+replacement. Older backups without recorded permissions are limited to owner
+read/write access on POSIX. An upgrade cannot remove copies of an old
+manifest already committed to Git.
+
+If version 1.0 filtered out a manual command, an upgrade can report a settings
+conflict. Uninstall restores the original bytes only when the settings still
+match the old installer's output exactly. With later edits, keep the backup
+and compare the two versions before resolving the conflict.
+
+To remove the knowledge extension from all initialized hosts, run this **before
+uninstalling the bundle**, while the initializer is still present. Preview with
+`--dry-run` first if needed.
+
+```bash
+node "<skill-root>/scripts/install-extension.mjs" --project "<project-root>" --uninstall
+```
+
+The command removes managed hooks, instruction blocks, knowledge skills and
+scripts. It preserves project knowledge, native initialization and the README
+usage block. Exit code `2` leaves the extension in place for conflict resolution.
+The bundle uninstaller does not run this command for you.

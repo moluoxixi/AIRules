@@ -22,10 +22,6 @@ OUTPUT_SUFFIX = ".output.txt"
 CHILD_INTERRUPTS = {-2: "SIGINT", -9: "SIGKILL", -15: "SIGTERM", 0xC000013A: "SIGINT", -1073741510: "SIGINT"}
 
 
-def interrupt_run(signum, _frame):
-    raise KeyboardInterrupt(signal.Signals(signum).name)
-
-
 def wait_command(process):
     if os.name != "nt":
         return process.wait()
@@ -101,23 +97,44 @@ def capture_log(destination, project, roots, output_dir):
 
 
 def execute(command, project, output, problems):
+    # A handler must not interrupt Popen before we own the child, or interrupt
+    # cleanup while its process group may still be writing to the log.
+    waiting = False
+    received = None
+
+    def interrupt(signum, _frame):
+        nonlocal received
+        received = received or signal.Signals(signum).name
+        if waiting:
+            raise KeyboardInterrupt
+
+    handlers = {}
     try:
-        process = subprocess.Popen(command, cwd=project, stdin=subprocess.DEVNULL, stdout=output,
-                                   stderr=subprocess.STDOUT, start_new_session=os.name == "posix")
-    except OSError as error:
-        return None, None, str(error)
-    with process:
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            handlers[signum] = signal.signal(signum, interrupt)
         try:
-            code = wait_command(process)
-            interruption = CHILD_INTERRUPTS.get(code)
-        except KeyboardInterrupt as error:
-            code, interruption = None, str(error) or "SIGINT"
-        if interruption:
+            process = subprocess.Popen(command, cwd=project, stdin=subprocess.DEVNULL, stdout=output,
+                                       stderr=subprocess.STDOUT, start_new_session=os.name == "posix")
+        except OSError as error:
+            return None, received, str(error)
+        with process:
             try:
-                stop_command(process, interruption)
-            except OSError as error:
-                problems.append("Command cleanup: " + str(error))
-    return code, interruption, None
+                waiting = True
+                code = None if received else wait_command(process)
+            except KeyboardInterrupt:
+                code, received = None, received or "SIGINT"
+            finally:
+                waiting = False
+            interruption = received or CHILD_INTERRUPTS.get(code)
+            if interruption:
+                try:
+                    stop_command(process, interruption)
+                except OSError as error:
+                    problems.append("Command cleanup: " + str(error))
+        return code, interruption, None
+    finally:
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)
 
 
 def require(condition, message):
@@ -254,11 +271,7 @@ def run(args, project):
                     before, before_marks = snapshot(project, roots, {output, log_name}, initial=True)
                     started = utc_now()
                     problems = []
-                    prior_term = signal.signal(signal.SIGTERM, interrupt_run)
-                    try:
-                        code, interruption, launch_error = execute(command, project, spool, problems)
-                    finally:
-                        signal.signal(signal.SIGTERM, prior_term)
+                    code, interruption, launch_error = execute(command, project, spool, problems)
                 finished = utc_now()
             try:
                 after, after_marks = snapshot(project, roots, {output, log_name})

@@ -79,8 +79,10 @@ def details(title, lines):
     return "<details><summary>" + escape(title) + "</summary>" + "".join(lines) + "</details>"
 
 
-def reviews(rows):
+def reviews(rows, *, plan=None, blockers=()):
     parts = []
+    mark_plans = blockers or any(r["stage"] == "plan" and r["report"].get("blockers") for r in rows)
+    current = workflow()["latest"](rows, "plan") if plan and mark_plans else None
     for row in rows:
         report = row["report"]
         body = [f'<p>{escape(row["role"])} · {escape(row["receipt"]["thread"])} · {escape(row["recordedAt"])}</p>',
@@ -101,6 +103,12 @@ def reviews(rows):
                            ("methods", "关键方法"), ("interface", "接口"), ("data", "数据"), ("rootCause", "根因")):
             if isinstance(report.get(key), str):
                 body.append("<p>" + label + " · " + escape(report[key]) + "</p>")
+        if row["stage"] == "plan" and mark_plans:
+            selected = row is current and plan == report
+            body.append("<p>" + ("当前稿" if selected else "历史稿") + " · " + escape(report["version"]) + "</p>")
+            issues = blockers if selected else report.get("blockers", [])
+            label = "本稿开工前须解决" if selected else "历史阻塞"
+            body.extend("<p>" + label + " · " + escape(issue) + "</p>" for issue in issues)
         if row["stage"] == "architecture-review":
             body.append("<p>反例 · " + escape(report["counterexample"]) + "</p><p>验证与复审 · "
                         + escape(report["verification"]) + "</p>")
@@ -122,6 +130,11 @@ def solution_card(item, key, sol):
     parts = [f'<section class="entry" id="{escape(key)}@solution-{n}"><h4>技术方案 {n} · {label}</h4>',
              '<p>' + escape(value["version"] + " · " + value["detail"]) + '</p>',
              '<p>适用基线 · ' + escape("、".join(value["baseline"])) + '</p>']
+    if value.get("blockers"):
+        title = "本版采用前须解决" if value["current"] else "历史阻塞"
+        parts.extend("<p>" + title + " · " + escape(issue) + "</p>" for issue in value["blockers"])
+        if value["current"]:
+            parts.append("<p>独立评审通过也不能解除原稿的阻塞，请提交新版并重新独立评审。</p>")
     for option in value["options"]:
         chosen = option["id"] == value["choice"]
         note = ("已选" if sol.get("approval") else "推荐") if chosen else "备选"
@@ -136,7 +149,7 @@ def solution_card(item, key, sol):
     return "".join(parts)
 
 
-def lifecycle(item, key, model, offline_notice, legacy, task_summary):
+def lifecycle(item, key, model, offline_notice, legacy, task_summary, *, progress=False):
     parts = []
     if "contexts" in item:
         status = task_summary(item)
@@ -144,7 +157,10 @@ def lifecycle(item, key, model, offline_notice, legacy, task_summary):
         parts.append('<p>' + " · ".join(label + " " + escape(status[k]) for k, label in
                      (("development", "开发"), ("testing", "测试"), ("deployment", "部署"),
                       ("acceptance", "业务验收"))) + '</p>')
-        parts.append(f'<p>任务修复已用 {status["used"]} 轮，剩余 {status["remaining"]} 轮</p>')
+        if "remaining" in status:
+            parts.append(f'<p>任务修复已用 {status["used"]} 轮，剩余 {status["remaining"]} 轮</p>')
+        else:
+            parts.append(f'<p>累计修复 {status["used"]} 批</p>')
         if status["requirement"]:
             parts.append(related("当前归属", [jump("requirement-" + status["requirement"], status["requirement"])]))
         if item.get("deferred"):
@@ -179,11 +195,17 @@ def lifecycle(item, key, model, offline_notice, legacy, task_summary):
             parts.append('<p>暂停执行 · 需分别核对状态机和前后端逻辑闭环。</p>')
         parts.append(reviews(draft["reviews"]) + '</section>')
     for rd in reversed(item.get("rounds", [])):
+        plan = rd.get("plan") if rd is item["rounds"][-1] else None
+        if plan:
+            # A delivered standalone task can later be linked to a requirement without a draft.
+            goal = workflow()["owner"](model, item)
+            if not goal.get("drafts") or rd["target"] != workflow()["target_version"](goal):
+                plan = None
         title = f'第 {rd["round"]} 轮 · 目标修订 {rd["revision"]} · ' + "、".join(rd["scope"])
         lines = ['<p>' + escape(rd["reason"]) + " · " + escape(rd["environment"]) + '</p>',
                  '<p>基线 · ' + escape("、".join(rd["baseline"])) + '</p>',
                  related("依赖", [jump("task-" + dep, dep) for dep in rd["dependencies"]]),
-                 reviews(rd["reviews"])]
+                 reviews(rd["reviews"], plan=plan, blockers=workflow()["plan_blockers"](item, rd))]
         if "solution" in rd:
             scope = "task-" if rd["object"] == item["id"] else "requirement-"
             lines.append(jump(scope + rd["object"] + "@solution-" + str(rd["solution"]),
@@ -191,6 +213,11 @@ def lifecycle(item, key, model, offline_notice, legacy, task_summary):
         if rd.get("delivery"):
             lines.append('<p>交付版本 · ' + escape(rd["delivery"]["candidate"]) + '</p>')
         parts.append(details(title, lines))
+    if progress:
+        for request, label, material in workflow()["repair_handoffs"](item):
+            parts.append('<p>' + escape(label) + '</p>')
+            if material:
+                parts.append(origin(material, key + "@progress-" + request, offline_notice))
     if item.get("dispatches"):
         parts.append(details("委派和收讫", ["<p>" + escape(req["id"] + " · " + STAGES[req["stage"]]
                      + " · 发起 " + req["owner"] + " · 派发 " + req["dispatcher"] + " · 执行 "
@@ -206,15 +233,20 @@ def lifecycle(item, key, model, offline_notice, legacy, task_summary):
         parts.append(details("采用原件和逐次核验材料", links))
     receipts = [r for r in model["receipts"] if r["object"] == item["id"]]
     if receipts:
-        parts.append(details("本人决定与归档回执", ["<p>" + escape(workflow()["LABELS"][r["action"]] +
+        labels = {**workflow()["LABELS"], "budget": "调整修复上限"}
+        parts.append(details("本人决定与归档回执", ["<p>" + escape(labels[r["action"]] +
                      " · " + r["id"] + " · " + r["recordedAt"]) + "</p>" for r in receipts]))
     return "".join(parts)
 
 
-def citations(model):
+def citations(model, *, progress=True):
     for task in model["tasks"]:
         key = "task-" + task["id"]
         yield citation(task, key)
+        if progress:
+            for request, _, material in workflow()["repair_handoffs"](task):
+                if material:
+                    yield citation(material, key + "@progress-" + request)
         for record, anchor in materials(task, key):
             yield citation(record, anchor)
         for number, result in enumerate(task["results"], 1):
@@ -253,6 +285,12 @@ def related(title, links):
 
 def published_pages(model):
     yield render(model)
+    if model["schema"] == "project-panorama/2":
+        yield render(model, old_repairs=True)
+        yield render(model, previous_release=True)
+    # Existing handbooks used the same stable link with a different label.
+    if any(v["features"] for req in model["requirements"] for v in req["versions"]):
+        yield render(model, old_feature_label=True)
     # Early project-panorama/1 pages printed the digest without an offline instruction.
     if model["schema"] == "project-panorama/1":
         yield render(model, offline_notice=False)
@@ -266,7 +304,8 @@ def published_pages(model):
         yield render(model, legacy=True)
 
 
-def render(model, *, offline_notice=True, legacy=False):
+def render(model, *, offline_notice=True, legacy=False, old_feature_label=False, old_repairs=False,
+           previous_release=False):
     """Call after model validation. Return deterministic HTML without third-party assets."""
     names = {kind: {item["id"]: item for item in model[group]}
              for group, kind in (("requirements", "requirement"), ("features", "feature"))}
@@ -283,7 +322,11 @@ def render(model, *, offline_notice=True, legacy=False):
 
     def task_summary(task):
         if task["id"] not in summaries:
-            summaries[task["id"]] = workflow()["summary"](model, task, legacy=legacy)
+            status = workflow()["summary"](model, task, legacy=legacy,
+                                           previous_release=previous_release or bool(legacy) or old_feature_label or old_repairs)
+            if old_repairs or legacy or old_feature_label:
+                status = workflow()["historical_repair_summary"](task, status)
+            summaries[task["id"]] = status
         return summaries[task["id"]]
 
     def version_ref(kind, ref):
@@ -297,7 +340,8 @@ def render(model, *, offline_notice=True, legacy=False):
         parts = [f'<article id="{escape(key)}"><h3>{escape(task["title"])}</h3>',
                  f'<p>{escape(task["detail"])}</p>{origin(task, key, offline_notice)}']
         if model["schema"] == "project-panorama/2":
-            parts.append(lifecycle(task, key, model, offline_notice, legacy, task_summary))
+            parts.append(lifecycle(task, key, model, offline_notice, legacy, task_summary,
+                                   progress=not (legacy or old_feature_label or old_repairs or previous_release)))
         for context in task["contexts"]:
             number = context["revision"]
             anchor = f"{key}@context-{number}"
@@ -357,8 +401,9 @@ def render(model, *, offline_notice=True, legacy=False):
                 parts.append(f'<p>补录依据 · 第 {proof["line"]} 行 <code>{escape(proof["quote"])}</code></p>')
                 parts.append(origin(proof, anchor + "-proof", offline_notice))
             if not feature:
-                parts.append(related("涉及功能", [jump("feature-" + fid, names["feature"][fid]["title"])
-                                                   for fid in ver["features"]]))
+                label = "涉及功能" if legacy or not offline_notice or old_feature_label else "功能目录（当前名称）"
+                parts.append(related(label, [jump("feature-" + fid, names["feature"][fid]["title"])
+                                             for fid in ver["features"]]))
             parts.append(related("使用此版本的任务", task_refs[kind, item["id"], rev]) + '</section>')
         if feature:
             parts.append(related("涉及此功能的需求版本", feature_reqs[item["id"]]))

@@ -274,6 +274,7 @@ progress::-webkit-progress-value {background:var(--blue)}
 .transition {justify-content:center;gap:12px;color:var(--blue);padding:18px;background:#f3f7ff;border-radius:10px;margin-bottom:16px}
 .issue,.break {color:#9d5709;font-size:13px;line-height:1.65}
 .break {display:flex;align-items:center;gap:6px}
+.items+.task-gap,.item+.task-gap {margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
 .ref {display:grid;gap:4px}
 .ref+.ref,.items+.ref,dl+.ref,.ref+dl,.item+.ref {margin-top:12px;padding-top:12px}
 .ref a {display:flex;gap:8px;align-items:center;min-width:0;font-size:14px;color:#345cae}

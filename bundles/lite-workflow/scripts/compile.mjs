@@ -13,7 +13,6 @@ const repository = path.resolve(bundle, '../..')
 const hash = data => createHash('sha256').update(data).digest('hex')
 const read = file => fs.readFileSync(file, 'utf8')
 const text = file => read(file).replaceAll('\r\n', '\n')
-const inventory = JSON.parse(read(path.join(bundle, 'software-engineering/core/inventory.json')))
 
 function ensure(ok, message) {
   if (!ok)
@@ -47,38 +46,6 @@ const validateProfile = ajv.compile(schema('profile'))
 
 function validate(test, value, file) {
   ensure(test(value), `${file} ${ajv.errorsText(test.errors, { dataVar: '' })}`)
-}
-
-function sameNames(left, right) {
-  return JSON.stringify([...left].sort()) === JSON.stringify([...right].sort())
-}
-
-function inventoryNames(value, label) {
-  ensure(Array.isArray(value) && value.length && value.every(name => typeof name === 'string' && /^[a-z][a-z0-9-]*$/u.test(name))
-    && new Set(value).size === value.length, `清单中的${label}无效`)
-  return value
-}
-
-function directoryNames(root) {
-  return list(root).filter(entry => fs.statSync(plain(root, entry)).isDirectory())
-}
-
-function checkInventory(distribution) {
-  ensure(inventory.version === 1, 'Lite Workflow 清单版本无效')
-  const agents = inventoryNames(inventory.agents, 'Agent')
-  const coreSkills = inventoryNames(inventory.skills?.core, '核心 Skill')
-  const roleSkills = inventoryNames(inventory.skills?.role, '角色 Skill')
-  const extensions = inventoryNames(inventory.skills?.extensions, '扩展 Skill')
-  const install = distribution.installation
-  const projection = install.role_vendor.projections.find(item => item.kind === 'skills')
-  ensure(sameNames(agents, roles), '清单中的角色与触发器 Schema 不一致')
-  ensure(sameNames(install.project.agents, agents), '分发清单中的角色与共享清单不一致')
-  ensure(sameNames(list(plain(bundle, 'agents')).filter(file => file.endsWith('.toml')).map(file => file.slice(0, -5)), agents), 'agents 目录与共享清单不一致')
-  ensure(roleSkills.every(skill => projection.skills.includes(skill)), 'role.yaml 的 Skill 与共享清单不一致')
-  ensure(roleSkills.every(skill => directoryNames(plain(bundle, 'skills')).includes(skill)), 'skills 目录与共享清单不一致')
-  ensure(sameNames(directoryNames(plain(bundle, 'software-engineering/core/skills')), coreSkills), '核心 Skill 目录与共享清单不一致')
-  ensure(sameNames(directoryNames(plain(bundle, 'software-engineering/extensions/skills')), extensions), '扩展 Skill 目录与共享清单不一致')
-  return { agents, coreSkills, roleSkills, extensions }
 }
 
 function filesUnder(root, dir = '') {
@@ -229,16 +196,19 @@ function routesFor(profile, distribution, core, dependencies) {
 
 function checkLinks(skills, core, dependencies) {
   for (const [key, assets] of skills) {
-    const doc = assets.get('SKILL.md')
-    for (const [, target] of doc.matchAll(/\]\(([^\s)#]+)(?:#[^)]*)?\)/gu)) {
-      if (/^[a-z]+:/iu.test(target))
+    for (const [rel, bytes] of assets) {
+      if (rel !== 'SKILL.md' && !(rel.startsWith('references/') && rel.endsWith('.md')))
         continue
-      const file = path.posix.join('skills', key, target)
-      const [, other, ...parts] = file.split('/')
-      const present = skills.get(other)?.has(parts.join('/'))
-        || (dependencies.has(other) && fs.statSync(plain(dependencies.get(other).root, parts.join('/')), { throwIfNoEntry: false })?.isFile())
-        || (core.includes(`skills/${other}`) && fs.statSync(plain(bundle, file), { throwIfNoEntry: false })?.isFile())
-      ensure(file.startsWith('skills/') && present, `${key}/SKILL.md 引用了未分发的文件 ${target}`)
+      for (const [, target] of bytes.toString().matchAll(/\]\(([^\s)#]+)(?:#[^)]*)?\)/gu)) {
+        if (/^[a-z]+:/iu.test(target))
+          continue
+        const file = path.posix.join('skills', key, path.posix.dirname(rel), target)
+        const [, other, ...parts] = file.split('/')
+        const present = skills.get(other)?.has(parts.join('/'))
+          || (dependencies.has(other) && fs.statSync(plain(dependencies.get(other).root, parts.join('/')), { throwIfNoEntry: false })?.isFile())
+          || (core.includes(`skills/${other}`) && fs.statSync(plain(bundle, file), { throwIfNoEntry: false })?.isFile())
+        ensure(file.startsWith('skills/') && present, `${key}/${rel} 引用了未分发的文件 ${target}`)
+      }
     }
   }
 }
@@ -263,7 +233,13 @@ export function build(profileName) {
   }
   const dependencies = sharedSkills(distribution)
   const { routes, skills, sources } = routesFor(profile, distribution, local, dependencies)
-  const core = ['commands', ...local.map(key => `skills/${name(key)}`)]
+  const optional = install.distribution.optional_skills
+  ensure(sorted(optional) === sorted(list(plain(bundle, 'extensions/skills'))), '扩展 Skill 目录与分发清单不一致')
+  for (const key of optional) {
+    const doc = documentAt(plain(bundle, `extensions/skills/${name(key)}`), key)
+    ensure(!doc.rules && !local.includes(key) && !skills.has(key) && !dependencies.has(key) && !install.project.commands.includes(key), `扩展技能冲突 ${key}`)
+  }
+  const core = ['commands', ...local.map(key => `skills/${name(key)}`), ...optional.map(key => `extensions/skills/${key}`)]
   checkLinks(skills, core, dependencies)
   const outputs = new Map()
   const inputsForInstall = new Map()
@@ -310,7 +286,6 @@ export function build(profileName) {
       outputs.set(`skills/${key}/${rel}`, data)
   }
   local.sort()
-  checkInventory(distribution)
   // Distinguish personalized releases without embedding the author's name.
   const digest = createHash('sha256').update(JSON.stringify(distribution))
   if (shared)
@@ -362,7 +337,7 @@ export function sync({ root, ledger, inputsForInstall, shared, fingerprint }, wr
   for (const key of new Set([...Object.keys(previous), ...outputs.keys()])) {
     ensure(key === 'role.yaml' || /^agents\/[\w-]+\.toml$/u.test(key)
       || /^skills\/[a-z][a-z0-9-]*\/(?:SKILL\.md|agents\/openai\.yaml|(?:references|assets|scripts)\/.+)$/u.test(key)
-      || (!shared && /^(?:commands|skills|scripts|authoring\/external)\//u.test(key)), `非法生成记录 ${key}`)
+      || (!shared && /^(?:commands|skills|extensions\/skills|scripts|authoring\/external)\//u.test(key)), `非法生成记录 ${key}`)
     if (shared && key.startsWith('agents/'))
       continue
     if (shared && /^skills\/(?:lite-workflow|requirement-task|requirement-flow)\//u.test(key))

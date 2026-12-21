@@ -6,7 +6,7 @@
 | --- | --- |
 | 看懂项目 | 「用 `$requirement-flow` 帮我看懂这几个目录。给我一张能点的地图，先看店长撤回。」 |
 | 判断做到哪了 | 「查这条需求的电脑和手机端。哪些实际测过，失败在哪，带我看原文。」 |
-| 接着做 | 「用 `$requirement-task` 找到上次撤回的任务，告诉我卡在哪、还剩几轮修复。」 |
+| 接着做 | 「用 `$requirement-task` 找到上次撤回的任务，告诉我卡在哪、哪些缺陷还要复验。」 |
 | 探索方案 | 「想让顾客自己改期，先聊几种办法。失败时原预约必须保留。」先看业务、技术与交互限制，只读讨论 |
 | 先设计 | 「把改期方案写完整，独立评审，选定后先保存。暂不开工。」 |
 | 独立评审 | 「只看这份方案，找出会让推荐失效的反例。」给出问题和验证办法 |
@@ -33,6 +33,8 @@
 ## 协作架构
 
 **一名项目负责人，九个专业岗位。** 在 Codex 和 Claude Code 中，主会话直接担任[项目负责人](skills/lite-workflow/references/lw-lead.md)。在 Orca 群里，默认接话的「LW 项目负责人」Bot 承担同一职责。直接说目标即可，负责人会拆分任务、安排人选、跟进进度，核对风险和交付证据。
+
+需求审核员与代码审核员始终只读。[Claude Code](https://code.claude.com/docs/en/sub-agents) 的两个岗位文件只列出 `Read`、`Glob` 和 `Grep`。在 [Codex](https://learn.chatgpt.com/docs/agent-configuration/subagents) 中，请由发起人提供只读环境。架构师和测试工程师承担审核时也要另开只读会话，不能沿用设计或执行会话。
 
 例如，讨论门店改期时补充一句「现在要允许跨店改期」。负责人会请相关岗位重新核对权限和名额，说明哪些建议仍然适用、哪些需要调整。只做方案时，可以在评审后停下，选定和归档方案后也可以暂不开工。
 
@@ -63,7 +65,7 @@
 
 ## 谁在什么时候决定
 
-[九个专业岗位](agents/)按本次目标分工。产品经理先查归属，需求审核员独立核对规则，涉及界面时由设计师制作并另请需求审核员复核。架构师按需比较技术路线，另开架构师会话独立评审。测试设计师准备验收用例，全新测试工程师只读审用例。开发工程师细化本轮实施方案，负责实现与联调，代码审核员先检查实现，需要联调时再审核联调结果，另请测试工程师执行。发现代码缺陷交修复工程师，修改后独立复审和复测，同一任务默认先共享两轮自动修复与复验额度，本人可明确追加第 3 轮及更多轮次，已用轮次不重置。详见[协作入口](skills/lite-workflow/SKILL.md)和[正式流程](skills/lite-workflow/references/flow.md)。
+[九个专业岗位](agents/)按本次目标分工。产品经理先查归属，需求审核员独立核对规则，涉及界面时由设计师制作并另请需求审核员复核。架构师按需比较技术路线，另开架构师会话独立评审。测试设计师准备验收用例，全新测试工程师只读审用例。开发工程师细化本轮实施方案，负责实现与联调，代码审核员先检查实现，需要联调时再审核联调结果，另请测试工程师执行。发现代码缺陷交修复工程师，每批修改后独立复审和复测。修复不限制轮数，已有授权仍有效且有进展就继续，范围变化或受阻时保留证据并说明下一步。详见[协作入口](skills/lite-workflow/SKILL.md)和[正式流程](skills/lite-workflow/references/flow.md)。
 
 本人决定归属、验收用例、方案与开工范围、归档对象。用例与方案可一起确认，需逐项明确。只交调研或设计时停在相应成果。任务、设计和整项需求各有归档范围。正式写入前核对当前项目、版本和原始回复。宿主缺少可信记录时保留待核对状态。
 
@@ -72,6 +74,8 @@
 只聊方向时不建卡。产品经理、架构师和界面设计师可在需求定稿前分别核对用户目标、技术限制和操作代价。负责人综合不同意见，指出推荐方案、适用条件和还缺的证据。只有一条可行路线时解释依据。
 
 跨系统设计、难以回退的变更或明确要求独立技术方案时，按[技术方案与设计决定](skills/requirement-flow/references/solutions.md)管理。目标审核通过后，架构师交稿并请全新的架构师会话只读评审。方案与评审可以直接关联需求，暂不创建开发任务。③可先确认技术选择，④可仅归档该版方案，均不授权开发。通过项目全景图或 `project.py solutions` 回看候选、取舍、反例与重评条件。
+
+设计和评审都从[一次真实操作](skills/lw-architecture/references/design.md)出发，追到失败后谁处理、用户看到什么、怎样恢复。按需查[前端](skills/lw-architecture/references/frontend.md)、[后端](skills/lw-architecture/references/backend.md)和[发布与回退](skills/lw-architecture/references/rollout.md)。例如改期已成功却丢失响应，评审要能指出旧端重试会不会多占一个名额、哪个现有指标能发现、关开关后怎样核账。缺关键决定就明示阻塞，普通风险列验法，不为小改动填整套模板。
 
 继续开发时，核对依据、实际基线和决定是否仍适用，把所选版次交给开发工程师和用例设计师。另行审核用例、确认本轮实施方案和开工范围。沿用既有约定的局部实现无需创建架构方案。
 
@@ -89,7 +93,9 @@
 | 计费规则改了，老客户的调用别受影响 | 先记录原入口和边界输入，再用[相同条件对照](skills/lw-changes/SKILL.md)新旧结果 |
 | 报表太慢，先找原因 | 先定样本与计时范围，区分首次和连续运行，保留原结果和错误行为。没有指标就不擅定达标线 |
 
-纯文案中的“以提交”这类明确勘误可以直接改并自检。涉及源码、在途缺陷或要求完整流程时，仍须走对应审核。要把“本店可撤回”改成跨店可撤回，涉及权限，仍要确认规则和用例。纯命令行工具检查参数、输出和退出码，不要求补做页面。
+范围局部、结果明确、沿用已确认规则且能直接验证的小修，可以直接改并自检。例如把页面或源码字符串中的“以提交”改成“已提交”，或修正已有按钮的文字截断。把“本店可撤回”改成跨店可撤回涉及权限，须先确认规则和用例。关联需求待审、处理在途缺陷或本人要求完整流程时，也要按正式流程处理。
+
+需要登记时，只有[指定的纯文案勘误](skills/requirement-flow/references/project.md#小修与登记)能用 `minor`，其他改动按正式流程登记。纯命令行工具检查参数、输出和退出码，不要求补做页面。
 
 ## 给团队增加一种专长
 
@@ -99,11 +105,11 @@
 
 同一项目两端共用一份源文件。可以另外在项目内按行业和个人组合。只想增加一个通用技能时，无需另写配置。详见[项目内扩展](authoring/README.md#给已安装的项目扩展能力)。更新和卸载保留自定义源文件。
 
-查看[维护 AI 入口](AGENTS.md)、[能力清单与可复制示例](authoring/README.md)或[零售促销源文件](authoring/industries/retail/retail-promotion/SKILL.md)。在仓库根目录运行 `node bundles/lite-workflow/scripts/compile.mjs --preview --profile example` 即可预览，不会改动项目。
+查看[套装维护指南](MAINTAINING.md)、[能力清单与可复制示例](authoring/README.md)或[零售促销源文件](authoring/industries/retail/retail-promotion/SKILL.md)。在仓库根目录运行 `node bundles/lite-workflow/scripts/compile.mjs --preview --profile example` 即可预览，不会改动项目。
 
 ## 共享技能如何参与
 
-这套流程保留四类人工决定。默认版包含 3 个流程入口、20 个本地专业技能和 12 个[共享技能](../../capabilities/README.md)，其中包括 1 个编排维护入口。行业和个人方法按项目配置启用，不自动配置第三方工单系统。
+这套流程保留四类人工决定。默认版包含 3 个流程入口、`lw-glossary` 与 `lw-rephrase` 两个辅助技能、20 个本地专业技能和 12 个[共享技能](../../capabilities/README.md)，其中包括 1 个编排维护入口。行业和个人方法按项目配置启用，不自动配置第三方工单系统。
 
 | 时机 | 实际行为 |
 | --- | --- |
@@ -124,7 +130,7 @@
 
 ### 在目标项目中安装
 
-**0.24.0 为试用版。** 见[安装和项目编排验证](VERIFICATION.md)。从可信发布方取得完整独立包，在已有项目根目录用 Node.js 安装。默认只装 Codex。整个安装过程可以离线完成。
+**0.25.0 为试用版。** 见[安装和项目编排验证](VERIFICATION.md)。从可信发布方取得完整独立包，在已有项目根目录用 Node.js 安装。默认只装 Codex。整个安装过程可以离线完成。
 
 ```bash
 mkdir -p .agents
@@ -135,17 +141,21 @@ node .agents/lite-workflow/install.mjs verify
 
 首次只装 Claude Code 时在安装命令后加 `--host claude`。两端都装可用 `--host all`。再次运行默认更新已装的宿主。Claude Code 提供项目技能、角色、手动命令和只读核对，正式接入、审批和独立审核凭据仍由 Codex 桌面会话核实。
 
+`install.mjs` 与 `airules-install.mjs` 使用同一份安装器和清单。加 `--extensions` 可同时安装 `code-review`、`test-design`，后续更新保留这一选择。若已安装 Matt，它的 `code-review` 与可选扩展同名且内容不同，请直接使用 LW 默认配置。默认已包含九个岗位所需的专业技能、`retro` 和 `compose-agents`。
+
 打开项目中的新 Codex 会话，即可使用 `$lite-workflow`、`$requirement-flow` 和 `$requirement-task`。使用业务地图等 Python 工具时需另备 Python 3。
 
 | 项目内的位置 | 内容 |
 |---|---|
 | `.agents/lite-workflow/` | 可整体替换的独立包，保留它可离线维护 |
-| `.claude/skills/`、`.claude/commands/`、`.claude/agents/` | Claude Code 默认 6 个核心技能、2 个手动命令和 9 个 Agent |
-| `.agents/skills/` | Codex 默认 6 个核心技能，可选安装 `code-review`、`test-design` |
+| `.claude/skills/`、`.claude/commands/`、`.claude/agents/` | Claude Code 默认 37 个技能、2 个手动命令和 9 个 Agent |
+| `.agents/skills/` | Codex 默认 37 个技能和 2 个仅手动调用的命令 |
 | `.codex/agents/` | 9 个 Agent 的 TOML 文件 |
 | `.airules/lite-workflow/` | 用户自定义源，第一次增加方法时创建 |
 | `.airules/lite-workflow.runtime/` | 两端共用的编排脚本、运行库、宿主布局和本版岗位与条件数据，由安装器管理 |
 | `.airules/lite-workflow.json` | 套装版本、受管文件摘要和安装时新建的目录 |
+
+从 0.24.0 升级时保留项目内的 `.airules/lite-workflow.json`，整包替换后先运行安装命令。安装器会校验旧版记录和实际文件，保留已装宿主与扩展。旧安装只剩部分文件、清单缺失或被改过时，请保留原件和旧包，核对差异后再处理。双端旧版请先升级再单端卸载。
 
 升级前把旧分发目录移到项目外备份，完整换入新版后重跑安装命令。升级失败可换回旧包核验或卸载。卸载用 `node .agents/lite-workflow/install.mjs uninstall`，完成后可移走分发目录。不要手动删除安装清单。遇到同名文件、链接或本地修改时，先按提示备份并核对差异，恢复受管文件后再重试。卸载只清理登记的资产及安装时新建且已空的目录。
 
@@ -153,9 +163,9 @@ node .agents/lite-workflow/install.mjs verify
 
 - 安装不会改写 `AGENTS.md`、`.codex/config.toml` 或 `.requirements/`，也不会在用户目录创建技能、命令、角色或套装缓存。其他套装已安装的同名技能会保留。使用 LW 时按项目内的路径核对来源。
 - 项目资料按原路径读取。首次获准保存新版项目结构前请核对[升级、任务与归档](skills/requirement-flow/references/project.md)。
-- Ponytail 属于可选增强。研发时可以读取用户已有且核验通过的官方插件，尊重原配置与关闭选择。项目安装不会注册或升级插件、下载私有缓存或改全局设置。缺少插件时仍能使用 LW 的基础能力。见[取用与诊断](skills/requirement-flow/references/ponytail.md)。
+- Ponytail 属于可选增强。安装包离线携带开发、评审、审计和技术债四份官方文本。Codex 研发时优先复用已核验的官方插件。未安装且没有冲突设置时，按需读取包内文本。默认 Full，保留原配置和关闭选择。LW 不注册或升级插件，不改用户缓存或共享设置。来源或配置无法核验时会给出原因和恢复办法，基础能力仍可用。见[取用与诊断](skills/requirement-flow/references/ponytail.md)。
 - 仅在明确要求“接入 LW”后，才按[工作根接入说明](skills/lite-workflow/references/connection.md)列出实际目录、拟改配置和影响范围。只读资料仓可以独立选择。已有角色核对来源后调用，未注册时使用套装指令创建全新的独立会话。无法独立委派时保留待审。
-- 前端、后端和界面检查技能由对应角色按需使用。局部、结果唯一且不改规则的小修可直接处理和自检。常规讨论、只读接手或退出 LW 后不再额外取用研发增强。
+- 前端、后端和界面检查技能由对应角色按需使用。小修按[自检与登记条件](skills/requirement-flow/references/project.md#小修与登记)处理。常规讨论、只读接手或退出 LW 后不再额外取用研发增强。
 
 ## 迁移注意事项
 

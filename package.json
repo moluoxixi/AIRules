@@ -34,7 +34,7 @@
     "verify:packed-airules": "node scripts/verify-packed-airules.mjs",
     "verify:remote-role-install": "node scripts/verify-remote-role-install.mjs",
     "prebuild": "node scripts/clean-dist.mjs",
-    "prepare": "husky",
+    "prepare": "husky 1>&2",
     "prepack": "npm run build",
     "lint": "eslint --fix",
     "lint:check": "eslint .",

@@ -1,5 +1,6 @@
 """Partial releases, deferral and reopening use the same isolated project fixture."""
 from copy import deepcopy
+import json
 import unittest
 from unittest.mock import patch
 
@@ -7,6 +8,36 @@ from test_lifecycle import AT, CASE, DUAL, PASS, LifecycleFixture, sha
 
 
 class ArchiveTest(LifecycleFixture):
+    def test_resume_recognizes_exact_release_and_still_checks_its_originals(self):
+        self.start()
+        self.plan_round()
+        self.deliver()
+        self.add("T2")
+        self.plan_round("T2")
+        self.deliver("T2")
+        self.approved("archive", "T2", "task", "--round", 1)
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 1)
+        before = self.snapshot()
+        for task, status in (("T1", "delivered"), ("T2", "archived")):
+            info = self.cmd("resume", task)
+            gate = info["gate"]
+            self.assertEqual(info["status"]["status"], status)
+            self.assertEqual((gate["status"], gate["release"], gate["development"], gate["testing"]),
+                             ("verified", 1, "已交付", "已通过"))
+            self.assertIn("另开轮次", gate["next"])
+            self.reject("dispatch", task, "develop", "--round", 1, "--request", "new", "--action", "open")
+        self.assertEqual(before, self.snapshot())
+        self.code("T1", "changed")
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "paused")
+        self.code("T1", "1")
+        line = next(k for k in self.auth if k.startswith("确认归档整项需求 "))
+        with patch.dict(self.auth):
+            self.auth.pop(line)
+            self.assertIn("本人决定", self.cmd("resume", "T1")["gate"]["reason"])
+        self.cmd("draft", "R17", "--revision", 1, data=dict(self.target, detail="另行调整撤回条件"))
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "paused")
+
     def test_deferred_task_survives_whole_and_is_not_delivered(self):
         self.target.update(scope=["PC", "手机"], acceptance=[CASE["rule"], "离线推送"],
                            acceptanceScope={"离线推送": ["手机"]})
@@ -24,7 +55,9 @@ class ArchiveTest(LifecycleFixture):
         model = self.model()
         self.assertEqual([t["task"] for t in model["requirements"][0]["versions"][0]["delivery"]["tasks"]], ["T1"])
         self.assertFalse(any(r["action"] == "task" for r in model["receipts"]))
-        self.assertEqual(self.cmd("resume", "T2")["status"]["status"], "deferred")
+        deferred = self.cmd("resume", "T2")
+        self.assertEqual(deferred["status"]["status"], "deferred")
+        self.assertIn("reopen", deferred["gate"]["next"])
         self.assertNotIn("离线推送", model["requirements"][0]["versions"][0]["detail"])
 
     def test_mobile_deferral_never_waives_shared_pc_checks(self):
@@ -188,6 +221,63 @@ class ArchiveTest(LifecycleFixture):
             adopted(drift, drift["tasks"][0], released_requirement="R17", released_round=first)
         self.cmd("check")
 
+    def test_reopening_with_a_dependency_on_the_prior_release_verifies_both_periods(self):
+        self.start()
+        self.params["files"] = ["T1.py"]
+        self.plan_round()
+        self.deliver()
+        self.add("T2")
+        self.params.update(files=["T2.py"], dependencies=["T1"])
+        prior = self.reopen_deferred()
+        self.plan_round("T2", authorize=False)
+        self.assertNotEqual(self.cmd("resume", "T2")["status"]["status"], "blocked")
+        start = ("approve", "T2", "both", "--round", 2)
+        self.permit(*start)
+        original = (self.root / "T1.py").read_bytes()
+        self.code("T1", "变化")
+        self.reject(*start, "--preview", message="前置任务 T1")
+        self.reject(*start, message="前置任务 T1")
+        (self.root / "T1.py").write_bytes(original)
+        with patch.dict(self.auth):
+            self.auth.pop(next(k for k in self.auth if k.startswith("确认归档整项需求 ")))
+            self.reject(*start, message="本人决定")
+        self.cmd(*start)
+        self.deliver("T2")
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 2)
+        self.assertEqual(self.model()["tasks"][0], prior["tasks"][0])
+        self.assertEqual(self.model()["requirements"][0]["versions"][0], prior["requirements"][0]["versions"][0])
+        before = self.snapshot()
+        history = self.cmd("resume", "T1")["gate"]
+        self.assertEqual(history["status"], "paused")
+        self.assertIn("正式第1版", history["next"])
+        self.assertNotIn("修订冲突", history["reason"])
+        self.assertEqual(self.cmd("resume", "T2")["gate"]["status"], "verified")
+        self.code("T1", "再次变化")
+        self.assertIn("前置任务 T1", self.cmd("resume", "T2")["gate"]["reason"])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_repair_rejects_a_forged_partial_or_complete_release_description(self):
+        self.start()
+        self.plan_round()
+        self.deliver()
+        self.add("T2")
+        self.reopen_deferred()
+        self.plan_round("T2")
+        self.deliver("T2")
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 2)
+        path = self.card / "model.json"
+        initial = path.read_bytes()
+        for index in (0, 1):
+            model = self.model()
+            model["requirements"][0]["versions"][index]["detail"] = "未经复核的说明"
+            path.write_text(json.dumps(model), encoding="utf-8")
+            self.reject("repair", "--revision", model["revision"], message="正式.*说明")
+            self.reject("check", message="正式.*说明")
+            path.write_bytes(initial)
+        self.cmd("check")
+
     def test_same_scope_partial_deferral_requires_task_attribution_before_merging(self):
         change = {"title": "列表", "detail": "列表撤回", "source": "spec.md", "scope": "PC",
                   "role": "申请人", "baseline": "pc@123", "environment": "本地隔离"}
@@ -222,7 +312,9 @@ class ArchiveTest(LifecycleFixture):
         version = model["requirements"][0]["versions"][0]
         self.assertEqual(version["features"], [model["features"][0]["id"]])
         self.assertEqual([x["task"] for x in version["delivery"]["deferred"]], ["T2"])
-        self.assertEqual(self.cmd("resume", "T2")["status"]["status"], "deferred")
+        deferred = self.cmd("resume", "T2")
+        self.assertEqual(deferred["status"]["status"], "deferred")
+        self.assertIn("reopen", deferred["gate"]["next"])
         self.approved("reopen", "T2", "--round", 2)
         self.reject("prepare", "T2", "--round", 3, data=self.params, message="正式需求修订冲突")
         self.approved("link", "T2", "--requirement", "R17@1")

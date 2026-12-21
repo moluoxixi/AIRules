@@ -91,7 +91,7 @@ function readRequiredScripts(value: unknown, location: string): RequiredProjectS
 
 function readProject(value: unknown, version: unknown, location: string) {
   const project = requireRecord(value, location)
-  requireFields(project, ['agents', 'commands', 'required_scripts', 'orchestration'], location)
+  requireFields(project, ['agents', 'read_only_agents', 'commands', 'required_scripts', 'orchestration'], location)
   if (typeof version !== 'string' || !version.trim())
     throw new Error(`${location} requires a role_version`)
   function names(key: string, section = project) {
@@ -103,7 +103,17 @@ function readProject(value: unknown, version: unknown, location: string) {
   const requiredScripts = project.required_scripts === undefined
     ? undefined
     : readRequiredScripts(project.required_scripts, `${location}.required_scripts`)
-  const base = { version, agents: names('agents'), commands: names('commands'), ...(requiredScripts ? { requiredScripts } : {}) }
+  const agents = names('agents')
+  const readOnlyAgents = project.read_only_agents === undefined ? undefined : names('read_only_agents')
+  if (readOnlyAgents?.some(name => !agents.includes(name)))
+    throw new Error(`${location}.read_only_agents must reference declared agents`)
+  const base = {
+    version,
+    agents,
+    commands: names('commands'),
+    ...(readOnlyAgents ? { readOnlyAgents } : {}),
+    ...(requiredScripts ? { requiredScripts } : {}),
+  }
   if (project.orchestration === undefined)
     return base
   const config = requireRecord(project.orchestration, `${location}.orchestration`)

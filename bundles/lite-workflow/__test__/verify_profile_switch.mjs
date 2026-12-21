@@ -46,7 +46,13 @@ async function main() {
     fs.writeFileSync(at(own), originalSource)
     const refresh = () => execFileSync(process.execPath, [at('.airules/lite-workflow.runtime/compose.mjs'), '--write'])
     refresh()
+    const pm = '.codex/agents/lw-pm.toml'
+    const prior = JSON.parse(first).files[pm]
+    assert.ok(JSON.parse(receipt()).retiredAgents[pm][prior] > 0)
+    const afterRefresh = receipt()
     standard('verify', ['codex'])
+    assert.deepEqual(receipt(), afterRefresh)
+    assert.throws(() => standard('verify', ['codex'], 'changed'), /当前编排/u)
 
     for (const name of ['example', 'store-team', 'retail', 'default']) {
       const run = profiles.get(name)

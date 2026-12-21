@@ -4,7 +4,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { it } from 'vitest'
+import { it, vi } from 'vitest'
+import * as vendors from '../../../scripts/lib/vendor-sync.ts'
+import { loadVendorManifest } from '../../../scripts/lib/vendors.ts'
+import { packProject } from '../../../scripts/pack-project.mjs'
+import { stageShared } from './vendor-fixture.ts'
 
 const bundle = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 
@@ -18,17 +22,45 @@ function runRole(project, host, role) {
   return spawnSync('python3', ['-B', entry, '--project', project, role], { cwd: project, encoding: 'utf8' })
 }
 
-it('installs core assets, optional extensions, and protects changed files', () => {
+// Only the external checkouts are fixtures. Use the production packer,
+// portable runtime, two entrypoints and project installer end to end.
+async function pack(root) {
+  const manifest = await loadVendorManifest(path.join(bundle, 'role.yaml'))
+  const upstream = path.join(root, 'upstream')
+  await stageShared(upstream, manifest)
+  const checkout = vi.spyOn(vendors, 'ensureVendorRepo').mockImplementation((scratch, vendor) => {
+    const dir = path.join(scratch, vendor.cloneDir)
+    fs.cpSync(path.join(upstream, vendor.cloneDir), dir, { recursive: true })
+    return dir
+  })
+  const revision = vi.spyOn(vendors, 'verifyVendorRepoRevision').mockImplementation(() => {})
+  try {
+    return await packProject(path.resolve(bundle, '../..'), 'lite-workflow', path.join(root, 'dist'))
+  }
+  finally {
+    checkout.mockRestore()
+    revision.mockRestore()
+  }
+}
+
+it('installs the complete detached workflow, preserves extensions and protects changed files', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lite-workflow-install-'))
   const project = path.join(root, 'project')
   try {
     fs.mkdirSync(path.join(project, '.agents'), { recursive: true })
-    fs.cpSync(bundle, path.join(project, '.agents/lite-workflow'), { recursive: true })
+    const dir = path.join(project, '.agents/lite-workflow')
+    const packed = await pack(root)
+    fs.cpSync(packed, dir, { recursive: true })
+    assert.deepEqual(fs.readFileSync(path.join(dir, 'install.mjs')), fs.readFileSync(path.join(dir, 'airules-install.mjs')))
 
     const installed = run(project)
     assert.equal(installed.status, 0, installed.stderr)
+    assert.ok(!fs.existsSync(path.join(project, '.claude')))
+    assert.ok(!fs.existsSync(path.join(project, '.agents/skills/code-review')))
+    assert.equal(run(project, 'verify', '--extensions').status, 1)
+    assert.equal(run(project, '--host', 'all').status, 0)
     for (const host of ['.agents/skills', '.claude/skills']) {
-      for (const skill of ['lite-workflow', 'lw-evolution', 'lw-glossary', 'lw-rephrase', 'requirement-flow', 'requirement-task'])
+      for (const skill of ['lite-workflow', 'lw-glossary', 'lw-rephrase', 'requirement-flow', 'requirement-task', 'compose-agents', 'retro', 'lw-requirements-review', 'lw-test-execution', 'tdd'])
         assert.ok(fs.existsSync(path.join(project, host, `${skill}/SKILL.md`)))
       for (const extension of ['code-review', 'test-design'])
         assert.equal(fs.existsSync(path.join(project, host, `${extension}/SKILL.md`)), false)
@@ -55,25 +87,36 @@ it('installs core assets, optional extensions, and protects changed files', () =
       'lw-bugfix',
     ]) {
       assert.ok(fs.existsSync(path.join(project, `.codex/agents/${agent}.toml`)))
-      assert.match(fs.readFileSync(path.join(project, `.claude/agents/${agent}.md`), 'utf8'), new RegExp(`name: ${agent}`, 'u'))
+      const installed = fs.readFileSync(path.join(project, `.claude/agents/${agent}.md`), 'utf8')
+      assert.match(installed, new RegExp(`name: ${agent}`, 'u'))
+      const readOnly = ['lw-pm-review', 'lw-code-reviewer'].includes(agent)
+      assert.equal(installed.match(/^tools: (.*)$/mu)?.[1], readOnly ? 'Read, Glob, Grep' : undefined)
     }
     for (const generic of ['requirements-engineer', 'reviewer', 'software-engineer']) {
       assert.equal(fs.existsSync(path.join(project, `.codex/agents/${generic}.toml`)), false)
       assert.equal(fs.existsSync(path.join(project, `.claude/agents/${generic}.md`)), false)
     }
     const receipt = JSON.parse(fs.readFileSync(path.join(project, '.airules/lite-workflow.json'), 'utf8'))
-    assert.deepEqual(receipt.hosts, [
-      'codex',
-      'claude',
-    ])
+    assert.deepEqual(receipt.hosts, ['claude', 'codex'])
+    assert.equal(receipt.assets.skills.length, 37)
+    assert.equal(receipt.assets.agents.length, 9)
+    assert.equal(receipt.assets.runtime, true)
+    assert.ok(fs.existsSync(path.join(project, '.airules/lite-workflow.runtime/compose.mjs')))
+    for (const name of Object.keys(receipt.files))
+      assert.ok(name.startsWith('.') && fs.statSync(path.join(project, name)).isFile(), name)
     assert.equal(receipt.role, 'lite-workflow')
     assert.deepEqual(receipt.assets.localSkills, [])
-    assert.match(receipt.files['skills/lite-workflow/SKILL.md'], /^[a-f0-9]{64}$/u)
+    assert.match(receipt.files['.agents/skills/lite-workflow/SKILL.md'], /^[a-f0-9]{64}$/u)
     assert.match(receipt.files['.codex/agents/lw-pm.toml'], /^[a-f0-9]{64}$/u)
     for (const host of ['.agents', '.claude']) {
       const role = runRole(project, host, 'lw-pm')
       assert.equal(role.status, 0, role.stderr)
       assert.equal(JSON.parse(role.stdout).name, 'lw-pm')
+      for (const section of ['design', 'frontend', 'backend', 'rollout']) {
+        const file = `skills/lw-architecture/references/${section}.md`
+        assert.match(receipt.files[`${host}/${file}`], /^[a-f0-9]{64}$/u)
+        assert.deepEqual(fs.readFileSync(path.join(project, host, file)), fs.readFileSync(path.join(bundle, file)))
+      }
     }
     const hostPath = path.join(project, '.agents/skills/requirement-flow/scripts/codex_host.py')
     const hostProbe = spawnSync('python3', [
@@ -113,6 +156,8 @@ it('installs core assets, optional extensions, and protects changed files', () =
     }
 
     assert.equal(run(project, 'install', '--extensions').status, 0)
+    assert.equal(run(project).status, 0)
+    assert.equal(run(project, 'verify', '--extensions').status, 0)
     for (const extension of ['code-review', 'test-design'])
       assert.ok(fs.existsSync(path.join(project, '.agents/skills', extension, 'SKILL.md')))
     assert.equal(run(project, 'verify').status, 0)
@@ -121,15 +166,14 @@ it('installs core assets, optional extensions, and protects changed files', () =
     const original = fs.readFileSync(skill)
     const evolved = path.join(project, '.agents/skills/lw-evolution/SKILL.md')
     const evolvedBefore = fs.readFileSync(evolved)
-    const source = path.join(project, '.agents/lite-workflow/software-engineering/core/skills/lw-evolution/SKILL.md')
+    const source = path.join(dir, 'inputs/skills/requirement-flow/scripts/project.py')
     const sourceBefore = fs.readFileSync(source)
     fs.appendFileSync(source, '\nsource change\n')
-    fs.appendFileSync(skill, '\nlocal change\n')
     const partial = run(project, 'install')
     assert.equal(partial.status, 1)
     assert.deepEqual(fs.readFileSync(evolved), evolvedBefore)
+    assert.match(partial.stderr, /integrity/u)
     fs.writeFileSync(source, sourceBefore)
-    fs.writeFileSync(skill, original)
 
     fs.appendFileSync(skill, '\nlocal change\n')
     const rejected = run(project, 'verify')
@@ -148,4 +192,4 @@ it('installs core assets, optional extensions, and protects changed files', () =
   finally {
     fs.rmSync(root, { recursive: true, force: true })
   }
-})
+}, 30000)

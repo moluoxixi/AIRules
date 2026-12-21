@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
 const DASHBOARD = '@terranc/trellis-dashboard@0.1.5'
@@ -50,7 +50,9 @@ export function launchDashboard(argv, { cwd = process.cwd(), platform = process.
   return result.status ?? (result.signal === 'SIGINT' ? 130 : 1)
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+const entry = process.argv[1]
+const launcher = fileURLToPath(import.meta.url)
+if (entry && (entry === launcher || (fs.existsSync(entry) && fs.realpathSync(entry) === launcher))) {
   try {
     process.exitCode = launchDashboard(process.argv.slice(2))
   }

@@ -48,6 +48,17 @@ for line in sys.stdin:
 
 
 class ProjectPonytailTest(unittest.TestCase):
+    def test_project_texts_match_the_pinned_official_release(self):
+        source = ponytail.source
+        bundle = source["cached_bundle"](SCRIPT.parents[1] / "assets/ponytail.json")
+        self.assertEqual(bundle["commit"], source["CURRENT"])
+        self.assertEqual(set(bundle["skills"]), set(source["SKILLS"]))
+        for name, text in bundle["skills"].items():
+            scoped = ponytail.scoped_text(name, text, "full")
+            self.assertNotIn("Active for the whole session", scoped)
+            self.assertNotIn("name: " + name + "\n", scoped)
+            self.assertIn("当前 LW 研发任务", scoped)
+
     def test_project_setup_and_opt_out_need_no_native_host(self):
         with tempfile.TemporaryDirectory(dir=os.environ.get("AIRULES_TEST_TMPDIR")) as temp:
             root = Path(temp).resolve()
@@ -197,7 +208,7 @@ class PonytailTest(unittest.TestCase):
 
     def test_project_copy_never_installs_or_caches_a_plugin(self):
         before = self.config.read_bytes()
-        with patch.object(ponytail, "PROJECT_INSTALL", True):
+        with patch.object(ponytail, "PROJECT_INSTALL", True), patch.object(ponytail, "SCRIPTS", self.project / "scripts"):
             code, report = self.cli("setup")
             self.assertEqual(code, 1, report)
             self.assertIn("项目安装", report["problems"][0])
@@ -212,6 +223,47 @@ class PonytailTest(unittest.TestCase):
             self.download.assert_not_called()
             self.assertEqual(self.config.read_bytes(), before)
             self.assertTrue(all(cmd[:3] == ["codex", "plugin", "list"] for cmd, _ in self.commands))
+
+    def test_project_uses_its_verified_texts_only_on_request(self):
+        self.plugin_installed = False
+        self.config.unlink()
+        self.source["store_bundle"](self.project / "assets/ponytail.json", self.current, self.texts)
+        with patch.object(ponytail, "PROJECT_INSTALL", True), patch.object(ponytail, "SCRIPTS", self.project / "scripts"):
+            for args in (("auto",), ("doctor", "--lw"), ("use", "--skill", "ponytail-review")):
+                code, report = self.cli(*args)
+                self.assertEqual(code, 0, report)
+                self.assertEqual(report["resource"]["kind"], "bundled")
+                self.assertEqual(report["hooks"]["status"], "not_registered")
+                self.assertEqual(report["plugin"]["status"], "missing")
+                self.assertEqual(report["default_mode"]["effective"], "full")
+                if args[0] == "use":
+                    self.assertIn("ponytail-review body", report["skill"]["text"])
+                else:
+                    self.assertEqual(report["skill"]["status"], "not_read")
+            for enabled in (False, True):
+                self.settings = {"plugins": {ponytail.PLUGIN_ID: {"enabled": enabled}}}
+                code, report = self.cli("use", "--skill", "ponytail")
+                self.assertEqual(code, int(enabled), report)
+                self.assertNotIn("text", report["skill"])
+        self.assertFalse(self.resource.parent.exists())
+        self.assertFalse(self.config.exists())
+        self.download.assert_not_called()
+        self.assertTrue(all(cmd[:3] == ["codex", "plugin", "list"] for cmd, _ in self.commands))
+
+    def test_invalid_project_texts_are_not_used_or_fetched(self):
+        self.plugin_installed = False
+        target = self.project / "assets/ponytail.json"
+        self.source["store_bundle"](target, self.current, self.texts)
+        target.write_text(target.read_text(encoding="utf-8").replace("body", "edited"), encoding="utf-8")
+        with patch.object(ponytail, "PROJECT_INSTALL", True), patch.object(ponytail, "SCRIPTS", self.project / "scripts"):
+            code, report = self.cli("use", "--skill", "ponytail")
+            self.assertEqual(code, 1, report)
+            self.assertIn("Unverified", report["problems"][0])
+            self.assertEqual(report["enhancement"], "unavailable")
+            self.assertNotIn("text", report["skill"])
+            self.assertIn("重装", report["next_step"])
+        self.download.assert_not_called()
+        self.assertFalse(self.resource.parent.exists())
 
     def test_explicit_off_precedes_an_unreadable_settings_path(self):
         self.environment["XDG_CONFIG_HOME"] = str(self.config)  # A file, not a directory.

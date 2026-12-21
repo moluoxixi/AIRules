@@ -257,7 +257,7 @@
     <rect x="64" y="1291" width="1312" height="86" rx="17" fill="#514396"/>
     <text x="98" y="1345" font-size="30" font-weight="700" class="white">主 Agent</text>
     <path d="M271 1311v46" stroke="#a89bdd" stroke-width="2"/>
-    <text x="311" y="1342" class="body white">当前对话负责确认授权、安排阶段、跟踪进度和修复轮次，核对每次交回的成果与证据</text>
+    <text x="311" y="1342" class="body white">当前对话负责确认授权、安排阶段、跟踪进度和修复批次，核对每次交回的成果与证据</text>
     <g class="line" stroke="#9486d6">
       <path d="M720 1377v23M186 1422v-9q0-13 13-13h1042q13 0 13 13v9M453 1400v22M720 1400v22M987 1400v22"/>
     </g>
@@ -337,7 +337,7 @@
     <text x="64" y="1860" class="body violet">技术方案</text>
     <text x="224" y="1860" class="note">架构师交稿后请另一架构师会话独立评审。用户可单独采用和归档技术方案，开工另行确认。</text>
     <text x="64" y="1902" class="body violet">修复和归档</text>
-    <text x="224" y="1902" class="note">所有角色默认先共用两轮自动修复预算，可由本人追加更多轮次且不重置已用轮次。归档 PRD、UI 或整项需求前，主会话另请需求审核员核对相应版本。</text>
+    <text x="224" y="1902" class="note">修复不限轮数，主会话核对授权，每批改动都要独立复验。归档 PRD、UI 或整项需求前，主会话另请需求审核员核对相应版本。</text>
   </g>
 
   <g id="project-config">

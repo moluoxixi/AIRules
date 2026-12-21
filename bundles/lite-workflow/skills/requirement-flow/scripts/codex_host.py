@@ -35,6 +35,8 @@ OBJECT = rf"(?:{LABEL}|{SHORT_ID})"
 SCOPE = rf"{LABEL}(?:、{LABEL})*"
 ASSIGNMENT = rf"(?:独立任务|(?:新建|补充){LABEL} (?:[\w-][\w.-]*|{SHORT_ID}) 正式版[0-9]+)"
 APPROVAL = rf"目标[0-9]+ 版{LABEL} {LABEL} {SCOPE}"
+TDD_HINT = "含 TDD 测试入口及可观察结果（{} 项） "
+CASES = rf"(?:{TDD_HINT.format('[1-9][0-9]*')})?{APPROVAL}"
 SOLUTION = rf"技术方案[1-9][0-9]* 选项{LABEL}"
 START = rf"(?:{SOLUTION} )?{APPROVAL}"
 START_SUFFIX = " 含范围内修复与复验"
@@ -43,12 +45,12 @@ ROUND_ACTIONS = {"采用用例", "按方案开工", "归档任务", "延期任�
 HINTS = {
     "登记任务": ASSIGNMENT, "补充关联": ASSIGNMENT, "新建需求": rf"待审草案 {LABEL}",
     "保存项目全景新版结构": r"当前项目修订[0-9]+",
-    "采用用例": APPROVAL, "按方案开工": START + START_SUFFIX,
+    "采用用例": CASES, "按方案开工": START + START_SUFFIX,
     "采用技术方案": SOLUTION + " 不开工", "归档技术方案": SOLUTION + " 不开工",
     "归档任务": rf"(?:局部改字|(?:按本轮已审用例全部实测通过后 )?目标[0-9]+ {LABEL} {SCOPE})",
     "归档整项需求": rf"目标[0-9]+ 任务{SCOPE}",
     "归档需求说明": rf"目标[0-9]+ 设计{LABEL}", "归档原型": rf"目标[0-9]+ 设计{LABEL}",
-    "延期任务": SCOPE, "恢复延期任务": SCOPE, "调整修复上限": r"上限[0-9]+轮",
+    "延期任务": SCOPE, "恢复延期任务": SCOPE,
     "补录现有事实": rf"(?:业务功能|需求条款) 第[0-9]+版 {LABEL} {LABEL} 第[0-9]+行",
     "按现有规则局部改字并自检": rf"{LABEL}改为{LABEL}",
 }
@@ -311,7 +313,7 @@ def _check_question(item, reply):
             and options.count(answer) == 1, MANUAL)
 
 
-def _decision(line, reason):
+def _decision(line, reason, *, recorded=False):
     """Identify a generated action. A syntactically valid sibling is never a grant."""
     match = isinstance(line, str) and DECISION.fullmatch(line)
     require(match, reason)
@@ -325,6 +327,11 @@ def _decision(line, reason):
         require(re.fullmatch(r"[\w ·.-]{1,80} · [0-9]+ 份资料的索引与解读", body), reason)
         return (action,), stamp
     fields = re.fullmatch(rf"{LABEL} ({OBJECT}) (?:第([1-9][0-9]*)轮 )?(.+)", body)
+    # A retired instruction may share the recorded message of an old decision.
+    # It is never itself a valid target, or a substitute for a new decision.
+    if recorded and action == "调整修复上限":
+        require(fields and not fields[2] and re.fullmatch(r"上限[0-9]+轮", fields[3]), reason)
+        return (action, fields[1], None), stamp
     require(action in HINTS and fields and bool(fields[2]) == (action in ROUND_ACTIONS), reason)
     obj, number, hint = fields.groups()
     pattern = HINTS[action]
@@ -342,30 +349,34 @@ def _decision(line, reason):
     return (action, obj, number), stamp
 
 
-def require_decision(project, sentence, *, previous=None, history=False, archived=False, successors=()):
+def require_decision(project, sentence, *, previous=None, archived=False, retired=()):
     """Accept only complete, generated approval lines. Never search substrings."""
     target, fingerprint = _decision(sentence, "请先预览操作，取得含具体范围与版本指纹的确认句。")
     reason = "未找到当前范围的明确同意，或后来有变更。请核实后在主会话单独回复完整确认句。"
     known = {fingerprint: sentence}
     heads = {}
-    require(isinstance(successors, (tuple, list)) and (history or not successors)
-            and all(isinstance(thread, str) and thread.strip() for thread in successors), reason)
     legacy = None
     if previous is not None and len(target) == 3 and len(target[1]) > 36:
         # A pre-upgrade line can only attest the exact item already recorded.
         legacy = sentence.replace(" " + target[1] + " ", " " + target[1][:36] + " ", 1)
 
-    def checked_lines(text, original):
+    def checked_lines(text, ref):
+        original = ref == previous
+        # Only replay can pass a separately recorded setting. Bind the entire
+        # user message to the original thread, turn, item and content digest.
+        stamps = {stamp for old, stamp in retired if previous and ref == old}
         lines = text.splitlines()
         require(lines, reason)
         if legacy and original and legacy in lines:
             # Do not overlook a later revision expressed using the old key.
             old_key = _decision(legacy, reason)[0]
-            require(all(line == legacy or _decision(line, reason)[0] != old_key
+            require(all(line == legacy or _decision(line, reason, recorded=original)[0] != old_key
                         for line in [*known.values(), *lines]), reason)
             lines = [sentence if line == legacy else line for line in lines]
         for line in lines:
-            key, stamp = _decision(line, reason)
+            key, stamp = _decision(line, reason, recorded=original or bool(stamps))
+            if key[0] == "调整修复上限" and not original:
+                require(stamp in stamps, reason)
             require(known.setdefault(stamp, line) == line and (key != target or line == sentence), reason)
         return lines
 
@@ -387,7 +398,7 @@ def require_decision(project, sentence, *, previous=None, history=False, archive
                 heads[thread] = new, more
         return page
 
-    def scan(thread, *, lookup):
+    def scan(thread):
         found = None
         pending = {}
         questions = {}
@@ -415,33 +426,25 @@ def require_decision(project, sentence, *, previous=None, history=False, archive
                 pending[turn] = _reply(text)
                 text = pending[turn][2]
             ref = _ref(thread, turn, item, text)
-            if sentence in checked_lines(text, ref == previous) and lookup and (previous is None or previous == ref):
+            if sentence in checked_lines(text, ref) and (previous is None or previous == ref):
                 found = ref
         require(not pending, MANUAL)
         require(had_user, reason)
         return found
 
     with session(project) as call:
-        current = identity = _main(call, project)
+        identity = _main(call, project)
         if archived:
             # Historical attribution only. Never use this branch to locate a new grant.
-            require(not history and sentence.startswith(("确认归档整项需求 ", "确认采用用例 ", "确认按方案开工 ", "确认采用技术方案 "))
+            require(sentence.startswith(("确认归档整项需求 ", "确认采用用例 ", "确认按方案开工 ", "确认采用技术方案 "))
                     and isinstance(previous, dict) and set(previous) == {"thread", "turn", "item", "sha256"},
                     "只能按原回执回查已正式收录的历史决定")
             identity = _root(call, project, previous["thread"])["id"]
-        elif history:
-            require(sentence.startswith("确认调整修复上限 ") and isinstance(previous, dict)
-                    and previous.get("thread"), "仅可回查已登记的修复上限决定")
-            for successor in dict.fromkeys([identity, *successors]):
-                if successor != previous["thread"]:
-                    scan(_root(call, project, successor)["id"], lookup=False)
-            identity = _root(call, project, previous["thread"])["id"]
-        found = scan(identity, lookup=True)
+        found = scan(identity)
         require(found, reason)
-        # Stable cursors can omit new messages during long scans. Revisit each
-        # head after all histories, checking the current owner last.
-        for thread in sorted(heads, key=lambda thread: thread == current):
-            next(_items(read, thread), None)
+        # Stable cursors may hide a later change while scanning a long history.
+        if not archived:
+            next(_items(read, identity), None)
         return found
 
 
@@ -553,11 +556,12 @@ def _first_command(views, reason):
     return command
 
 
-def _loaded_role(project, item, spawn, role, *, binding=None):
+def _loaded_role(project, item, spawn, role, *, binding=None, history_start=None):
     """Trust the installed definition and the first native command, never a later echo."""
     library = run_path(str(ROLE_TOOL))
     require(role in library["ROLES"], "无法识别执行角色。")
-    definition = library["definition"](Path(project), role)
+    retired = {}
+    definition = library["definition"](Path(project), role, retired=retired if history_start is not None else None)
     native = spawn.get("agent_role") == role and definition["project_file_matches"]
     if spawn.get("agent_role") and not native:
         return False
@@ -570,8 +574,26 @@ def _loaded_role(project, item, spawn, role, *, binding=None):
         output = _json(item["aggregatedOutput"])
         # Earlier CLIs omitted TOML for a matching project file. Only
         # native creation under that named role can attest such a record.
-        if native and "role_toml" not in json.loads(output):
+        actual = json.loads(output)
+        if native and "role_toml" not in actual:
             definition.pop("role_toml")
+        if history_start is not None and actual.get("sha256") != definition["sha256"]:
+            # A verified in-place upgrade records the exact replaced bytes.
+            # Never let an old instruction authorize a new dispatch or probe.
+            digest = actual.get("sha256")
+            until = retired.get(digest)
+            started = item.get("startedAtMs")
+            if not (type(started) is int and type(until) is int
+                    and 0 < history_start <= started < until <= time.time_ns() // 1_000_000
+                    and isinstance(digest, str) and re.fullmatch("[a-f0-9]{64}", digest)):
+                return False
+            if "role_toml" in definition:
+                text = actual.get("role_toml")
+                if not isinstance(text, str) or "\r" in text or not any(
+                        sha256(raw.encode()).hexdigest() == digest for raw in (text, text.replace("\n", "\r\n"))):
+                    return False
+                definition["role_toml"] = text
+            definition["sha256"] = digest
         return output == _json(json.dumps({**definition, **args}))
     except (ValueError, KeyError, TypeError):
         return False
@@ -844,7 +866,7 @@ def _latest_turn(call, identity, reason):
 
 
 def _child(call, project, identity, parent, role, *, history=False, request=None, version=None, since=None,
-           unloaded=False, probe_peer=None):
+           unloaded=False, probe_peer=None, settling=False):
     root = _main(call, project)
     parent = parent or root
     reason = "缺少同项目独立委派与首条角色加载证据，请核实原请求、版本及创建时间，不要重复派发。"
@@ -853,6 +875,8 @@ def _child(call, project, identity, parent, role, *, history=False, request=None
     if any(x is not None for x in (request, version, since)):
         require(role and all(isinstance(x, str) and x.strip() and x.isprintable() for x in (request, version)), reason)
         binding = (request, version)
+    if settling:
+        require(binding and since and probe_peer is None and not unloaded, reason)
     if probe_peer is not None:
         require(binding and re.fullmatch(r"LW-[0-9a-f]{16}", request) and version == "P0-1a"
                 and role in ("lw-pm", "lw-pm-review") and parent == root and not history
@@ -883,7 +907,10 @@ def _child(call, project, identity, parent, role, *, history=False, request=None
         stamp, marked, unresolved = _creation(call, project, child, parent, spawn, binding, since, reason, probe_peer)
         first, command = _opening(call, child, reason, check_role=role and not unloaded)
     if role and not unloaded:
-        require(_loaded_role(project, command, spawn, role, binding=binding), reason)
+        # A pending request can predate an upgrade even within the same main
+        # thread. Only relax the role digest, never its parent or start proof.
+        start = max(stamp, first["startedAt"] * 1000) if history or settling else None
+        require(_loaded_role(project, command, spawn, role, binding=binding, history_start=start), reason)
     turn = _latest_turn(call, identity, reason)
     # Another server's still-active turn can look interrupted. Never turn a
     # missing or ambiguous completion into permission to run a second copy.
@@ -902,10 +929,10 @@ def _child(call, project, identity, parent, role, *, history=False, request=None
 
 
 def require_child(project, thread, *, parent, role, request=None, version=None, since=None, history=False,
-                  probe_peer=None):
+                  probe_peer=None, settling=False):
     with session(project) as call:
         return _child(call, project, thread, parent, role, request=request, version=version,
-                      since=since, history=history, probe_peer=probe_peer)[0]
+                      since=since, history=history, probe_peer=probe_peer, settling=settling)[0]
 
 
 def require_unloaded(project, thread, *, parent, role, request, version, since, history=False):
@@ -1054,7 +1081,8 @@ def require_terminal(project, thread, *, parent, role, request, version, since, 
         return child
 
 
-def require_receipt(project, thread, text, *, parent=None, previous=None, role=None, history=False, probe_peer=None):
+def require_receipt(project, thread, text, *, parent=None, previous=None, role=None, history=False, probe_peer=None,
+                    issued_at=None):
     """Resolve one original. Conflicting results invalidate every choice, including the latest."""
     reason = "独立会话未完成或原始回执不一致，保留待复核状态。"
     require(isinstance(text, str) and text.strip(), reason)
@@ -1086,7 +1114,7 @@ def require_receipt(project, thread, text, *, parent=None, previous=None, role=N
 
     with session(project) as call:
         child, latest = _child(call, project, thread, parent, role, history=history or previous is not None,
-                               probe_peer=probe_peer, **binding)
+                               probe_peer=probe_peer, since=issued_at, settling=issued_at is not None, **binding)
         found = None
         answers = _final_answers(call, thread, latest, reason)
         for turn, (status, item) in answers.items():

@@ -94,10 +94,14 @@ def verification(clauses):
 
 
 class Facts:
-    def __init__(self, selected):
+    def __init__(self, selected, *, previous_release=False, old_repairs=False):
         self.selected = selected
+        self.old_repairs = old_repairs
+        # Compare historical snapshots as a whole. Display always uses current checks.
+        self.release_options = {"previous_release": True} if previous_release else {}
         self.files = selected.files
         self.record_root = None
+        self.repair_links = {}
         self.features, self.requirements, self.tasks = [], [], []
         self.suggested = []
 
@@ -332,6 +336,16 @@ class Facts:
         except (KeyError, ValueError, TypeError, AttributeError):
             return False
 
+    def progress_record(self, progress):
+        """The offline check may only read a selected, byte-pinned progress document."""
+        if self.release_options:
+            # Earlier maps could never verify an interrupted repair offline.
+            raise ValueError("旧地图未核实修复进展")
+        link = self.original(progress)
+        if not link or "note" in link or not progress["sourceBinding"].get("sha256"):
+            raise ValueError("修复进展原件未选择或已变化")
+        return parse_json(self.selected.original(link["file"]).decode("utf-8-sig"))
+
     def verify(self, record, version, stage, task):
         """Offline receipt callback for the shared candidate and carried-repair checks."""
         rd = task["rounds"][record["round"] - 1]
@@ -399,17 +413,119 @@ class Facts:
         except (KeyError, ValueError, TypeError, IndexError, StopIteration):
             return  # Keep the original version readable without crediting unbound delivery.
 
-    def material(self, row, *, allow_text=False):
-        if allow_text and text_source(row) and compact(row.get("detail")):
-            if not row.get("proof"):
-                return True
-            # A textual caption cannot replace the pinned specimen of a backfilled fact.
-            links = self.provenance(row)
-            return bool(links.get("proof") and not links["proof"].get("note")
-                        and not (links.get("proofReceipt") or {}).get("note"))
-        binding = row.get("sourceBinding", {})
-        link = self.original(row)
-        return bool(binding.get("status") == "bound" and binding.get("sha256") and link and not link.get("note"))
+    def material(self, row, *, allow_text=False, written=None):
+        if not (allow_text and text_source(row) and compact(row.get("detail"))):
+            binding = row.get("sourceBinding", {})
+            link = self.original(row)
+            if not (binding.get("status") == "bound" and binding.get("sha256") and link and not link.get("note")):
+                return False
+            if self.release_options:
+                return True  # Older maps checked only the product file in this branch.
+        if "proof" not in row:
+            return True
+        links = self.provenance(row)
+        specimen = links.get("proof") or {}
+        if self.release_options:
+            return bool(specimen and not specimen.get("note") and not (links.get("proofReceipt") or {}).get("note"))
+        if not specimen:
+            return False
+        proof = row["proof"]
+        if "receipt" not in proof:
+            # The historical source line stays marked as changed even when a
+            # delivery explains its replacement.
+            if "note" in specimen and "previous" not in specimen:
+                return False
+            return (written and written(specimen["file"])) or "note" not in specimen
+        receipt = links.get("proofReceipt")
+        if (not receipt or "note" in receipt or "note" in specimen
+                or not proof["receipt"].get("sourceBinding", {}).get("sha256")):
+            return False
+        return self.verified_inputs(receipt["file"], specimen["file"], written)
+
+    def verified_inputs(self, receipt, log, written):
+        """Check the pinned log and recorded inputs without discovering any files."""
+        from evidence import OUTPUT_SUFFIX, valid_snapshot
+        saved = parse_json(self.selected.original(receipt).decode("utf-8-sig"))
+        before = saved["inputs_before"]
+        roots = valid_snapshot(self.record_root, before)
+        if (saved["format"] != 1 or saved["execution"] != "succeeded" or saved["exit_code"] != 0
+                or saved["freshness"] != "current"
+                or before != saved["inputs_after"] or saved["log"]["sha256"] != self.files[log]["sha256"]
+                or self.selected.lookup(saved["log"]["path"], project=self.record_root) != log
+                or saved["log"]["path"] != self.selected_path(receipt) + OUTPUT_SUFFIX):
+            return False
+        inputs = set()
+        for entry in before["files"]:
+            if entry["kind"] == "directory":
+                continue
+            key = self.selected.lookup(entry["path"], project=self.record_root)
+            if (entry["kind"] != "file" or not key or self.selected_path(key) != entry["path"]
+                    or not (written and written(key)) and self.files[key]["sha256"] != entry["sha256"]):
+                return False
+            inputs.add(key)
+        # Any other selected file under an input directory is a change too,
+        # except for this execution's outputs and the candidate's own writes.
+        return bool(inputs) and not any(
+            key not in inputs and key not in (receipt, log)
+            and any((root / name).is_relative_to(self.record_root / base) for base in roots)
+            and not (written and written(key))
+            for key, (root, name) in self.selected.paths.items())
+
+    def selected_path(self, key):
+        root, name = self.selected.paths[key]
+        return (root / name).relative_to(self.record_root).as_posix()
+
+    def pin_writes(self, task, rd, goal):
+        """Only a checked candidate or a later formal delivery of this requirement can replace a pin."""
+        from lifecycle import get
+        from task_dispatch import code_files
+        latest = {}
+
+        def manifest(writer, delivery, revision):
+            for file in delivery["candidate"]["files"]:
+                key = self.selected.lookup(file["source"], project=self.record_root)
+                if key:
+                    # Two writers in one release have no provable ordering.
+                    conflict = key in latest and latest[key][2] == revision
+                    latest[key] = writer, delivery, revision, None if conflict else file["sha256"]
+
+        manifest(task, rd, None)
+        if not goal["draft"]:
+            for version in self.releases[goal["id"]][int(goal["version"]):]:
+                # These entries are exposed only after verifying the archive review,
+                # decision, exact task round, scope and delivery digest in release().
+                for entry in version["tasks"]:
+                    writer = get(self.model["tasks"], entry["task"])
+                    manifest(writer, writer["rounds"][entry["round"] - 1], version["version"])
+
+        def written(key):
+            if key not in latest:
+                return False
+            writer, delivery, revision, sha = latest[key]
+            if delivery is not writer["rounds"][-1] or self.files[key]["sha256"] != sha:
+                raise ValueError("采用的依据与最新交付不符")
+            code_files(self.record_root, delivery["candidate"], delivery, historical=True)
+            if revision is not None:
+                # The writer may follow this task in the model. Check its actual
+                # tests and prerequisites after processing all selected evidence.
+                self.writers[task["id"]].add(writer["id"])
+            return True
+
+        return written
+
+    def upstream(self, task):
+        """Check every writer used to resolve a pin, including those of prerequisites."""
+        from lifecycle import dependencies, get
+        pending, checked = [task], set()
+        while pending:
+            writer = pending.pop()
+            if writer["id"] in checked:
+                continue
+            required = [writer] + [t for t, _ in dependencies(self.model, writer, writer["rounds"][-1])]
+            for other in required:
+                checked.add(other["id"])
+                pending.extend(get(self.model["tasks"], key) for key in self.writers.get(other["id"], ()))
+        return checked - {task["id"]}
 
     def product_reviews(self, row, target, goal):
         """Only completed requirements reviews establish a basis. Any same-target failure holds it."""
@@ -527,11 +643,16 @@ class Facts:
                 if clause["title"] in unresolved:
                     clause["unresolvedRule"] = True
 
+    def design_link(self, report):
+        # Unselected or changed originals are stops, never links to another edition.
+        ref = self.link(report)
+        return {"note": ref["note"]} if ref and ref.get("note") else ref
+
     def solution_info(self, item, solution):
         # Only the selected, pinned design can supply option text or the review of those options.
         from lifecycle import solutions
         value = solutions()["describe"](item, solution)
-        ref = self.link(value)
+        ref = self.design_link(value)
         header = dict(revision=value["revision"], status=value["status"], current=value["current"], source=ref)
         if not ref or ref.get("note"):
             return header
@@ -560,6 +681,10 @@ class Facts:
                       drafts=[self.version(d) for d in drafts], reviews=[], state="pending", logic="pending",
                       design=self.original(target.get("ui") or {}) if model else self.link(row.get("design")),
                       **self.provenance(latest))
+        # User-provided maps can flag a whole requirement independently of
+        # its clauses. Registered project conflicts come from receipts below.
+        if not model and compact(latest.get("conflict")):
+            result["conflict"] = compact(latest["conflict"])
         if origin:
             result["origin"] = self.version(origin)
         if model and target.get("prd"):
@@ -609,7 +734,7 @@ class Facts:
         return result
 
     def project(self, model):
-        from lifecycle import dependencies, get, prior_release
+        from lifecycle import get, historical_repair_summary, prior_release, repair_handoffs
         from project import summary, validate
         validate(model)
         self.model = model
@@ -623,10 +748,20 @@ class Facts:
             self.feature(row)
             features_by_id[row["id"]] = self.features[-1]
         requirements = {r["id"]: self.requirement(r, model=True) for r in model["requirements"]}
+        self.releases = {key: value["versions"] for key, value in requirements.items()}
+        self.writers = defaultdict(set)
         goals = list(requirements.values())
         project_tasks, previous = {}, {}
         for row in model["tasks"]:
-            status = summary(model, row) if model["schema"] == "project-panorama/2" else {}
+            status = summary(model, row, **self.release_options) if model["schema"] == "project-panorama/2" else {}
+            if status and self.old_repairs:
+                status = historical_repair_summary(row, status)
+            # Derive reader links from the selected model and its pinned originals.
+            if status and not self.release_options:
+                handoffs = [{"label": label, "source": self.original(source) if source else None}
+                            for _, label, source in repair_handoffs(row)]
+                if handoffs:
+                    self.repair_links[row["id"]] = handoffs
             contexts = records(row.get("contexts"))
             active = contexts[-1] if contexts else {}
             reqs = [r["id"] for r in active.get("requirements", [])]
@@ -699,7 +834,7 @@ class Facts:
             if task["rounds"]:
                 current = task["rounds"][-1]
                 try:
-                    upstream = [t["id"] for t, _ in dependencies(model, row, row["rounds"][-1])]
+                    upstream = self.upstream(row)
                     if any(key not in self.supported for key in upstream):
                         raise ValueError("前置交付待复验")
                     if any(not project_tasks[key]["rounds"][-1]["verified"] for key in upstream):
@@ -738,7 +873,7 @@ class Facts:
 
     def current_review(self, task, rd, review, goal):
         """Validate the local chain only. No host access or implicit file discovery."""
-        from lifecycle import adopted, assessment, get, latest, scope_key
+        from lifecycle import adopted, approval_binding, assessment, get, latest, scope_key
         from task_dispatch import (candidate_key, checks, pending_retests, verified_candidate,
                                    verify_carried_repairs)
         try:
@@ -752,22 +887,26 @@ class Facts:
                                                   for s in goal.get("solutions", [])):
                 return False
             release = None if goal["draft"] else goal["id"]
-            if rd["adopted"] != adopted(self.model, task, released_requirement=release, released_round=rd):
+            if rd["adopted"] != adopted(self.model, task, released_requirement=release, released_round=rd,
+                                        **self.release_options):
                 return False
+            checks(rd["cases"], rd)
+            verified_candidate(self, task, rd)
             if task["contexts"]:
                 ctx = task["contexts"][-1]
                 originals = [get(self.model[k], ref["id"])["versions"][ref["revision"] - 1]
                              for k in ("requirements", "features") for ref in ctx[k]]
-                if any(not self.material(v, allow_text=True) for v in originals):
+                written = None
+                if not self.release_options and any("proof" in v for v in originals):
+                    written = self.pin_writes(task, rd, goal)
+                if any(not self.material(v, allow_text=True, written=written) for v in originals):
                     return False
-            checks(rd["cases"], rd)
-            verified_candidate(self, task, rd)
             scope = scope_key(task, rd)
             for stage, key, action in (("plan", "plan", "start"), ("design", "cases", "cases")):
                 proof = latest(rd["reviews"], stage)
                 generation = rd["generation"][stage]
                 approval = get(self.model["receipts"], rd["approvals"][action])
-                binding = {"scope": scope, "proof": rd[key], "generation": generation}
+                binding = approval_binding(task, rd, action, rd[key], approval)
                 if (not self.verified(proof, digest([scope, stage, generation]), task, rd)
                         or proof["report"] != rd[key] or approval["object"] != task["id"]
                         or approval["action"] != action or approval["version"] != rd[key]["version"]
@@ -810,7 +949,7 @@ class Facts:
 
     def round_info(self, task, rd, req, coverage):
         """Show every round, but only credit evidence from the current target and candidate."""
-        from lifecycle import assessment, latest
+        from lifecycle import assessment, latest, plan_blockers
         from task_dispatch import applicable, check_carry, milestone_proof, observation_proof
         plan, cases, code = rd.get("plan", {}), rd.get("cases", {}), rd.get("candidate", {})
         refs = [self.link(x) for x in code.get("files", [])]
@@ -825,15 +964,24 @@ class Facts:
         # shown. The task view flattens these documents into plain summaries.
         shown_plan, shown_cases, shown_code = (self.selected.shareable(doc, project=self.record_root)
                                                for doc in (plan, cases, code))
+        plan_ref = self.design_link(plan) if plan else None
+        if plan_ref and plan_ref.get("note"):
+            shown_plan = {}
         result = dict(round=rd["round"], revision=rd["revision"], scope=rd["scope"], context=rd["context"],
                       object=rd["object"], target=rd["target"], verified=False, milestones=[],
                       dependencies=rd.get("dependencies", []), baseline=list(map(compact, rd["baseline"])),
                       plan=compact(shown_plan.get("detail")), cases=compact(shown_cases.get("detail")),
-                      materials=[self.link(r) for r in (plan, cases) if r],
+                      materials=[ref for ref in (plan_ref, self.link(cases)) if ref],
                       implementation=select_fields(shown_code, "candidate", "before", "after", "methods", "interface",
                                                    "data", "choices"), refs=refs, checks=checks,
                       reviews=[dict(stage=r["stage"], role=r["role"], at=r["recordedAt"],
                                     thread=r["receipt"]["thread"]) for r in rd["reviews"]])
+        issues = plan_blockers(task, rd)
+        if issues and plan_ref:
+            if req:
+                result["planBlocked"] = True
+            if not plan_ref.get("note"):
+                result["blockers"] = issues
         if "solution" in rd:
             result["solution"] = rd["solution"]
         code_bound = bool(refs and all(x.get("sha256") for x in code["files"])
@@ -1177,6 +1325,25 @@ class Facts:
                                                           history=len(self.tasks)-len(counted)), **extra)
 
 
+def task_references(req):
+    """Project clause references for the reader without changing ownership or saved facts."""
+    clauses = {}
+    for clause in req["clauses"]:
+        refs = dict.fromkeys(task for task in clause["tasks"] if OUTSIDE not in task)
+        pending = {}
+        for proof in clause["evidence"]:
+            task = proof.get("task")
+            if (not task or OUTSIDE in task or proof.get("historical") or proof["kind"] != "real"
+                    or proof["target"] not in clause["targets"]):
+                continue
+            if proof["valid"]:
+                refs[task] = None
+            else:
+                pending[task] = None
+        clauses[clause["id"]] = dict(ids=list(refs), pending=[t for t in pending if t not in refs])
+    return clauses
+
+
 def requirement_progress(data):
     """Read-only display labels for the current target, never an archive decision."""
     tasks = {t["id"]: t for t in data["tasks"]}
@@ -1250,6 +1417,7 @@ def brief(data):
     if data["changes"]:
         lines.append("最近变化  " + data["changes"][0]["title"])
     reviews = {"pass": "通过", "fail": "不通过", "pending": "待审核"}
+    available = {t["id"] for t in data["tasks"]}
     goals = [t["goal"] for t in data["tasks"] if "goal" in t]
     for index, req in enumerate(data["requirements"] + goals):
         if req.get("sourceText") or req.get("proof") or (req.get("origin") and not req.get("target")):
@@ -1276,6 +1444,18 @@ def brief(data):
                 lines.append(req["id"] + " · " + clause["title"] + "　" + clause["status"] + " · " + outcomes)
                 if clause["conflict"] and clause["conflict"] != req.get("conflict"):
                     lines.append("业务规则待确认　" + clause["conflict"])
+        if index < len(data["requirements"]):
+            clauses = data["taskReferences"][req["id"]].values()
+            refs = dict.fromkeys(t for c in clauses for t in c["ids"])
+            missing = [t for t in refs if t not in available]
+            cited = [t for t in refs if t in available and t not in req["tasks"]]
+            pending = dict.fromkeys(t for c in clauses for t in c["pending"])
+            if missing:
+                lines.append(req["id"] + " · 缺少任务原件 · " + "、".join(missing) + "。获准后可补选项目模型。")
+            if cited:
+                lines.append(req["id"] + " · 条款引用 · " + "、".join(cited) + "。原件可查，任务归属待核对。")
+            if pending:
+                lines.append(req["id"] + " · 任务引用待核对 · " + "、".join(pending) + "。请复验执行原件。")
     for task in data["tasks"]:
         if task.get("goal", {}).get("conflict"):
             lines.append(task["id"] + " · 业务规则待确认　" + task["goal"]["conflict"])

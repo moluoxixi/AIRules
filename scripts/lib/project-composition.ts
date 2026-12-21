@@ -186,7 +186,7 @@ export function composeFiles(root: string, base: Base, hosts: string[]) {
     const host = projectHost(id)
     for (const name of project.agents) {
       const raw = renderAgentText(name, base.templates[name], routes.get(name)!)
-      files.set(host.agent(name), Buffer.from(host.renderAgent(name, raw)))
+      files.set(host.agent(name), Buffer.from(host.renderAgent(name, raw, project.readOnlyAgents?.includes(name))))
     }
     for (const [key, { doc, assets }] of local) {
       const prefix = `${host.skills}/${key}`

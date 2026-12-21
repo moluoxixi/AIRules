@@ -18,6 +18,23 @@ def cases(suite):
             yield item
 
 
+def partition(directory, filename, part):
+    """Rediscover a disjoint half, retaining the module's load_tests and class fixtures."""
+    if filename not in ("test_lifecycle.py", "test_atlas.py") or part not in (0, 1):
+        raise ValueError("Unexpected regression partition")
+    full = unittest.TestLoader().discover(directory, pattern=filename)
+    names = sorted(test.id() for test in cases(full))
+    if len(names) < 2 or len(names) != len(set(names)):
+        raise ValueError("Missing or duplicate test identities")
+    selected = names[part::2]
+    loader = unittest.TestLoader()
+    loader.testNamePatterns = selected
+    result = loader.discover(directory, pattern=filename)
+    if sorted(test.id() for test in cases(result)) != selected:
+        raise ValueError("Regression partition changed test identities")
+    return result
+
+
 seeds = None
 
 
@@ -118,6 +135,10 @@ class ProjectSuite(unittest.TestSuite):
                 result.stream.flush()
                 result.testsRun += len(started)
                 for field, issues in details.items():
+                    # Class/module fixtures have no individual case ID. Preserve
+                    # the real diagnostic instead of masking it with a KeyError.
+                    if any(name not in by_id for name, _ in issues):
+                        raise RuntimeError("Worker fixture failed:\n" + output)
                     getattr(result, field).extend((by_id[name], reason) for name, reason in issues)
                 result.unexpectedSuccesses.extend(by_id[name] for name in unexpected)
         if remaining:
@@ -138,3 +159,8 @@ def isolated(tests, module, *, first=()):
     if workers <= 1 or tests.countTestCases() <= workers:
         return tests
     return ProjectSuite(tests, workers, first)
+
+
+if __name__ == "__main__":
+    suite = partition(os.path.dirname(os.path.abspath(__file__)), sys.argv[1], int(sys.argv[2]))
+    sys.exit(0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1)

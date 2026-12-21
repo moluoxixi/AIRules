@@ -37,16 +37,6 @@ node .agents/general/airules-install.mjs verify
 
 候选方案与已确认结论分别标注状态；只有确认保存成功后才报告记忆已写入。
 
-## 作为基础套装
+## 在其他套装复用
 
-[`development`](../development/README.md) 通过 `extends_roles: [general]` 继承通用能力，并集中选择共享开发能力。`moluoxixi`、`trellis` 和 `matt` 再继承 `development`。新增开发套装使用同一模板：
-
-```yaml
-schema_version: 2
-role_id: example
-extends_roles: [development]
-provides:
-  capabilities: []
-```
-
-v2 套装可继承多个模板，重复祖先与能力自动去重；同名 skill 或 MCP 配置不一致时安装失败。继承只组合 `provides.capabilities`，套装私有资产与 `installation` 设置由所选套装自己声明。规则见 [套装继承](../../capabilities/README.md#套装继承)。
+在目标套装的 `provides.capabilities` 中直接加入 `common`。该套装将使用相同的[公共能力](../../capabilities/README.md#套装组合)，无须安装或读取 `general`。

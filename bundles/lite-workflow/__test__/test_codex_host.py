@@ -141,45 +141,13 @@ class TestDesktop(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     host.require_decision(self.project, CONFIRM, previous=ref)
 
-    def test_handoff_rechecks_each_head_after_scanning_the_original_thread(self):
-        budget = "确认调整修复上限 撤回 T1 上限3轮 [abcdef1234567890]"
-        self.threads.update({key: {**self.root, "id": key, "sessionId": key} for key in ("A", "B")})
-        self.history.update(A=[decision(budget), decision("旧讨论", "old")], B=[decision(approvals()[0])])
-        ref = dict(thread="A", turn="t1", item="m1", sha256=sha256(budget.encode()).hexdigest())
-        read = self.call
-
-        def check():
-            return host.require_decision(self.project, budget, previous=ref, history=True, successors=["A", "B"])
-
-        for target in ("A", "B", "root"):
-            rows = self.history.get(target, self.rows)
-
-            def withdraw(method, args):
-                page = read(method, args)
-                if method == "thread/items/list" and args["threadId"] == "A" and args["cursor"] == "1":
-                    rows.insert(0, decision("撤销追加额度", "stop"))
-                return page
-
-            with self.subTest(target=target), patch.object(self, "call", withdraw), self.assertRaises(ValueError):
-                check()
-            self.assertEqual(rows.pop(0)["item"]["id"], "stop")
-            self.assertEqual(check(), ref)
-
-        # The original owner can resume after another thread has handled it.
-        reads = []
-
-        def resumed(method, args):
-            page = read(method, args)
-            if method == "thread/items/list" and args["cursor"] is None:
-                reads.append(args["threadId"])
-                if reads.count("B") == 2 and args["threadId"] == "B":
-                    self.history["A"].insert(0, decision("暂停修复", "stop"))
-            return page
-
-        with patch.dict(os.environ, CODEX_THREAD_ID="A", CODEX_SESSION_ID="A"), \
-                patch.object(self, "call", resumed), self.assertRaises(ValueError):
-            check()
-        self.assertEqual(reads[-1], "A")
+    def test_retired_action_cannot_grant_work_or_be_used_as_a_decision(self):
+        old = "确认调整修复上限 撤回 T1 上限3轮 [abcdef1234567890]"
+        self.rows = [decision(old)]
+        for target in [old, *approvals()]:
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                host.require_decision(self.project, target)
+        self.assertNotIn("budget", LIFE["LABELS"])
 
     def test_reread_ignores_tool_progress_but_not_changed_or_hidden_user_decisions(self):
         read = self.call
@@ -375,39 +343,68 @@ class TestDesktop(unittest.TestCase):
                 self.rows = [decision(message, "m2"), decision(current)]
                 host.require_decision(self.project, current, previous=ref)
 
-    def test_action_names_in_batched_decisions_and_previous_budget(self):
-        sentence = run_path(str(SCRIPTS / "lifecycle.py"))["sentence"]
-        title = "撤销订单"
-        lines = approvals(title)
-        budget = sentence("budget", "T1", title, "2", 0, {}, "上限2轮")[0]
-        self.rows = [decision(budget)]
-        ref = host.require_decision(self.project, budget)
-        self.rows.insert(0, decision("\n".join(lines), "m2"))
-        for approval in lines:
-            self.assertEqual(host.require_decision(self.project, approval)["item"], "m2")
-        self.assertEqual(host.require_decision(self.project, budget, previous=ref, history=True), ref)
+    def test_prior_batched_decision_can_be_replayed_but_cannot_grant_new_work(self):
+        old = "确认调整修复上限 撤回 T1 上限3轮 [abcdef1234567890]"
+        current = approvals("撤销订单")[1]
+        text = current + "\n" + old
+        ref = dict(thread="root", turn="t1", item="m1", sha256=sha256(text.encode()).hexdigest())
+        self.rows = [decision(text)]
+        self.assertEqual(host.require_decision(self.project, current, previous=ref), ref)
+        with self.assertRaises(ValueError):
+            host.require_decision(self.project, current)
+        with self.assertRaises(ValueError):
+            host.require_decision(self.project, old, previous=ref)
         self.rows.insert(0, decision("撤销授权", "m3"))
         with self.assertRaises(ValueError):
-            host.require_decision(self.project, budget, previous=ref, history=True)
+            host.require_decision(self.project, current, previous=ref)
 
-    def test_earlier_budget_requires_exact_original_same_project_and_no_withdrawal(self):
-        budget = "确认调整修复上限 撤回 T1 上限1轮 [abcdef1234567890]"
-        self.threads["old"] = {**self.root, "id": "old", "sessionId": "earlier"}
-        self.history["old"] = [decision(budget)]
-        ref = dict(thread="old", turn="t1", item="m1", sha256=sha256(budget.encode()).hexdigest())
-        self.assertEqual(host.require_decision(self.project, budget, previous=ref, history=True), ref)
+    def test_separate_retired_record_only_allows_rechecking_existing_decisions(self):
+        user = {"id": "T1", "title": "撤回"}
+        flow = LIFE["Workflow"]({"receipts": []}, self.project, vars(host))
+        original = ("start", user, "1", 1, {}, "目标1 版v1 本地 PC 含范围内修复与复验", {})
+        line = LIFE["sentence"]("start", user["id"], user["title"], *original[2:-1])[0]
+        self.rows = [decision(line)]
+        receipt = flow.decision(*original)
+        binding = {"from": 2, "to": 7, "used": 0, "index": 1}
+        key = LIFE["decision_key"]("budget", "T1", "7", 0, binding)
+        old = f"确认调整修复上限 撤回 T1 上限7轮 [{key[:16]}]"
+        self.rows.insert(0, decision(old, "m2"))
+        ref = dict(thread="root", turn="t1", item="m2", sha256=sha256(old.encode()).hexdigest())
+        setting = dict(id="receipt-" + key[:24], action="budget", object="T1", version="7", round=0,
+                       decision=ref, result=binding)
+
+        def replay():
+            return flow.decision(*original, previous=receipt["id"])
+
+        with self.assertRaises(ValueError):  # Unrecorded text is not sufficient.
+            replay()
+        flow.model["receipts"].append(setting)
+        self.assertEqual(replay(), receipt)
         with self.assertRaises(ValueError):
-            host.require_decision(self.project, budget, previous=ref)
-        for value in (CONFIRM, budget.replace("上限1轮", "上限2轮")):
-            with self.assertRaises(ValueError):
-                host.require_decision(self.project, value, previous=ref, history=True)
-        for row in (self.rows, self.history["old"]):
-            row.insert(0, decision("撤销修复授权"))
-            with self.assertRaises(ValueError):
-                host.require_decision(self.project, budget, previous=ref, history=True)
-            row.pop(0)
-        with patch.dict(self.threads["old"], cwd=str(self.project.parent)), self.assertRaises(ValueError):
-            host.require_decision(self.project, budget, previous=ref, history=True)
+            flow.decision(*original)
+        for key in ("thread", "turn", "item", "sha256"):
+            with self.subTest(key=key), patch.dict(ref, {key: "other"}), self.assertRaises(ValueError):
+                replay()
+        with patch.dict(binding, to=8), self.assertRaises(ValueError):
+            replay()
+        self.rows.insert(1, decision("暂停这次开发", "m3"))
+        with self.assertRaises(ValueError):
+            replay()
+        self.rows.pop(1)
+        self.rows.insert(0, decision("撤销授权", "m4"))
+        with self.assertRaises(ValueError):
+            replay()
+
+    def test_retired_sibling_cannot_hide_a_changed_or_withdrawn_decision(self):
+        current = approvals()[0]
+        for sibling in ("确认调整修复上限 撤回 T1 上限3轮，暂停 [abcdef1234567890]",
+                        "确认调整修复上限 撤回 T1 第1轮 上限3轮 [abcdef1234567890]",
+                        "确认调整修复上限 撤回 T1 上限3轮 " + current.split(" ")[-1]):
+            text = current + "\n" + sibling
+            self.rows = [decision(text)]
+            ref = dict(thread="root", turn="t1", item="m1", sha256=sha256(text.encode()).hexdigest())
+            with self.subTest(sibling=sibling), self.assertRaises(ValueError):
+                host.require_decision(self.project, current, previous=ref)
 
     def test_negative_or_edited_confirmation_cannot_fall_back_to_an_earlier_grant(self):
         cases, start = approvals(scope=("撤销订单", "PC"))
@@ -433,33 +430,6 @@ class TestDesktop(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     host.require_decision(self.project, line)
 
-    def test_prior_budget_checks_all_successor_threads_before_accepting_the_original(self):
-        budget = "确认调整修复上限 撤回 T1 上限3轮 [abcdef1234567890]"
-        self.threads.update({key: {**self.root, "id": key, "sessionId": key} for key in ("A", "B")})
-        self.history.update(A=[decision(budget)], B=[decision("\n".join(approvals()))])
-        ref = dict(thread="A", turn="t1", item="m1", sha256=sha256(budget.encode()).hexdigest())
-
-        def check(successors):
-            return host.require_decision(self.project, budget, previous=ref, history=True, successors=successors)
-
-        self.assertEqual(check(["A", "B", "root", "B"]), ref)
-        for successor in ("B", "root"):
-            rows = self.history["B"] if successor == "B" else self.rows
-            rows.append(decision("撤销追加额度", "m2"))
-            with self.assertRaises(ValueError):
-                check(["B"])
-            rows.pop()
-        for invalid in (["missing"], ["executor"], [None], "B"):
-            with self.assertRaises(ValueError):
-                check(invalid)
-        with patch.dict(self.threads["B"], cwd=str(self.project.parent)), self.assertRaises(ValueError):
-            check(["B"])
-        self.history["B"] = []
-        with self.assertRaises(ValueError):
-            check(["B"])
-        with self.assertRaises(ValueError):
-            host.require_decision(self.project, CONFIRM, successors=["B"])
-
     def test_generated_business_fields_are_data_in_separate_and_combined_approvals(self):
         for scope in (("撤销订单",), ("停止执行", "撤回授权", "Cancel-Order.v2"), ("PC", "移动端"),
                       tuple(f"取消授权{i}" for i in range(85))):
@@ -483,7 +453,6 @@ class TestDesktop(unittest.TestCase):
             "task": "按本轮已审用例全部实测通过后 目标1 本地 撤销订单、PC",
             "requirement": "目标1 任务T1、T2", "defer": "暂停执行、手机", "reopen": "撤销订单",
             "fact": "业务功能 第1版 停止执行 foo.py 第2行", "minor": "撤回改为撤销",
-            "budget": "上限3轮",
             "solution": "技术方案1 选项B 不开工", "archive-solution": "技术方案1 选项B 不开工",
         }
         self.assertEqual(set(hints) | {"cases", "start"}, set(LIFE["LABELS"]))
@@ -499,43 +468,6 @@ class TestDesktop(unittest.TestCase):
             self.rows = [decision("\n".join(lines).replace("确认归档任务", change))]
             with self.assertRaises(ValueError):
                 host.require_decision(self.project, lines[0])
-
-    def test_budget_handoff_withdrawal_requires_new_decision_without_resetting_use(self):
-        self.threads["old"] = {**self.root, "id": "old", "sessionId": "s1"}
-        task = dict(id="T1", title="撤销订单", batches=[{"index": 1}, {"index": 2}])
-        model = {}
-        flow = LIFE["Workflow"](model, self.project, vars(host))
-        args = SimpleNamespace(limit=3)
-        limit, dispatch = LIFE["action_limit"], LIFE["dispatcher"]()
-
-        def preview():
-            draft = LIFE["Workflow"](json.loads(json.dumps(model)), self.project, vars(host), preview=True)
-            limit(draft, json.loads(json.dumps(task)), args)
-            return draft.sentences[0]
-
-        initial = preview()
-        self.history["old"] = [decision(initial)]
-        with patch.dict(os.environ, CODEX_THREAD_ID="old", CODEX_SESSION_ID="s1"):
-            original = limit(flow, task, args)
-        self.rows = [decision("\n".join(approvals(scope=("撤销订单",))), "both")]
-        self.assertEqual(dispatch["check_budget"](flow, task), 3)
-        for message in ("取消给 T1 追加的修复轮次，仍按两轮", "先停一下，不再增加额度", "这个额度先作罢",
-                        initial.replace("调整", "不同意调整"), initial.replace("3轮", "2轮")):
-            with self.subTest(message=message):
-                self.rows = [self.rows[0], decision(message, "stop")]
-                with self.assertRaisesRegex(ValueError, "无法核实本任务修复上限"):
-                    dispatch["fix_batch"](flow, task, None, None)
-                self.assertEqual((len(task["batches"]), len(task["budget"]), len(model["receipts"])), (2, 1, 1))
-        renewed = preview()
-        self.assertNotEqual(renewed, initial)
-        self.rows.insert(0, decision(renewed, "renew"))
-        second = limit(flow, task, args)
-        self.assertEqual(second["decision"]["item"], "renew")
-        self.assertEqual(dispatch["check_budget"](flow, task), 3)
-        self.assertEqual([row["used"] for row in task["budget"]], [2, 2])
-        self.assertEqual(model["receipts"], [original, second])
-        with self.assertRaises(ValueError):
-            host.require_decision(self.project, initial, previous=original["decision"], history=True)
 
     def test_batched_business_versions_do_not_hide_real_withdrawals(self):
         sentence = run_path(str(SCRIPTS / "lifecycle.py"))["sentence"]
@@ -571,8 +503,7 @@ class TestDesktop(unittest.TestCase):
                 self.assertEqual(host.require_decision(self.project, line, previous=ref, archived=True), ref)
                 with self.assertRaises(ValueError):
                     host.require_decision(self.project, line, previous=ref)
-            for args in ({"previous": ref}, {"history": True, "previous": ref}, {"archived": True},
-                         {"history": True, "archived": True, "previous": ref}):
+            for args in ({"previous": ref}, {"archived": True}, {"archived": True, "previous": {}}):
                 with self.subTest(args=args), self.assertRaises(ValueError):
                     host.require_decision(self.project, line, **args)
             for key in ref:
@@ -668,6 +599,130 @@ class TestDesktop(unittest.TestCase):
                             exitCode=0, aggregatedOutput=actual, startedAtMs=101020,
                             command=shlex.join(["/bin/zsh", "-lc", shlex.join(["python3", *self.cli])]))
         self.child_items.insert(0, {"turnId": "review", "item": self.command})
+
+    def test_only_retired_installed_role_before_upgrade_can_authenticate_old_work(self):
+        source = SCRIPTS.parents[1] / "lite-workflow"
+        entry = self.project / ".agents/skills/lite-workflow"
+        tool = entry / "scripts/role.py"
+        actor = "lw-pm"
+        name = ".codex/agents/lw-pm.toml"
+        role = self.project / name
+        receipt = self.project / ".airules/lite-workflow.json"
+        receipt.parent.mkdir()
+        files = {}
+        for asset in run_path(str(source / "scripts/role.py"))["ENTRY_ASSETS"]:
+            target = entry / asset
+            target.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(source / asset, target)
+            files[target.relative_to(self.project).as_posix()] = sha256(target.read_bytes()).hexdigest()
+        role.parent.mkdir(parents=True)
+        original = (SCRIPTS.parents[2] / "agents/lw-pm.toml").read_text(encoding="utf-8")
+        state = dict(format=1, role="lite-workflow", version="1", files=files)
+
+        def replace(text):
+            role.write_bytes(text.encode())
+            files[name] = sha256(role.read_bytes()).hexdigest()
+            receipt.write_text(json.dumps(state), encoding="utf-8")
+
+        replace(original.replace("\n", "\r\n"))
+        self.bound_event(actor, "a" * 64, tool)
+        output = json.loads(self.command["aggregatedOutput"])
+        prior = files[name]
+        state["retiredAgents"] = {name: {prior: self.command["startedAtMs"] + 1}}
+        replace(original.replace('description = "', 'description = "新版 ', 1))
+        with patch.object(host, "ROLE_TOOL", tool):
+            for native in (False, True):
+                with self.subTest(native=native), patch.dict(self.spawn, agent_role=actor if native else None):
+                    with self.assertRaises(ValueError):
+                        host.require_child(self.project, "executor", **self.binding)
+                    def lookup():
+                        return host.require_child(self.project, "executor", **self.binding, history=True)
+                    self.assertEqual(lookup()["role"], actor)
+                    self.assertEqual(host.require_child(self.project, "executor", **self.binding,
+                                                        settling=True)["role"], actor)
+                    envelope = json.dumps(dict(request="q-1", version="a" * 64, role=actor, report={"ok": True}))
+                    with patch.dict(self.final, text=envelope):
+                        with self.assertRaises(ValueError):
+                            host.require_receipt(self.project, "executor", envelope, parent="root", role=actor)
+                        result = host.require_receipt(self.project, "executor", envelope, parent="root",
+                                                      role=actor, issued_at=self.binding["since"])
+                        self.assertEqual(result["thread"], "executor")
+                    for impossible in (100210, 100310):
+                        with patch.dict(self.command, startedAtMs=impossible), self.assertRaises(ValueError):
+                            lookup()
+                    with patch.dict(self.event, startedAtMs=101021), self.assertRaises(ValueError):
+                        lookup()
+                    shortened = {k: v for k, v in output.items() if k != "role_toml"}
+                    with patch.dict(self.command, aggregatedOutput=json.dumps(shortened)):
+                        if native:
+                            self.assertEqual(lookup()["role"], actor)
+                        else:
+                            with self.assertRaises(ValueError):
+                                lookup()
+                    for field, value in (("request", "another"), ("version", "wrong"), ("source", "/other"),
+                                         ("sha256", "0" * 64), ("role_toml", original + " changed")):
+                        with patch.dict(self.command, aggregatedOutput=json.dumps({**output, field: value})):
+                            with self.assertRaises(ValueError):
+                                lookup()
+                    for until in (self.command["startedAtMs"], True, None):
+                        with patch.dict(state["retiredAgents"][name], {prior: until}):
+                            receipt.write_text(json.dumps(state), encoding="utf-8")
+                            with self.assertRaises(ValueError):
+                                lookup()
+                    receipt.write_text(json.dumps(state), encoding="utf-8")
+            del state["retiredAgents"]
+            receipt.write_text(json.dumps(state), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                host.require_child(self.project, "executor", **self.binding, history=True)
+
+    def test_subdirectory_role_uses_installed_files_but_keeps_the_desktop_working_directory(self):
+        root = self.project
+        # A worktree has a .git file. Its own installation is valid from src/.
+        (root / ".git").write_text("gitdir: elsewhere", encoding="utf-8")
+        self.project = root / "src" / "子目录"
+        self.project.mkdir(parents=True)
+        self.root["cwd"] = self.child["cwd"] = str(self.project)
+        source = SCRIPTS.parents[1] / "lite-workflow"
+        entry = root / ".agents/skills/lite-workflow"
+        tool = entry / "scripts/role.py"
+        actor = "lw-pm"
+        native = root / ".codex/agents/lw-pm.toml"
+        files = {}
+
+        def install(original, target):
+            target.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(original, target)
+            files[target.relative_to(root).as_posix()] = sha256(target.read_bytes()).hexdigest()
+
+        for asset in run_path(str(source / "scripts/role.py"))["ENTRY_ASSETS"]:
+            install(source / asset, entry / asset)
+        install(SCRIPTS.parents[2] / "agents/lw-pm.toml", native)
+        receipt = root / ".airules/lite-workflow.json"
+        receipt.parent.mkdir()
+        receipt.write_text(json.dumps(dict(format=1, role="lite-workflow", version="1", files=files)), encoding="utf-8")
+        self.bound_event(actor, "P0-1a", tool)
+        self.command["command"] = shlex.join(["python3", *self.cli]).replace(shlex.quote(str(self.project)), '"$PWD"')
+        actual = json.loads(self.command["aggregatedOutput"])
+        self.assertTrue(actual["project_file_matches"])
+        self.assertEqual(actual["source"], str(native))
+        self.spawn["agent_role"] = actor
+        with patch.object(host, "ROLE_TOOL", tool):
+            self.assertEqual(host.require_child(self.project, "executor", **self.binding)["role"], actor)
+            with patch.dict(self.command, cwd=str(root)), self.assertRaises(ValueError):
+                host.require_child(self.project, "executor", **self.binding)
+            for marker in (".git", ".codex", ".claude", ".airules"):
+                path = root / "src" / marker
+                path.mkdir()
+                with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "嵌套项目"):
+                    host.require_child(self.project, "executor", **self.binding)
+                path.rmdir()
+            (root / "src/.git").write_text("gitdir: other", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "嵌套项目"):
+                host.require_child(self.project, "executor", **self.binding)
+            (root / "src/.git").unlink()
+            native.write_bytes(native.read_bytes() + b"\n")
+            with self.assertRaisesRegex(ValueError, "角色与项目安装清单不一致"):
+                host.require_child(self.project, "executor", **self.binding)
 
     def test_installed_instruction_and_native_roles_can_both_load_at_depth_two(self):
         # Copy the same flattened layout used by the installer into a disposable home.

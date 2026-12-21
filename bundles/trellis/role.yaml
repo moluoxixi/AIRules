@@ -1,12 +1,16 @@
 schema_version: 2
 role_id: trellis
-role_version: 0.6.0
+role_version: 0.6.1
 status: stable
 canonical_root: bundles/trellis
-description: Installs Trellis and native project initialization with the shared development template.
-extends_roles: [development]
+description: Installs Trellis and native project initialization with shared development capabilities.
+extends_roles: []
 provides:
-  capabilities: []
+  capabilities:
+    - common
+    - coding
+    - productivity
+    - frontend
 installation:
   project: {agents: [], commands: []}
   assets:

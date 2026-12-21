@@ -1,6 +1,6 @@
 schema_version: 2
 role_id: lite-workflow
-role_version: 0.24.0
+role_version: 0.25.0
 status: experimental
 canonical_root: bundles/lite-workflow
 description: Coordinate product discovery, technical design, independent review and implementation with versioned decisions and delivery evidence.
@@ -19,6 +19,7 @@ installation:
   hosts: [codex, claude]
   project:
     agents: [lw-pm, lw-pm-review, lw-ui, lw-architect, lw-developer, lw-code-reviewer, lw-test-designer, lw-tester, lw-bugfix]
+    read_only_agents: [lw-pm-review, lw-code-reviewer]
     commands: [lw-evolution, lw-experience]
     required_scripts:
       - path: scripts/compose.mjs
@@ -40,13 +41,21 @@ installation:
         source_base_dir: bundles/lite-workflow/skills
         skills:
           - lite-workflow
+          - lw-glossary
+          - lw-rephrase
           - requirement-flow
           - requirement-task
   distribution:
     bootstrap_manifest: role.yaml
     full_role_path_required: true
     npm_embedded_source: false
+    optional_skills: [code-review, test-design]
+    legacy_standalone:
+      version: 0.24.0
+      skills: [lite-workflow, lw-evolution, lw-glossary, lw-rephrase, requirement-flow, requirement-task]
     required_skill_files:
+      lw-glossary: [SKILL.md]
+      lw-rephrase: [SKILL.md]
       requirement-task:
         - agents/openai.yaml
       grilling:
@@ -82,6 +91,7 @@ installation:
         - references/recovery.md
         - scripts/role.py
       requirement-flow:
+        - assets/ponytail.json
         - references/atlas.md
         - references/business.md
         - references/ponytail.md

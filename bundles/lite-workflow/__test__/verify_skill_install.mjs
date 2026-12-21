@@ -57,7 +57,7 @@ function checkDistribution(fixture, distribution, project, userHome, receipt) {
   run('--host', 'all')
   run('verify')
   const state = JSON.parse(fs.readFileSync(file(other), 'utf8'))
-  assert.equal(state.assets.skills.length, 35)
+  assert.deepEqual(state.assets.skills, receipt.assets.skills)
   assert.deepEqual(state.assets.commands, ['lw-evolution', 'lw-experience'])
   assert.deepEqual(state.files, receipt.files)
   const skill = path.join(other, '.airules/lite-workflow/skills/local-guide/SKILL.md')
@@ -146,6 +146,9 @@ async function main() {
     for (const actor of receipt.assets.agents) {
       assert.equal(read(path.join(project, '.codex/agents', `${actor}.toml`)), plan.outputs.get(`agents/${actor}.toml`))
       const expected = toml(read(path.join(project, '.codex/agents', `${actor}.toml`))).developer_instructions.trim()
+      const header = parse(read(path.join(project, '.claude/agents', `${actor}.md`)).split('---\n')[1])
+      const reviewer = ['lw-pm-review', 'lw-code-reviewer'].includes(actor)
+      assert.equal(header.tools, reviewer ? 'Read, Glob, Grep' : undefined, actor)
       for (const host of ['.agents', '.claude']) {
         const base = path.join(project, host, 'skills')
         const tool = path.join(base, 'lite-workflow/scripts/role.py')

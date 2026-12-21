@@ -17,7 +17,7 @@ import unittest
 from unittest import mock
 
 import run_compat_matrix as matrix
-from suite_workers import ProjectSuite
+from suite_workers import ProjectSuite, cases, partition
 
 
 class GitLauncherTest(unittest.TestCase):
@@ -210,7 +210,42 @@ class WorkerProbe(unittest.TestCase):
         self.skipTest("fixture skip")
 
 
+class FixtureErrorProbe(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        raise RuntimeError("test browser unavailable")
+
+    def probe(self):
+        self.fail("the broken fixture must not run this case")
+
+
 class ProjectSuiteTest(unittest.TestCase):
+    def test_fixture_failures_preserve_the_cause_when_no_case_started(self):
+        with self.assertRaisesRegex(RuntimeError, "test browser unavailable"):
+            unittest.TextTestRunner(stream=StringIO(), verbosity=2).run(
+                ProjectSuite([FixtureErrorProbe("probe")], 1))
+
+    def test_partitions_preserve_each_original_id_and_reject_substitutions(self):
+        for filename in matrix.PARTITIONED_SUITES:
+            name = filename[:-3]
+            declared = matrix.declared_cases(name)
+            seen = []
+            for index in (0, 1):
+                suite = partition(str(matrix.ORIGINAL), filename, index)
+                self.assertTrue(any(isinstance(child, ProjectSuite) for child in suite))
+                ids = [case.id() for case in cases(suite)]
+                seen.extend(ids)
+                label = f"{name}_part{index + 1}"
+                counts = matrix.counts_from_log(
+                    "".join(f"{key.split('.')[-1]} ({key}) ... ok\n" for key in ids)
+                    + f"Ran {len(ids)} tests in 1s\n\nOK\n", "unittest")
+                self.assertFalse(matrix.quality_problems(counts, "unittest", len(ids), suite=label))
+                counts["passed_ids"][0] = ids[-1]
+                self.assertTrue(matrix.quality_problems(counts, "unittest", len(ids), suite=label))
+            self.assertCountEqual(seen, declared)
+        with self.assertRaises(ValueError):
+            partition(str(matrix.ORIGINAL), "test_atlas.py", 2)
+
     def test_workers_retain_errors_failures_skips_and_original_case_ids(self):
         cases = [WorkerProbe(name) for name in ("success", "failure", "error", "skipped")]
         log = StringIO()
@@ -323,7 +358,8 @@ class ApplicabilityTest(unittest.TestCase):
                 counts, problems = self.evaluate(log, platform=platform, suite=suite)
                 self.assertEqual(not problems, valid)
                 if valid:
-                    self.assertEqual(counts["passed"], 28 if reason else 29)
+                    total = dict(matrix.PYTHON_SUITES)["test_evidence.py"]
+                    self.assertEqual(counts["passed"], total - int(bool(reason)))
                     self.assertNotIn("pending_verification", counts)
 
     def test_wrong_platform_or_reason_or_unrelated_skip_cannot_be_exempted(self):
@@ -455,32 +491,44 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
     def test_full_profile_minima_cover_the_declared_methods_and_all_vitest_files(self):
         self.runner.args.python_only = False
         self.runner.node = "node"
-        with mock.patch.object(self.runner, "stage") as stage:
+        with mock.patch.object(matrix, "os", SimpleNamespace(name="posix")), \
+                mock.patch.object(self.runner, "stage") as stage:
             self.runner.run_profile()
         calls = {call.args[0]: call for call in stage.call_args_list}
         self.assertEqual(len(matrix.PYTHON_SUITES), 16)
         counts = dict(matrix.PYTHON_SUITES)
-        self.assertEqual(counts["test_lifecycle.py"] + counts["test_archive.py"], 121)
-        self.assertEqual(len(calls), len(matrix.PYTHON_SUITES) + 6)
-        vitest = calls.pop("existing_vitest")
-        self.assertEqual(vitest.args[2], 180)
+        self.assertEqual(counts["test_lifecycle.py"] + counts["test_archive.py"], 170)
+        self.assertEqual(len(calls), stage.call_count)
+        vitest = [calls.pop(name) for name in (
+            "existing_vitest", "atlas_vitest", "lifecycle_vitest", "workflow_vitest", "assets_vitest",
+        )]
+        self.assertEqual([c.kwargs["minimum"] for c in vitest], [320, 2, 2, 6, 17])
         files = [p.name for p in matrix.ORIGINAL.glob("*.test.*") if p.is_file()]
-        self.assertCountEqual(matrix.VITEST_FILES, files)
-        self.assertEqual(vitest.kwargs, {"kind": "vitest", "minimum": 342, "minimum_files": len(files)})
-        self.assertEqual([Path(name).name for name in vitest.args[1][-len(files):]], matrix.VITEST_FILES)
-        declared_total = 0
+        selected = [Path(arg).name for c in vitest for arg in c.args[1] if ".test." in Path(arg).name]
+        self.assertCountEqual(selected, files)
+        # The native-install job explicitly lists role tests instead of discovering them.
+        ci = (matrix.REPO / ".github/workflows/ci.yml").read_text(encoding="utf8")
+        for path in files:
+            if path.startswith("role"):
+                self.assertIn(f"bundles/lite-workflow/__test__/{path}", ci)
+        minima = {}
         for name, call in calls.items():
+            self.assertEqual(call.args[1][0], self.runner.python)
+            original = re.sub(r"_part[12]$", "", name)
+            minima[original] = minima.get(original, 0) + call.kwargs["minimum"]
+        self.assertEqual(len(minima), len(matrix.PYTHON_SUITES) + 5)
+        declared_total = 0
+        for name, minimum in minima.items():
             with self.subTest(suite=name):
-                self.assertEqual(call.args[1][0], self.runner.python)
-                directory = matrix.ORIGINAL if name + ".py" in dict(matrix.PYTHON_SUITES) else matrix.HERE
+                directory = matrix.ORIGINAL if name + ".py" in counts else matrix.HERE
                 source = ast.parse((directory / (name + ".py")).read_bytes())
                 declared = sum(1 for node in ast.walk(source)
                                if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"))
                 declared_total += declared
-                self.assertEqual(call.kwargs["minimum"], declared)
-        self.assertEqual(declared_total, 763)
+                self.assertEqual(minimum, declared)
+        self.assertEqual(declared_total, 851)
 
-    def test_windows_groups_partition_every_file_and_keep_every_deadline(self):
+    def test_groups_partition_every_file_and_keep_every_deadline(self):
         self.runner.args.python_only = False
         self.runner.node = "node"
 
@@ -488,19 +536,20 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
             self.runner.args.group = group
             with mock.patch.object(self.runner, "stage") as stage:
                 self.runner.run_profile()
-            vitest, *python = stage.call_args_list
-            self.assertEqual(vitest.args[0], "existing_vitest")
-            self.assertEqual(vitest.args[2], 180)
-            files = [Path(arg).name for arg in vitest.args[1] if ".test." in Path(arg).name]
-            self.assertEqual(len(files), vitest.kwargs["minimum_files"])
-            return files, vitest.kwargs["minimum"], python
+            files = []
+            for call in stage.call_args_list:
+                if call.kwargs["kind"] == "vitest":
+                    self.assertEqual(call.args[2], 180)
+                    batch = [Path(p).name for p in call.args[1] if ".test." in Path(p).name]
+                    self.assertEqual(len(batch), call.kwargs["minimum_files"])
+                    files.extend(batch)
+            return files, stage.call_args_list
 
-        files, minimum, direct = commands("full")
-        a, left, first = commands("reader")
-        b, right, second = commands("workflow")
+        files, direct = commands("full")
+        a, first = commands("reader")
+        b, second = commands("workflow")
         self.assertFalse(set(a).intersection(b))
         self.assertCountEqual(a + b, files)
-        self.assertEqual(left + right, minimum)
         self.assertCountEqual(first + second, direct)
         # The typed wrappers must name each direct suite exactly once.
         for paths, suites in ((a, matrix.READER_SUITES), (b, matrix.WORKFLOW_SUITES)):
@@ -515,7 +564,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
         with mock.patch.object(self.runner, "stage") as stage:
             self.runner.run_profile()
         self.assertEqual([(c.args[0], c.kwargs["minimum"], c.args[2]) for c in stage.call_args_list],
-                         [("test_reader_compat", 8, 60), ("browser_compat", 7, 90), ("browser_atlas", 33, 90)])
+                         [("test_reader_compat", 8, 60), ("browser_compat", 7, 90), ("browser_atlas", 42, 90)])
 
     def test_existing_suite_deadlines_match_each_platform_wrapper(self):
         for os_name, reader_timeout in (("nt", 90), ("posix", 60)):
@@ -524,9 +573,18 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
                     mock.patch.object(self.runner, "stage") as stage:
                 self.runner.run_profile()
                 calls = {call.args[0]: call for call in stage.call_args_list}
-                self.assertEqual(len(stage.call_args_list), len(matrix.PYTHON_SUITES) + 3)
+                extra = len(matrix.PARTITIONED_SUITES)
+                self.assertEqual(len(stage.call_args_list), len(matrix.PYTHON_SUITES) + 3 + extra)
                 for name, minimum in matrix.PYTHON_SUITES:
                     with self.subTest(suite=name):
+                        if name in matrix.PARTITIONED_SUITES:
+                            parts = [calls[f"{name[:-3]}_part{i + 1}"] for i in (0, 1)]
+                            self.assertEqual(sum(c.kwargs["minimum"] for c in parts), minimum)
+                            for index, part in enumerate(parts):
+                                self.assertEqual(part.args[1], [self.runner.python, "-B",
+                                                 matrix.ORIGINAL / "suite_workers.py", name, str(index)])
+                                self.assertEqual(part.args[2], 60)
+                            continue
                         call = calls[name.removesuffix(".py")]
                         self.assertEqual(call.args[2], reader_timeout if name == "test_reader.py" else 60)
                         self.assertEqual(call.kwargs, {
@@ -536,7 +594,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
                     self.runner.python, "-B", "-c", matrix.READER_DIAGNOSTIC_RUNNER,
                     matrix.ORIGINAL, "test_reader.py",
                 ])
-                for name, minimum in (("test_compat_runner", 25),
+                for name, minimum in (("test_compat_runner", 27),
                                       ("test_reader_compat", 8), ("test_core_without_node", 9)):
                     self.assertEqual(calls[name].args[2], 60)
                     self.assertEqual(calls[name].kwargs, {
@@ -567,4 +625,5 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    # Spawn workers must import the probe by its stable module name.
+    unittest.main(module="test_compat_runner")

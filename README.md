@@ -6,7 +6,7 @@ AIRules 为 AI 宿主分发带版本的能力套装。一个 bundle 按需组合
 
 ## 项目安装
 
-七个套装都支持 **Codex** 和 **Claude Code**。使用独立分发包时，项目只需 Node.js。请从可信发布方取得完整目录。文件摘要能发现损坏，不能证明发布者身份。以首次安装 LW 为例，在已有项目的根目录运行以下命令。
+七个套装都能独立构建、安装、更新和卸载，支持 **Codex** 和 **Claude Code**。使用独立分发包时，项目只需 Node.js。请从可信发布方取得完整目录。每个分发包的 `README.md` 都包含安装、升级和卸载命令。文件摘要能发现损坏，不能证明发布者身份。以首次安装 LW 为例，在已有项目的根目录运行以下命令。
 
 ```bash
 mkdir -p .agents
@@ -43,7 +43,7 @@ node .agents/lite-workflow/install.mjs
 
 ### 安装
 
-LW 0.24.0 为试用版。
+LW 0.25.0 为试用版。
 
 ```bash
 mkdir -p .agents
@@ -52,13 +52,13 @@ node .agents/lite-workflow/install.mjs
 node .agents/lite-workflow/install.mjs verify
 ```
 
-LW 默认提供 6 个核心技能、9 个 Agent 和 2 个手动命令，另有 2 个可选扩展技能。用 [compose-agents](capabilities/agent-orchestration/skills/compose-agents/SKILL.md) 给当前项目扩展专业技能。同一份 `SKILL.md` 的 YAML 头决定哪些岗位在什么场景使用，正文保存方法。安装后可[在项目内离线更新](bundles/lite-workflow/authoring/README.md#给已安装的项目扩展能力)。Claude Code 提供项目技能、角色、手动命令与只读核对。正式接入、人工审批和独立审核凭据仍须由 Codex 桌面会话核实。
+LW 默认提供 37 个技能、9 个 Agent 和 2 个手动命令。加 `--extensions` 可选装 `code-review` 和 `test-design`。已装 Matt 时请使用默认 LW，两套的 `code-review` 内容不同。用 [compose-agents](capabilities/agent-orchestration/skills/compose-agents/SKILL.md) 给当前项目扩展专业技能。同一份 `SKILL.md` 的 YAML 头决定哪些岗位在什么场景使用，正文保存方法。安装后可[在项目内离线更新](bundles/lite-workflow/authoring/README.md#给已安装的项目扩展能力)。Claude Code 提供项目技能、角色、手动命令与只读核对。正式接入、人工审批和独立审核凭据仍须由 Codex 桌面会话核实。
 
 ### 功能
 
 地图展示项目、需求、功能、实现和任务五个视角。点进一条需求，可以分开看状态机、前后端逻辑闭环和各端的实测记录。两项审核中有一项未通过，就暂停相关开发。
 
-研发时可按需读取已安装且核验通过的官方 Ponytail，保留用户的禁用选择。LW 不安装或升级插件。前端、后端和界面检查按需调用。只有明确接入时才核对工作根和项目配置。用 `lw-experience` 显式提炼选定任务的经验。
+LW 随包提供四份官方 Ponytail 技能文本。Codex 研发任务优先复用核验通过的已有插件，未安装插件时按需读取包内文本。尊重关闭选择，不代装或升级插件。前端、后端和界面检查按需调用。只有明确接入时才核对工作根和项目配置。用 `lw-experience` 显式提炼选定任务的经验。
 
 ### 用法
 
@@ -68,7 +68,7 @@ LW 默认提供 6 个核心技能、9 个 Agent 和 2 个手动命令，另有 2
 
 ## `general`
 
-适合需要跨会话记忆、skill 编写和文档整理的用户，也是开发套装共享的基础套装。
+适合需要跨会话记忆、编写技能和整理文档的用户。其他套装可以直接选用同一组公共能力，无须先装 general。
 
 ### 安装
 
@@ -92,7 +92,7 @@ node .agents/general/airules-install.mjs verify
 
 Hindsight MCP 默认连接 `http://localhost:8888/mcp/`。官方控制台默认位于 `http://localhost:9999`，可查看记忆事实、来源文档和实体关系图。已有 API 可单独启动控制台；首次部署可使用随 skill 分发的 Docker Compose，模型配置和数据分别保存在用户配置目录与持久化卷中。步骤见 [记忆可视化](capabilities/common/skills/hindsight-memory/references/visualization.md)。
 
-开发模板 `development` 通过 `extends_roles: [general]` 继承这些通用能力；`moluoxixi`、`trellis` 和 `matt` 再统一继承 `development`。安装开发套装时会一并安装。声明与规则见 [General](bundles/general/README.md) 和 [套装继承](capabilities/README.md#套装继承)。
+`development`、`moluoxixi`、`trellis` 和 `matt` 都在本套装清单中选择 `common`。每套都能独立构建和安装，直接复用[同一份公共能力](capabilities/README.md#套装组合)。
 
 ### 用法
 
@@ -109,7 +109,7 @@ Hindsight MCP 默认连接 `http://localhost:8888/mcp/`。官方控制台默认�
 
 ## `development`
 
-开发通用模板，在 `general` 的记忆和文档能力之上集中提供 `coding`、`productivity` 和 `frontend`。`matt`、`moluoxixi`、`trellis` 都使用 `extends_roles: [development]`，获得相同的基础 skills 和 MCP。`engineering` 由 `matt` 单独选择；Moluoxixi 和 Trellis 使用各自的工程工作流。
+`development` 提供 `common`、`coding`、`productivity` 和 `frontend`。`matt`、`moluoxixi`、`trellis` 各自声明这四组能力。`matt` 另选 `engineering`，Moluoxixi 和 Trellis 使用各自的工程工作流。
 
 ### 安装
 
@@ -123,14 +123,14 @@ node .agents/development/airules-install.mjs verify
 ### 功能
 
 ```text
-general
-└── development
-    ├── matt
-    ├── moluoxixi
-    └── trellis
+general       → common
+development   → common + coding + productivity + frontend
+matt          → common + coding + productivity + frontend + engineering
+moluoxixi     → common + coding + productivity + frontend
+trellis       → common + coding + productivity + frontend
 ```
 
-模板可独立安装，无需项目初始化。具体套装保留自身的 CLI、工作流和初始化入口；新增共享开发能力只需更新模板。完整能力与继承规则见 [Development](bundles/development/README.md)。
+这个套装无需项目初始化。具体能力与复用方式见 [Development](bundles/development/README.md)。
 
 ### 用法
 
@@ -139,11 +139,11 @@ general
 请使用 frontend-design 设计这个界面，并用 Playwright 检查效果。
 ```
 
-新增开发套装时，在其 `role.yaml` 中使用 `schema_version: 2`，声明 `extends_roles: [development]` 和 `provides.capabilities: []`；附加共享能力可在自身声明中追加。v2 支持多个父套装，重复祖先和能力自动去重，配置冲突时直接报错。
+新增套装时，在 `role.yaml` 中使用 `schema_version: 2` 和 `extends_roles: []`。用 `provides.capabilities` 明确列出所需能力。构建时只需保留选中套装、本仓库公共工具及相应的公共能力目录。
 
 ## `moluoxixi`
 
-适合希望获得完整 AI 开发流程，同时需要 Moluoxixi 原生 CLI、项目知识库、多领域 skills 和可控多 agent 调度的用户。继承 `development` 的全部共享开发能力，再提供自己的项目工作流。
+适合希望获得完整 AI 开发流程，同时需要 Moluoxixi 原生 CLI、项目知识库、多领域 skills 和可控多 agent 调度的用户。套装自带共享开发能力和自己的项目工作流。
 
 ### 安装
 
@@ -164,7 +164,7 @@ node .agents/moluoxixi/airules-install.mjs verify
 | 层级 | 资产 | 作用 |
 | --- | --- | --- |
 | 项目套装资产 | Moluoxixi core、`moluoxixi`/`ml` CLI、`init-project` | 提供原生项目初始化、更新、任务、memory、workflow 和 channel 命令 |
-| 公共 capability | 从 `development` 继承共享工具能力 | 组合通用 skills、效率 skills、前端 skills 和 MCP servers |
+| 公共 capability | 直接选择共享工具能力 | 组合通用 skills、效率 skills、前端 skills 和 MCP servers |
 | 原生项目资产 | `.moluoxixi/workflow.md`、`tasks/`、`spec/`、`scripts/`、`agents/`、宿主配置 | 保存工作流状态、任务工件、项目规范和 agent 定义 |
 | AIRules 项目扩展 | `.moluoxixi/knowledge/`、知识 runtime、宿主 knowledge hook、`moluoxixi-knowledge` | 检测 source 变化，维护可追踪的项目知识库 |
 
@@ -279,7 +279,7 @@ node .agents/matt/airules-install.mjs verify
 
 #### 安装后的资产
 
-`matt` 继承 `development` 的基础开发能力，再单独选择 `engineering`，使用 Matt skills 组织工程工作，无需项目初始化。共享 skills 以及 Hindsight、CodeGraph、Context7、Sequential Thinking 和 Playwright MCP 随套装安装。工程和效率 skills 固定上游版本；Hindsight 项目 bank 与其它套装共用，控制台部署见 [记忆可视化](capabilities/common/skills/hindsight-memory/references/visualization.md)。
+`matt` 直接选择四组共享开发能力和 `engineering`，使用 Matt skills 组织工程工作，无需项目初始化。共享 skills 以及 Hindsight、CodeGraph、Context7、Sequential Thinking 和 Playwright MCP 随套装安装。工程和效率 skills 固定上游版本；Hindsight 项目 bank 与其它套装共用，控制台部署见 [记忆可视化](capabilities/common/skills/hindsight-memory/references/visualization.md)。
 
 #### Skills
 
@@ -337,7 +337,7 @@ node .agents/matt/airules-install.mjs verify
 
 ## `trellis`
 
-适合希望使用原生 [Trellis](https://github.com/mindfold-ai/Trellis) 的任务与规范驱动工作流，同时获得 AIRules 共享 skills、MCP、知识库和多 agent 调度的用户。继承 `development` 的全部共享开发能力，再提供自己的项目工作流。
+适合希望使用原生 [Trellis](https://github.com/mindfold-ai/Trellis) 的任务与规范驱动工作流，同时获得 AIRules 共享 skills、MCP、知识库和多 agent 调度的用户。套装自带共享开发能力和自己的项目工作流。
 
 ### 安装
 
@@ -369,7 +369,7 @@ node .trellis/scripts/airules-dashboard.mjs
 | 层级 | 资产 | 作用 |
 | --- | --- | --- |
 | 项目套装资产 | Trellis CLI、`init-project` | 提供原生 `init/update/upgrade/uninstall/mem/workflow/platforms/channel` 命令 |
-| 公共 capability | 从 `development` 继承共享工具能力 | 与其它开发套装相同的基础 skills 和 MCP servers |
+| 公共 capability | 直接选择共享工具能力 | 与其它开发套装相同的基础 skills 和 MCP servers |
 | 原生项目资产 | `.trellis/workflow.md`、`tasks/`、`spec/`、`scripts/`、`agents/`、宿主配置 | 保存 Plan/Execute/Finish 状态、任务工件、规范和 agent 定义 |
 | AIRules 项目扩展 | `.trellis/knowledge/`、知识 runtime、宿主 hook、`trellis-knowledge` | 自动发现 source 变化并维护双向可追踪知识关系 |
 
@@ -470,7 +470,7 @@ node .agents/memory-superpowers/airules-install.mjs verify
 
 ## 公共分发机制
 
-共享技能、命令和 MCP 清单位于 [capabilities](capabilities/README.md)。每个套装在 `bundles/<role>/role.yaml` 中选择公共能力并声明自己的入口。继承只组合能力，安装范围由选中的套装决定。
+共享技能、命令和 MCP 清单位于 [capabilities](capabilities/README.md)。每个套装在 `bundles/<role>/role.yaml` 中选择公共能力并声明自己的入口。七个内置套装都不需要读取其他套装的清单。
 
 请从干净的源码副本构建。打包时按名称排除 `.env`、`.env.*`、`.npmrc`、`*.local`、`.sync` 和常见缓存，保留 `.env.example`、`.env.sample` 和 `.env.template`。打包器不扫描文件内容，分发前请检查模板和其他保留文件。
 
@@ -481,11 +481,13 @@ pnpm pack:project lite-workflow
 pnpm pack:project --out-dir /path/to/dist
 ```
 
-`lite-workflow` 产物还会保留 `software-engineering`、`commands` 和 `scripts` 源目录。它的项目内安装器保留为根目录的 `install.mjs`，通用项目分发安装器使用 `airules-install.mjs`。
+每个分发目录都含 `install.mjs` 和兼容名称 `airules-install.mjs`。两个入口逐字节相同，使用包内运行库和固定输入。源码目录没有收齐外部能力，请复制打包后的整个目录。安装和升级共用项目锁，每个套装在 `.airules/<role>.json` 单独记录分发摘要和受管资产。换包后先运行安装命令，再校验。
+
+同一项目可以安装多个套装。内容相同的共享资产在最后一个使用者卸载后才移除。同路径内容不一致时保留现场，例如 Trellis 与 Moluoxixi 的 `init-project`，请为不同初始化流程选择不同项目。已启用知识扩展时，先按所装 `init-project` 的说明卸载扩展，再卸载套装。
 
 ### 兼容原有远程 CLI
 
-使用原有远程渠道时，选用与远程套装配套、支持 `--project` 和必需脚本的安装器。CLI 安装默认选择两端，建议明确指定宿主。
+使用原有远程渠道时，选用与远程套装配套、支持 `--project` 和必需脚本的安装器。CLI 安装默认选择两端，建议明确指定宿主。LW 0.25.0 还需要支持 `read_only_agents` 的安装器。旧 CLI 无法识别时，可使用本版的独立分发包。
 
 ```bash
 npm install --global moluoxixi-ai-rules

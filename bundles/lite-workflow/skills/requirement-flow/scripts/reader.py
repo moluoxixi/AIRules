@@ -532,7 +532,13 @@ def handbook_probe(root, name, handbooks, known_tasks):
                 try:
                     project_tools('project.py')['validate'](model)
                     pages = project_tools('project_view.py')['published_pages'](model)
-                    matched = any(probe.get('page_lf_sha256') == page_digest(page) for page in pages)
+                    matched = False
+                    for index, page in enumerate(pages):
+                        if probe.get('page_lf_sha256') == page_digest(page):
+                            matched = True
+                            probe['current_projection'] = index == 0
+                            probe['old_limit'] = index > 0 and '任务修复已用 ' in page
+                            break
                 except (ValueError, RecursionError) as error:
                     probe['model_error'] = ('项目全景记录无效：' + model_path + ' · ' + str(error), 422)
                     return probe
@@ -671,6 +677,7 @@ class ReaderProject:
                 'sha256': probe['sha256'], 'model_path': model_path,
                 'model_sha256': probe['model_sha256'], 'revision': work.get('revision'),
                 'format': probe.get('format', 'panorama/1' if 'model' in probe else None),
+                **({'old_limit': True} if probe.get('old_limit') else {}),
                 'sync': sync, 'sync_note': SYNC_NOTES[sync],
                 'synchronized': sync in ('rendered', 'embedded'), 'backlinks': []}
 
@@ -733,7 +740,8 @@ class ReaderProject:
                 task_pages[page_path] = page
                 model = handbooks[page_path].get('model')
                 if model and page.get('synchronized'):
-                    citations = (project_tools('project_view.py')['citations'](model) if page['format'] in PROJECT_FORMATS
+                    citations = (project_tools('project_view.py')['citations'](
+                        model, progress=probe.get('current_projection', False)) if page['format'] in PROJECT_FORMATS
                                  else card_citations(model['work']))
                     pending_references.append((page, citations))
                 with self.metadata_lock:

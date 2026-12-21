@@ -209,6 +209,36 @@ it('rolls back an interrupted install, update and uninstall, preserving existing
   expect(fs.readdirSync(project)).toEqual(['.codex'])
 })
 
+it('retains only verified agent digests across same-version replacements', async (ctx) => {
+  const { options, receipt, source, role } = fixture(ctx)
+  const relative = '.codex/agents/writer.toml'
+  const read = () => JSON.parse(fs.readFileSync(receipt, 'utf8'))
+  await syncToHosts(options)
+  const old = read().files[relative]
+  expect(read().retiredAgents).toBeUndefined()
+  const since = Date.now()
+  for (const name of ['second', 'third']) {
+    const prior = read().files[relative]
+    write(path.join(source, 'agents/writer.toml'), `name = "writer"\ndescription = "${name}"\n`)
+    await syncToHosts(options)
+    await verifyHosts(options)
+    const history = read().retiredAgents[relative]
+    expect(history[prior]).toBeGreaterThanOrEqual(since)
+    expect(history[prior]).toBeLessThanOrEqual(Date.now())
+    expect(history[old]).toBeGreaterThanOrEqual(since)
+  }
+  const journal = read()
+  expect(Object.keys(journal.retiredAgents[relative])).toHaveLength(2)
+  await syncToHosts(options)
+  expect(read()).toEqual(journal)
+  fs.appendFileSync(role, '# local change')
+  await expect(syncToHosts(options)).rejects.toThrow()
+  expect(read()).toEqual(journal)
+  journal.retiredAgents['../outside'] = journal.retiredAgents[relative]
+  write(receipt, JSON.stringify(journal))
+  await expect(verifyHosts(options)).rejects.toThrow(/agent history/u)
+})
+
 it('rejects a different upstream scope or version and verifies upgrades offline', async (ctx) => {
   const { options, contract, publish, source, project, bootstrap, download } = fixture(ctx)
   const upstream = path.join(source, 'role.yaml')
