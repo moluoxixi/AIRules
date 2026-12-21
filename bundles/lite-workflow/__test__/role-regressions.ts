@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { expect } from 'vitest'
+import { expect, it } from 'vitest'
 
 const tests = fileURLToPath(new URL('.', import.meta.url))
 const repo = path.resolve(tests, '../../..')
@@ -114,7 +114,12 @@ class _RFReaderTimedResult(unittest.TextTestResult):
 
 _rf_watchdog = _RFStackWatchdog(30, repeat=True).start()
 try:
-    suite = unittest.defaultTestLoader.discover(sys.argv[1], pattern=sys.argv[2])
+    if len(sys.argv) == 4:
+        sys.path.insert(0, sys.argv[1])
+        from suite_workers import partition
+        suite = partition(sys.argv[1], sys.argv[2], int(sys.argv[3]))
+    else:
+        suite = unittest.defaultTestLoader.discover(sys.argv[1], pattern=sys.argv[2])
     runner = unittest.TextTestRunner(verbosity=2, resultclass=_RFReaderTimedResult if sys.argv[2] == "test_reader.py" else None)
     result = runner.run(suite)
 finally:
@@ -149,7 +154,21 @@ const runPython = promisify(execFile)
 export const regressionName = 'runs the role regressions in %s'
 export const regressionTimeout = process.platform === 'win32' ? 95_000 : 65_000
 
-export async function runRegression(name: string) {
+// Windows workers spend most of these two suites in durable project writes.
+// Keep the same cases and individual process deadlines as the direct runner.
+export function registerProjectRegression(name: 'test_atlas.py' | 'test_lifecycle.py') {
+  const parts = process.platform === 'win32' ? [0, 1] : [undefined]
+  for (const part of parts) {
+    const suffix = part === undefined ? '' : ` (part ${part + 1}/2)`
+    it.sequential(regressionName.replace('%s', name) + suffix, () => executeRegression(name, part), regressionTimeout)
+  }
+}
+
+export function runRegression(name: string) {
+  return executeRegression(name)
+}
+
+async function executeRegression(name: string, part?: number) {
   expect(existsSync(path.join(tests, name))).toBe(true)
   const py = python()
   // The 651-task reader fixture's Windows temporary-tree cleanup can exceed
@@ -157,7 +176,10 @@ export async function runRegression(name: string) {
   // 30-second stack watchdog rather than weakening or skipping its assertions.
   const timeout = process.platform === 'win32' && name === 'test_reader.py' ? 90_000 : 60_000
   try {
-    const { stdout: output } = await runPython(py.command, [...py.prefix, '-c', regressionRunner, tests, name], {
+    const args = [...py.prefix, '-c', regressionRunner, tests, name]
+    if (part !== undefined)
+      args.push(String(part))
+    const { stdout: output } = await runPython(py.command, args, {
       cwd: repo,
       env: { ...process.env, PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1' },
       encoding: 'utf8',

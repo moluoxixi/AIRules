@@ -17,7 +17,7 @@ import unittest
 from unittest import mock
 
 import run_compat_matrix as matrix
-from suite_workers import ProjectSuite
+from suite_workers import ProjectSuite, cases, partition
 
 
 class GitLauncherTest(unittest.TestCase):
@@ -211,6 +211,27 @@ class WorkerProbe(unittest.TestCase):
 
 
 class ProjectSuiteTest(unittest.TestCase):
+    def test_windows_partitions_preserve_each_original_id_and_reject_substitutions(self):
+        for filename in matrix.WINDOWS_PARTITIONS:
+            name = filename[:-3]
+            declared = matrix.declared_cases(name)
+            seen = []
+            for index in (0, 1):
+                suite = partition(str(matrix.ORIGINAL), filename, index)
+                self.assertTrue(any(isinstance(child, ProjectSuite) for child in suite))
+                ids = [case.id() for case in cases(suite)]
+                seen.extend(ids)
+                label = f"{name}_part{index + 1}"
+                counts = matrix.counts_from_log(
+                    "".join(f"{key.split('.')[-1]} ({key}) ... ok\n" for key in ids)
+                    + f"Ran {len(ids)} tests in 1s\n\nOK\n", "unittest")
+                self.assertFalse(matrix.quality_problems(counts, "unittest", len(ids), suite=label))
+                counts["passed_ids"][0] = ids[-1]
+                self.assertTrue(matrix.quality_problems(counts, "unittest", len(ids), suite=label))
+            self.assertCountEqual(seen, declared)
+        with self.assertRaises(ValueError):
+            partition(str(matrix.ORIGINAL), "test_atlas.py", 2)
+
     def test_workers_retain_errors_failures_skips_and_original_case_ids(self):
         cases = [WorkerProbe(name) for name in ("success", "failure", "error", "skipped")]
         log = StringIO()
@@ -456,7 +477,8 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
     def test_full_profile_minima_cover_the_declared_methods_and_all_vitest_files(self):
         self.runner.args.python_only = False
         self.runner.node = "node"
-        with mock.patch.object(self.runner, "stage") as stage:
+        with mock.patch.object(matrix, "os", SimpleNamespace(name="posix")), \
+                mock.patch.object(self.runner, "stage") as stage:
             self.runner.run_profile()
         calls = {call.args[0]: call for call in stage.call_args_list}
         self.assertEqual(len(matrix.PYTHON_SUITES), 16)
@@ -479,15 +501,16 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
                                if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"))
                 declared_total += declared
                 self.assertEqual(call.kwargs["minimum"], declared)
-        self.assertEqual(declared_total, 849)
+        self.assertEqual(declared_total, 850)
 
-    def test_windows_groups_partition_every_file_and_keep_every_deadline(self):
+    def test_groups_partition_every_file_and_keep_every_deadline(self):
         self.runner.args.python_only = False
         self.runner.node = "node"
 
         def commands(group):
             self.runner.args.group = group
-            with mock.patch.object(self.runner, "stage") as stage:
+            with mock.patch.object(matrix, "os", SimpleNamespace(name="posix")), \
+                    mock.patch.object(self.runner, "stage") as stage:
                 self.runner.run_profile()
             vitest, *python = stage.call_args_list
             self.assertEqual(vitest.args[0], "existing_vitest")
@@ -510,6 +533,23 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
                                                  (matrix.ORIGINAL / path).read_text(encoding="utf8"))]
             self.assertCountEqual(registered, [name for name, _ in suites])
 
+        for group in ("reader", "workflow", "full"):
+            self.runner.args.group = group
+            with mock.patch.object(matrix, "os", SimpleNamespace(name="nt")), \
+                    mock.patch.object(self.runner, "stage") as stage:
+                self.runner.run_profile()
+            batches = [c for c in stage.call_args_list if c.kwargs["kind"] == "vitest"]
+            selected, expected, suites = matrix.GROUPS[group]
+            paths = []
+            for batch in batches:
+                self.assertEqual(batch.args[2], 180)
+                batch_paths = [Path(p).name for p in batch.args[1] if ".test." in Path(p).name]
+                self.assertEqual(len(batch_paths), batch.kwargs["minimum_files"])
+                paths.extend(batch_paths)
+            self.assertCountEqual(paths, selected)
+            extra = sum(name in matrix.WINDOWS_PARTITIONS for name, _ in suites)
+            self.assertEqual(sum(c.kwargs["minimum"] for c in batches), expected + extra)
+
     def test_offline_child_keeps_both_browser_suites_and_runtime_check(self):
         self.runner.args.python_only = False
         self.runner.args.netns_child = True
@@ -525,9 +565,18 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
                     mock.patch.object(self.runner, "stage") as stage:
                 self.runner.run_profile()
                 calls = {call.args[0]: call for call in stage.call_args_list}
-                self.assertEqual(len(stage.call_args_list), len(matrix.PYTHON_SUITES) + 3)
+                extra = len(matrix.WINDOWS_PARTITIONS) if os_name == "nt" else 0
+                self.assertEqual(len(stage.call_args_list), len(matrix.PYTHON_SUITES) + 3 + extra)
                 for name, minimum in matrix.PYTHON_SUITES:
                     with self.subTest(suite=name):
+                        if os_name == "nt" and name in matrix.WINDOWS_PARTITIONS:
+                            parts = [calls[f"{name[:-3]}_part{i + 1}"] for i in (0, 1)]
+                            self.assertEqual(sum(c.kwargs["minimum"] for c in parts), minimum)
+                            for index, part in enumerate(parts):
+                                self.assertEqual(part.args[1], [self.runner.python, "-B",
+                                                 matrix.ORIGINAL / "suite_workers.py", name, str(index)])
+                                self.assertEqual(part.args[2], 60)
+                            continue
                         call = calls[name.removesuffix(".py")]
                         self.assertEqual(call.args[2], reader_timeout if name == "test_reader.py" else 60)
                         self.assertEqual(call.kwargs, {
@@ -537,7 +586,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
                     self.runner.python, "-B", "-c", matrix.READER_DIAGNOSTIC_RUNNER,
                     matrix.ORIGINAL, "test_reader.py",
                 ])
-                for name, minimum in (("test_compat_runner", 25),
+                for name, minimum in (("test_compat_runner", 26),
                                       ("test_reader_compat", 8), ("test_core_without_node", 9)):
                     self.assertEqual(calls[name].args[2], 60)
                     self.assertEqual(calls[name].kwargs, {

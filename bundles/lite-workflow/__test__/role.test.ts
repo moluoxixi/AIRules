@@ -15,7 +15,7 @@ import { copyStagedAsset, rebuildVendorAssets } from '../../../scripts/lib/vendo
 import * as vendorSync from '../../../scripts/lib/vendor-sync.js'
 import { loadVendorManifest } from '../../../scripts/lib/vendors.js'
 import { verifyGlobalAgentSkills, verifyHost, verifyInstalledRole } from '../../../scripts/lib/verify.js'
-import { python, pythonIdentity, regressionName, regressionTimeout, runRegression } from './role-regressions.js'
+import { python, pythonIdentity, registerProjectRegression, regressionName, regressionTimeout, runRegression } from './role-regressions.js'
 import { external, stageShared } from './vendor-fixture.js'
 
 const bundle = 'lite-workflow'
@@ -435,8 +435,7 @@ it.concurrent('checks compatibility of legacy projections for the LW entry and C
 // On Windows the two readers compete for filesystem and process resources.
 it.concurrent.each(['test_codex_host.py', 'test_evidence.py', 'test_panorama.py', 'test_ponytail.py', 'test_lw_connect.py'])(regressionName, runRegression, regressionTimeout)
 it.sequential.each(['test_second_projects.py', 'test_workflow_conflicts.py'])(regressionName, runRegression, regressionTimeout)
-const readers = process.platform === 'win32' ? it.sequential : it.concurrent
-readers.each(['test_atlas.py', 'test_reader.py'])(regressionName, runRegression, regressionTimeout)
+registerProjectRegression('test_atlas.py')
 
 it('requires an explicit project for LW before touching a user home or downloading vendors', async () => {
   const sandbox = mkdtempSync(path.join(os.tmpdir(), 'lw-scope-'))
@@ -562,7 +561,9 @@ with patch("subprocess.Popen", side_effect=AssertionError("unexpected process"))
   }
 }, 60_000)
 
-it('installs all LW assets per project and binds each role to that installation', async () => {
+// Reader runs in its own Python process and does not see this install's vendor mock.
+it.concurrent.each(['test_reader.py'])(regressionName, runRegression, regressionTimeout)
+it.concurrent('installs all LW assets per project and binds each role to that installation', async () => {
   const sandbox = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'lw-project-')))
   const userHome = path.join(sandbox, 'user')
   const home = path.join(userHome, '.moluoxixi')

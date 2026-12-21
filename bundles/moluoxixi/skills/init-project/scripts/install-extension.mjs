@@ -7,7 +7,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { openBackups } from './core/extension-backups.mjs'
-import { assertProjectRoot, commitExtension, safeTarget, sha256 } from './core/extension-transaction.mjs'
+import { assertProjectRoot, commitExtension, isMainModule, safeTarget, sha256 } from './core/extension-transaction.mjs'
 import { editHook } from './core/hook-settings.mjs'
 
 const SKILL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -473,7 +473,7 @@ function parseCli(argv) {
   return options
 }
 
-if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   try {
     const options = parseCli(process.argv.slice(2))
     const python = options.uninstall ? undefined : ensurePythonCommand()

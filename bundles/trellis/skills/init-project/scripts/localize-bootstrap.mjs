@@ -4,8 +4,8 @@ import { Buffer } from 'node:buffer'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import { assertProjectRoot } from './core/extension-transaction.mjs'
+import { fileURLToPath } from 'node:url'
+import { assertProjectRoot, isMainModule } from './core/extension-transaction.mjs'
 
 const SKILL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const TASK_PATH = '.trellis/tasks/00-bootstrap-guidelines/task.json'
@@ -119,7 +119,7 @@ function parseProject(argv) {
   return argv[index + 1]
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (isMainModule(import.meta.url)) {
   try {
     process.stdout.write(`${JSON.stringify(localizeBootstrapTask({ project: parseProject(process.argv.slice(2)) }), null, 2)}\n`)
   }

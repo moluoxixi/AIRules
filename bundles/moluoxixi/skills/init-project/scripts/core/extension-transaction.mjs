@@ -3,6 +3,16 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
+import { fileURLToPath } from 'node:url'
+
+// Node resolves links in the module URL, but argv can retain a linked parent.
+export function isMainModule(url) {
+  const entry = process.argv[1]
+  if (!entry || !path.isAbsolute(entry))
+    return false
+  const file = fileURLToPath(url)
+  return entry === file || (fs.existsSync(entry) && fs.realpathSync(entry) === file)
+}
 
 export function sha256(content) {
   return createHash('sha256').update(content).digest('hex')

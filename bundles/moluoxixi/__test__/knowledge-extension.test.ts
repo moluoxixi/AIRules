@@ -674,6 +674,20 @@ function legacyHookFixture({ platform, settings }: typeof settingsPaths[number])
 }
 
 describe('extension ownership and discovery', () => {
+  it('runs both CLI entrypoints through a linked parent directory', () => {
+    const root = projectFixture()
+    const alias = path.join(root, 'linked scripts')
+    fs.symlinkSync(path.join(skillRoot, 'scripts'), alias, 'junction')
+    const run = (file: string, ...args: string[]) => {
+      const result = spawnSync(process.execPath, [path.join(alias, file), '--project', root, ...args], { cwd: root, encoding: 'utf8' })
+      expect(result.status, result.stderr).toBe(0)
+      return JSON.parse(result.stdout)
+    }
+    expect(run('install-extension.mjs', '--platform', 'codex').conflicts).toEqual([])
+    expect(fs.existsSync(path.join(root, receipt))).toBe(true)
+    expect(run('localize-bootstrap.mjs').status).toBe('absent')
+  })
+
   it.each(settingsPaths)('keeps exact $platform settings and instructions private across installs and removal', ({ platform, settings, instructions }) => {
     const root = projectFixture()
     const original = ' { "env" : {"token":"fixture-only-secret } \\"["}, "integer":9007199254740993,\r\n "hooks": {"UserPromptSubmit" : [ {"command":"existing"}  ]} }\r\n'

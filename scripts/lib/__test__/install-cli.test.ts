@@ -11,8 +11,9 @@ const airulesCli = path.join(repoRoot, 'scripts', 'cli.ts')
 const airulesWrapper = path.join(repoRoot, 'bin', 'airules.js')
 const builtCli = path.join(repoRoot, 'dist', 'scripts', 'cli.js')
 
-function runCli(args: string[]) {
-  return spawnSync(process.execPath, ['--import', 'tsx', airulesCli, ...args], {
+function runCli(args: string[], entry = airulesCli) {
+  const loader = entry === airulesCli ? ['--import', 'tsx'] : []
+  return spawnSync(process.execPath, [...loader, entry, ...args], {
     cwd: repoRoot,
     encoding: 'utf8',
   })
@@ -136,11 +137,9 @@ it('installs and verifies a pinned local role, using the built CLI wrapper when 
     writeFile(path.join(vendorRoot, 'roles', 'smoke', 'skills', 'smoke-skill', 'SKILL.md'), '---\nname: smoke-skill\ndescription: smoke\n---\n')
     writeFile(path.join(vendorRoot, 'roles', 'smoke', 'skills', 'smoke-skill', 'scripts', 'check.py'), 'print("ok")\n')
     runGit(vendorRoot, ['init'])
-    runGit(vendorRoot, ['config', 'user.email', 'ci@example.test'])
-    runGit(vendorRoot, ['config', 'user.name', 'AIRules CI'])
     runGit(vendorRoot, ['remote', 'add', 'origin', vendorSource])
     runGit(vendorRoot, ['add', '.'])
-    runGit(vendorRoot, ['commit', '-m', 'fixture'])
+    runGit(vendorRoot, ['-c', 'user.email=ci@example.test', '-c', 'user.name=AIRules CI', 'commit', '-m', 'fixture'])
     const revision = runGit(vendorRoot, ['rev-parse', 'HEAD'])
 
     writeFile(path.join(fixtureRoot, 'roles', 'smoke', 'constants', 'skills.js'), `
@@ -156,7 +155,10 @@ export const vendors = [{
     const verifyArgs = ['verify', 'smoke', '--repo-root', fixtureRoot, '--home', homeDir, '--user-home', userHome, '--host', 'codex']
     for (const skillsRoot of [path.join(homeDir, 'vendor', 'skills'), path.join(userHome, '.agents', 'skills')])
       writeFile(path.join(skillsRoot, 'other-skill', 'SKILL.md'), 'Other role\n')
-    const missing = runCli(verifyArgs)
+    // Keep the wrapper installation and every verification on the same build.
+    const built = fs.existsSync(builtCli)
+    const verify = () => runCli(verifyArgs, built ? builtCli : airulesCli)
+    const missing = verify()
     expect(missing.status).toBe(1)
     expect(missing.stderr).toContain('Missing installed asset for AIRules role "smoke"')
 
@@ -173,10 +175,7 @@ export const vendors = [{
       'codex',
       '--skip-vendors',
     ]
-    const built = fs.existsSync(builtCli)
-    const result = built
-      ? spawnSync(process.execPath, [airulesWrapper, ...installArgs], { cwd: repoRoot, encoding: 'utf8' })
-      : runCli(installArgs)
+    const result = runCli(installArgs, built ? airulesWrapper : airulesCli)
 
     expect(result.status, result.stderr).toBe(0)
     if (built)
@@ -185,18 +184,20 @@ export const vendors = [{
     expect(fs.existsSync(path.join(homeDir, 'roles', 'smoke', 'skills', 'smoke-skill', 'SKILL.md'))).toBe(true)
     expect(fs.existsSync(path.join(userHome, '.agents', 'skills', 'smoke-skill', 'SKILL.md'))).toBe(true)
     expect(fs.existsSync(path.join(userHome, '.codex', 'skills', 'smoke-skill', 'SKILL.md'))).toBe(false)
-    expect(runCli(verifyArgs).status).toBe(0)
+    expect(verify().status).toBe(0)
 
     const stagedSkill = path.join(homeDir, 'vendor', 'skills', 'smoke-skill')
     const installedScript = path.join(stagedSkill, 'scripts', 'check.py')
     fs.writeFileSync(installedScript, 'print("no")\n')
-    const modified = runCli(verifyArgs)
+    const modified = verify()
     expect(modified.status).toBe(1)
     expect(modified.stderr).toContain('Installed asset differs from AIRules role "smoke"')
     fs.unlinkSync(installedScript)
-    expect(runCli(verifyArgs).stderr).toContain(installedScript)
+    const missingScript = verify()
+    expect(missingScript.status).toBe(1)
+    expect(missingScript.stderr).toContain(installedScript)
     fs.rmSync(stagedSkill, { recursive: true })
-    const lostProjection = runCli(verifyArgs)
+    const lostProjection = verify()
     expect(lostProjection.status).toBe(1)
     expect(lostProjection.stderr).toContain(stagedSkill)
   }
