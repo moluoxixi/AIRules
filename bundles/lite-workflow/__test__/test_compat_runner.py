@@ -460,7 +460,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
         calls = {call.args[0]: call for call in stage.call_args_list}
         self.assertEqual(len(matrix.PYTHON_SUITES), 16)
         counts = dict(matrix.PYTHON_SUITES)
-        self.assertEqual(counts["test_lifecycle.py"] + counts["test_archive.py"], 120)
+        self.assertEqual(counts["test_lifecycle.py"] + counts["test_archive.py"], 121)
         self.assertEqual(len(calls), len(matrix.PYTHON_SUITES) + 6)
         vitest = calls.pop("existing_vitest")
         self.assertEqual(vitest.args[2], 180)
@@ -478,7 +478,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
                                if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"))
                 declared_total += declared
                 self.assertEqual(call.kwargs["minimum"], declared)
-        self.assertEqual(declared_total, 762)
+        self.assertEqual(declared_total, 763)
 
     def test_windows_groups_partition_every_file_and_keep_every_deadline(self):
         self.runner.args.python_only = False
