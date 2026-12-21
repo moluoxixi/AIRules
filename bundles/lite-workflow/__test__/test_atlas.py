@@ -823,6 +823,31 @@ class AtlasTest(unittest.TestCase):
         self.observation("电脑", "fail", task="T1", case="C2")
         self.verdict("存在缺口")
 
+    def test_brief_uses_current_references_without_changing_the_saved_facts(self):
+        self.clause.update(targets=["电脑"])
+        self.observation("电脑", task="T1", case="C1", round=1)
+        self.observation("电脑", task="T1", case="C1", round=2)
+        self.observation("电脑", task="T2", case="C2", version="0")
+        self.clause["evidence"].append(dict(kind="mock", target="电脑", task="T3"))
+        model = self.open()
+        clause = model.data["requirements"][0]["clauses"][0]
+        self.assertEqual(model.data["taskReferences"]["R17"]["c"], dict(ids=["T1"], pending=[]))
+        self.assertEqual(clause["tasks"], [])
+        self.assertNotIn("taskReferences", model.facts)
+        self.assertEqual(model.facts["requirements"], model.data["requirements"])
+        self.assertEqual(model.version, model._version(model.selected.sources))
+        self.assertEqual(atlas_facts.brief(model.data).count("缺少任务原件 · T1"), 1)
+        self.assertTrue(clause["evidence"][0]["historical"])
+        self.assertTrue(clause["evidence"][2]["historical"])
+        self.clause["evidence"][1].update(task="T1", case="C1", round=2)
+        self.guide["sources"].append(dict(id="evidence", files=["0.json", "2.json"]))
+        missing = self.open().data
+        clause = missing["requirements"][0]["clauses"][0]
+        self.assertEqual(missing["taskReferences"]["R17"]["c"], dict(ids=[], pending=["T1"]))
+        self.assertEqual(clause["status"], "未验证")
+        self.assertNotIn("缺少任务原件", atlas_facts.brief(missing))
+        self.assertIn("任务引用待核对 · T1", atlas_facts.brief(missing))
+
     def test_case_identity_only_in_the_original_is_required_even_when_unavailable(self):
         self.clause.update(targets=["电脑"], tasks=["T1"])
         self.observation("电脑", task="T1", case="C1")
@@ -1141,11 +1166,158 @@ class AtlasTest(unittest.TestCase):
             name = model.save()
         return name, json.loads((model.project / name).read_bytes())
 
-    def preview_map(self, binding, guide):
-        args = [sys.executable, "-B", str(SCRIPTS / "reader.py"), "--project", str(self.root),
+    def preview_map(self, binding, guide, scripts=SCRIPTS):
+        args = [sys.executable, "-B", str(scripts / "reader.py"), "--project", str(self.root),
                 "--map", "-", "--source", binding, "--preview-save"]
         return subprocess.run(args, input=json.dumps(guide).encode(), capture_output=True, check=True,
                               env={**os.environ, "PYTHONIOENCODING": "utf-8"}).stdout.decode()
+
+    def test_preview_save_requires_the_same_readable_sources_as_publication(self):
+        before = self.snapshot()
+        for binding, guide, issue in (
+            ("prd=missing.md", {}, "prd"),
+            ("prd=rules", {"sources": [{"id": "api"}]}, "api"),
+            ("prd=rules", {"sources": [{"id": "prd", "files": ["spec.md", "missing.md"]}]}, "未全部可读"),
+            ("prd=rules", {"extra": "本机/home/alice"}, "本机路径"),
+        ):
+            with self.subTest(binding=binding, guide=guide), patch("codex_host.require_decision") as grant:
+                model = atlas.Atlas(self.root, atlas.mapping([binding]), guide)
+                with self.assertRaisesRegex(ValueError, issue) as saved:
+                    model.save()
+                grant.assert_not_called()
+                with self.assertRaises(subprocess.CalledProcessError) as preview:
+                    self.preview_map(binding, guide)
+                self.assertEqual(preview.exception.returncode, 2)
+                self.assertEqual(preview.exception.stderr.decode().strip(), str(saved.exception))
+                self.assertNotIn("确认保存", preview.exception.stdout.decode())
+        self.assertEqual(before, self.snapshot())
+        model = atlas.Atlas(self.root, {"prd": "rules"}, {})
+        preview = self.preview_map("prd=rules", {})
+        self.assertIn(model.save_sentence(), preview)
+        self.assertEqual(before, self.snapshot())
+        with patch("codex_host.require_decision", return_value={"thread": "t"}) as grant:
+            model.save()
+        self.assertEqual(grant.call_args.args[1], preview.splitlines()[-1])
+
+    def test_save_preflight_rejects_blocked_destinations_and_oversize_records_before_consent(self):
+        binding = "prd=rules"
+
+        def reject(guide, reason):
+            model = atlas.Atlas(self.root, atlas.mapping([binding]), guide)
+            before = self.snapshot()
+            with self.assertRaises(subprocess.CalledProcessError) as preview:
+                self.preview_map(binding, guide)
+            self.assertEqual(preview.exception.returncode, 2)
+            self.assertNotIn("确认保存", preview.exception.stdout.decode())
+            with patch("codex_host.require_decision") as approval, self.assertRaisesRegex(ValueError, reason) as error:
+                model.save()
+            approval.assert_not_called()
+            self.assertEqual(preview.exception.stderr.decode().strip(), str(error.exception))
+            self.assertEqual(before, self.snapshot())
+
+        # The input is below the cap, but the indented record alone exceeds it.
+        guide = {"risks": ["x" * 640] * 3230}
+        self.assertLess(len(json.dumps(guide)), reader.MAX_BYTES)
+        reject(guide, "2 MiB")
+        directory = self.file(".requirements", "保留原件")
+        reject({}, "目录")
+        directory.unlink()
+        if os.name != "nt":
+            directory.symlink_to(self.root / "other", target_is_directory=True)
+            reject({}, "链接")
+            self.assertFalse((self.root / "other/atlas").exists())
+            directory.unlink()
+        model = atlas.Atlas(self.root, atlas.mapping([binding]), {})
+        path = self.file(f".requirements/atlas/{model.version}.json", "{}")
+        reject({}, "同版地图")
+        path.unlink()
+        # The destination can still change while the two host reads are underway.
+
+        def decision(*args, previous=None):
+            if previous:
+                path.write_text("{}", encoding="utf-8")
+            return {"thread": "t"}
+
+        with patch("codex_host.require_decision", side_effect=decision), self.assertRaisesRegex(ValueError, "同版地图"):
+            model.save()
+        self.assertEqual(path.read_bytes(), b"{}")
+
+    def test_save_preflight_checks_write_access_only_where_new_entries_are_needed(self):
+        model = atlas.Atlas(self.root, {"prd": "rules"}, {})
+        directory = self.root / ".requirements/atlas"
+        destination = directory / (model.version + ".json")
+        access = os.access
+
+        def deny_write(folder):
+            def allowed(path, mode):
+                return not (path == folder and mode & os.W_OK) and access(path, mode)
+            return patch.object(os, "access", side_effect=allowed)
+
+        for parent, missing in ((self.root, directory.parent), (directory.parent, directory), (directory, destination)):
+            parent.mkdir(exist_ok=True)
+            with self.subTest(parent=parent.name), patch("codex_host.require_decision") as approval:
+                # Also cover access denied by the OS despite writable mode bits.
+                with deny_write(parent):
+                    with self.assertRaisesRegex(ValueError, "写入"):
+                        model.preview_save()
+                    with self.assertRaisesRegex(ValueError, "写入"):
+                        model.save()
+                if os.name != "nt":
+                    mode = parent.stat().st_mode
+                    parent.chmod(0o555)
+                    try:
+                        with self.assertRaises(subprocess.CalledProcessError) as preview:
+                            self.preview_map("prd=rules", {})
+                        self.assertEqual(preview.exception.returncode, 2)
+                        self.assertNotIn("确认保存", preview.exception.stdout.decode())
+                        self.assertIn("写入", preview.exception.stderr.decode())
+                    finally:
+                        parent.chmod(mode)
+                approval.assert_not_called()
+                self.assertFalse(missing.exists())
+
+        # No need to create .requirements again when atlas is already writable.
+        with deny_write(directory.parent):
+            self.assertEqual(model.preview_save(), model.save_sentence())
+            name, _ = self.save_map(model)
+        before = self.snapshot()
+        mode = directory.stat().st_mode
+        if os.name != "nt":
+            directory.chmod(0o555)
+        try:
+            self.assertIn(model.save_sentence(), self.preview_map("prd=rules", {}))
+            with patch.object(atlas, "atomic", side_effect=AssertionError("same map must be reused")):
+                self.assertEqual(self.save_map(model)[0], name)
+            self.assertEqual(self.snapshot(), before)
+        finally:
+            if os.name != "nt":
+                directory.chmod(mode)
+
+    def test_claude_save_preview_hands_off_to_codex_without_a_confirmation(self):
+        scripts = self.root / ".claude/skills/requirement-flow/scripts"
+        scripts.mkdir(parents=True)
+        for source in SCRIPTS.glob("*.py"):
+            shutil.copyfile(source, scripts / source.name)
+        previous = None
+        for text in ("允许改期", "禁止改期"):
+            self.product.write_text(text, encoding="utf-8")
+            before = self.snapshot()
+            model = atlas.Atlas(self.root, {"prd": "rules/spec.md"}, {})
+            fingerprint = f"[{model.version[:16]}]"
+            self.assertNotEqual(fingerprint, previous)
+            previous = fingerprint
+            codex = self.preview_map("prd=rules/spec.md", {})
+            preview = self.preview_map("prd=rules/spec.md", {}, scripts)
+            self.assertIn(model.save_sentence(), codex)
+            self.assertIn(fingerprint, codex)
+            self.assertIn(fingerprint, preview)
+            self.assertIn("prd prd 可读", preview)
+            self.assertIn("Codex 桌面", preview)
+            self.assertIn("--preview-save", preview)
+            self.assertIn("--save-map", preview)
+            self.assertNotIn("确认保存", preview)
+            self.assertEqual(self.snapshot(), before)
+            self.assertFalse((self.root / ".requirements").exists())
 
     def test_unborn_source_requires_reselection_even_after_the_original_first_commit(self):
         server = self.root / "server"
@@ -1328,7 +1500,8 @@ class AtlasTest(unittest.TestCase):
         name, saved = self.save_map(model)
         legacy = dict(saved)
         del legacy["heads"]
-        facts = {k: v for k, v in model.data.items() if k not in ("riskLinks", "requirementProgress", "snapshot")}
+        derived = {"riskLinks", "requirementProgress", "taskReferences", "snapshot"}
+        facts = {k: v for k, v in model.data.items() if k not in derived}
         facts["sources"] = [{k: v for k, v in src.items() if k != "scope"} for src in facts["sources"]]
         legacy["version"] = atlas_sources.digest(dict(guide={}, files=model.selected.fingerprint, facts=facts))
         self.assertEqual(atlas.Atlas(self.root, bindings, legacy).version, model.version)
@@ -1428,6 +1601,119 @@ class AtlasTest(unittest.TestCase):
                 name += str(index + 1) if index else ""
                 for i, observation in enumerate(check["report"]["observations"]):
                     scope[name + ("-" + str(i) if i else "")] = observation["source"]
+
+    def test_saved_map_with_retired_repair_fields_replays_only_the_exact_old_projection(self):
+        from project import summary
+        for limit in (None, 0, 7):
+            with self.subTest(limit=limit):
+                case = self.project_case()
+                case.use_prefix(type(case).review_prefix)
+                case.stage("pre", case.defect("B1"))
+                scope = {"model": ".requirements/panorama/model.json", "product": "spec.md", "ui": "page.html",
+                         "code": "T1.py", "plan": "plan.md", "cases": "cases.md", "proof": "evidence.log"}
+                if limit is not None:
+                    model = case.model()
+                    model["tasks"][0]["limit"] = limit
+                    case.file(scope["model"], json.dumps(model))
+                if limit == 7:
+                    self.map_commit(case.root, *scope.values())
+
+                def legacy(model, task):
+                    status = summary(model, task)
+                    status["remaining"] = max(0, task.get("limit", 2) - status["used"])
+                    status["next"] = ("核对缺陷范围和修复余额" if status["remaining"]
+                                      else "修复额度已用尽，保留现场并请本人决定")
+                    return status
+
+                with patch("project.summary", legacy):
+                    old = atlas.Atlas(case.root, scope, {})
+                    name, record = self.save_map(old)
+                original = (case.root / name).read_bytes()
+                before = case.snapshot()
+                if limit == 7:
+                    self.map_commit(case.root, name)
+                current = atlas.Atlas(case.root, scope, {})
+                opened = atlas.Atlas(case.root, scope, record)
+                self.assertNotEqual(old.version, current.version)
+                self.assertEqual(opened.data, current.data)
+                self.assertNotIn("remaining", opened.data["tasks"][0]["stages"])
+                self.assertNotIn("修复额度已用尽", str(opened.data["risks"]))
+                self.assertNotEqual(opened.save_sentence(), old.save_sentence())
+                with patch("codex_host.require_decision", side_effect=ValueError("缺少同意")) as check:
+                    with self.assertRaisesRegex(ValueError, "缺少同意"):
+                        opened.save()
+                    check.assert_called_once_with(case.root, current.save_sentence())
+                self.assertEqual((case.root / name).read_bytes(), original)
+                self.assertEqual(case.snapshot(), before)
+                with self.assertRaisesRegex(ValueError, "无法核实已保存版本"):
+                    atlas.Atlas(case.root, scope, dict(record, version="1" * 64))
+                case.file(scope["product"], "资料有变")
+                with self.assertRaises(ValueError):
+                    atlas.Atlas(case.root, scope, record)
+
+    def previous_maps(self, case, scope, *, verified):
+        """Save both former projections using the former offline checks."""
+        from functools import partial
+        from lifecycle import adopted
+        from project import summary
+
+        def previous_summary(model, task):
+            result = summary(model, task, previous_release=True)
+            if counted:
+                result["remaining"] = max(0, task.get("limit", 2) - result["used"])
+            return result
+
+        material = atlas_facts.Facts.material
+
+        def product_only(facts, row, **options):
+            return material(facts, {k: v for k, v in row.items() if k != "proof"}, **options)
+
+        records = []
+        adopt = partial(adopted, previous_release=True)
+        progress = patch.object(atlas_facts.Facts, "progress_record", side_effect=ValueError("原件无法回读"))
+        with patch("project.summary", previous_summary), patch("lifecycle.adopted", adopt):
+            with patch.object(atlas_facts.Facts, "material", product_only), progress:
+                for counted in (True, False):
+                    old = atlas.Atlas(case.root, scope, {})
+                    self.assertEqual(old.data["tasks"][0]["rounds"][-1]["verified"], verified)
+                    records.append(self.save_map(old))
+        self.assertNotEqual(records[0][0], records[1][0])
+        current = atlas.Atlas(case.root, scope, {})
+        self.assertNotEqual(current.data["tasks"][0]["rounds"][-1]["verified"], verified)
+        before = case.snapshot()
+        for name, record in records:
+            original = (case.root / name).read_bytes()
+            opened = atlas.Atlas(case.root, scope, record)
+            self.assertEqual(opened.data, current.data)
+            self.assertNotEqual(opened.version, record["version"])
+            with patch("codex_host.require_decision", side_effect=ValueError("请重新确认")) as check:
+                with self.assertRaisesRegex(ValueError, "请重新确认"):
+                    opened.save()
+                check.assert_called_once_with(case.root, current.save_sentence())
+            self.assertEqual((case.root / name).read_bytes(), original)
+        self.assertEqual(case.snapshot(), before)
+        return [record for _, record in records]
+
+    def test_saved_handoff_maps_require_the_exact_originals_but_show_current_test_results(self):
+        case = self.project_case()
+        case.check_resumed_files(swap=False)
+        scope = dict(model=".requirements/panorama/model.json", product="spec.md", ui="page.html", plan="plan.md",
+                     cases="cases.md", code="T1.py", extra="extra.py", progress="progress.json")
+        self.proofs(case, scope)
+        records = self.previous_maps(case, scope, verified=False)
+        path = scope.pop("progress")
+        for changed in (False, True):
+            if changed:
+                scope["progress"] = path
+                case.file(path, (case.root / path).read_text() + " ")
+            fresh = atlas.Atlas(case.root, scope, {})
+            self.assertFalse(fresh.data["tasks"][0]["rounds"][-1]["verified"])
+            for record in records:
+                with self.assertRaisesRegex(ValueError, "无法核实已保存版本"):
+                    atlas.Atlas(case.root, scope, record)
+                files = {k: f["sha256"] for k, f in fresh.selected.files.items()}
+                with self.assertRaisesRegex(ValueError, "无法核实已保存版本"):
+                    atlas.Atlas(case.root, scope, dict(record, files=files))
 
     def test_requirement_progress_distinguishes_delivery_archive_and_a_later_draft(self):
         from test_lifecycle import DUAL
@@ -1765,14 +2051,17 @@ class AtlasTest(unittest.TestCase):
         version = atlas_sources.digest(charge)
         report = dict(after="补正后改动", rootCause="遗漏读回", files=[self.pin("client/save.ts")])
         review = dict(stage="fix", request="resume", report=report, version=version)
-        dispatch = dict(stage="fix", previous="first", state="done", round=2, executor="new",
-                        batch=charge, version=version)
+        progress = {"source": "first.json"}
+        dispatch = dict(id="resume", task="T1", stage="fix", previous="first", state="done", round=2, executor="new",
+                        batch=charge, version=version, progressSource=progress, progress=atlas_sources.digest(progress))
         prior = dict(round=1, request="first")
         batch = dict(**charge, request="first", resumedBy="resume", executor="new",
                      changes=report["after"], rootCause=report["rootCause"])
         rd = dict(round=2, priorFix=prior, reviews=[review])
-        task = dict(rounds=[dict(round=1, reviews=[]), rd], batches=[batch],
-                    dispatches=dict(first=dict(round=1, state="failed", next="resume", batch=charge), resume=dispatch))
+        first = dict(id="first", task="T1", stage="fix", round=1, state="failed", next="resume", batch=charge,
+                     version=version, executor="old", terminal={"executor": "old"}, written=progress)
+        task = dict(id="T1", rounds=[dict(round=1, reviews=[]), rd], batches=[batch],
+                    dispatches=dict(first=first, resume=dispatch))
 
         def read():
             return selected.visible_batches(task, self.root)[0]["changes"]
@@ -1784,6 +2073,58 @@ class AtlasTest(unittest.TestCase):
             with patch.dict(source, {key: invalid}):
                 self.assertEqual(read(), atlas_sources.OUTSIDE)
             self.assertEqual(read(), report["after"])
+
+    def test_recovered_launch_needs_each_recovery_record_and_last_writers_progress(self):
+        case = self.project_case()
+        case.finish_cancelled_takeovers()
+        scope = dict(model=".requirements/panorama/model.json", product="spec.md", ui="page.html", plan="plan.md",
+                     cases="cases.md", code="T1.py", original="partial.json")
+        for index in range(1, 4):
+            scope[f"retry{index}"] = f"a{index}-recovery.json"
+        self.proofs(case, scope)
+
+        def read():
+            model = atlas.Atlas(case.root, scope, {})
+            progress = model.data["repairProgress"]["T1"]
+            self.assertEqual(len(progress), 4)
+            self.assertTrue(any("未启动单 a3" in point["label"] for point in progress))
+            return model.data["tasks"][0]["rounds"][-1]["verified"]
+
+        self.assertTrue(read())
+        for key in ("original", "retry1", "retry2", "retry3"):
+            path = scope.pop(key)
+            self.assertFalse(read())
+            scope[key] = path
+        self.assertTrue(read())
+
+    def test_consecutive_repair_needs_all_selected_progress_originals_for_current_credit(self):
+        case = self.project_case()
+        case.finish_consecutive_repair()
+        scope = dict(model=".requirements/panorama/model.json", product="spec.md", ui="page.html", plan="plan.md",
+                     cases="cases.md", code="T1.py", extra="extra.py", first="second.json", second="third.json")
+        self.proofs(case, scope)
+        before = case.snapshot()
+
+        def read():
+            model = atlas.Atlas(case.root, scope, {})
+            task = model.data["tasks"][0]
+            self.assertEqual(task["issues"][0]["cause"], "缺少读回")
+            handoffs = model.data["repairProgress"]["T1"]
+            self.assertEqual(len(handoffs), 2)
+            self.assertIn("接手单 third", handoffs[-1]["label"])
+            return task["rounds"][-1]["verified"]
+
+        self.assertTrue(read())
+        for key in ("first", "second"):
+            path = scope.pop(key)
+            self.assertFalse(read())
+            scope[key] = path
+            text = (case.root / path).read_text()
+            case.file(path, text + " ")
+            self.assertFalse(read())
+            case.file(path, text)
+        self.assertTrue(read())
+        self.assertEqual(case.snapshot(), before)
 
     def test_independent_text_material_is_evidence_without_assuming_unselected_files_are_available(self):
         def configure(case):
@@ -2059,6 +2400,142 @@ class AtlasTest(unittest.TestCase):
         case.file("source.py", "# moved\n\ndef read():\n    return '申请人可撤回'\n    return '申请人可撤回'")
         updated = atlas.Atlas(case.root.resolve(), scope, {}).data["features"][0]["proof"]
         self.assertEqual((updated["line"], updated["oldLine"], updated["candidates"]), (0, 2, [4, 5]))
+
+    def pinned_delivery(self, case):
+        case.use_prefix(type(case).released_pin_prefix)
+        return dict(model=".requirements/panorama/model.json", product="spec.md", ui="page.html", plan="plan.md",
+                    cases="cases.md", fact="fact.md", specimen="source.py", code="T1.py", second="T2.py")
+
+    def test_saved_releases_recheck_the_original_adopted_feature_after_a_later_change(self):
+        from test_lifecycle import DUAL
+        case = self.project_case()
+        scope = self.pinned_delivery(case)
+        case.target["changes"] = [dict(id=case.target["features"][0], base=1, title="既有权限", detail="同店待审可撤回",
+                                       source="spec.md", scope="PC", role="申请人", baseline="pc@2",
+                                       environment="本地隔离", task="T2")]
+        case.reopen_deferred()
+        case.plan_round("T2")
+        case.deliver("T2")
+        case.stage("archive-requirement", DUAL, "R17")
+        case.approved("archive", "R17", "requirement", "--revision", 2)
+        self.proofs(case, scope)
+        self.proofs(case, scope, 1)
+        self.previous_maps(case, scope, verified=False)
+        scope.pop("specimen")
+        snapshots = atlas.Atlas(case.root, scope, {}).data["tasks"]
+        self.assertEqual([t["stages"]["testing"] for t in snapshots], ["待复验", "已通过"])
+
+    def test_a_later_writer_must_have_a_verified_formal_delivery_to_replace_the_specimen(self):
+        from test_lifecycle import DUAL
+        case = self.project_case()
+        scope = self.pinned_delivery(case)
+        scope.pop("second")
+        path = case.root / scope["specimen"]
+        old = path.read_bytes()
+        case.reopen_deferred()
+        case.params["files"] = ["./source.py"]
+        case.plan_round("T2")
+        case.deliver("T2", candidate=lambda: case.code("./source", "已核实的接续交付"))
+        self.proofs(case, scope)
+        self.proofs(case, scope, 1)
+
+        def verified():
+            data = atlas.Atlas(case.root, scope, {}).data
+            return [task["rounds"][-1]["verified"] for task in data["tasks"]]
+
+        self.assertEqual(verified(), [False, True])
+        case.stage("archive-requirement", DUAL, "R17")
+        case.approved("archive", "R17", "requirement", "--revision", 2)
+        self.assertEqual(verified(), [True, True])
+        proof = scope.pop("proof2")
+        self.assertEqual(verified(), [False, False])
+        scope["proof2"] = proof
+        latest = path.read_bytes()
+        for invalid in (old, b"unrelated"):
+            path.write_bytes(invalid)
+            self.assertEqual(verified(), [False, False])
+        path.write_bytes(latest)
+        self.assertEqual(verified(), [True, True])
+
+    def test_bound_fact_needs_its_specimen_for_delivery_and_dependents_even_after_archive(self):
+        from test_lifecycle import DUAL
+        case = self.project_case()
+        scope = self.pinned_delivery(case)
+        case.params["dependencies"] = ["T1"]
+        case.plan_round("T2")
+        case.deliver("T2")
+        self.proofs(case, scope)
+        self.proofs(case, scope, 1)
+
+        def check(valid):
+            data = atlas.Atlas(case.root, scope, {}).data
+            for task in data["tasks"]:
+                self.assertEqual(task["stages"]["testing"], "已通过" if valid else "待复验")
+                self.assertEqual(task["rounds"][-1]["verified"], valid)
+            self.assertEqual(data["requirements"][0]["clauses"][0]["status"], "已满足" if valid else "未验证")
+
+        for archived in (False, True):
+            if archived:
+                case.stage("archive-requirement", DUAL, "R17")
+                case.approved("archive", "R17", "requirement", "--revision", 1)
+            check(True)
+            path = scope.pop("specimen")
+            check(False)
+            if archived:
+                self.previous_maps(case, scope, verified=True)
+            scope["specimen"] = path
+            original = (case.root / path).read_bytes()
+            case.file(path, "rule='允许跨店撤回'")
+            check(False)
+            (case.root / path).unlink()
+            check(False)
+            (case.root / path).write_bytes(original)
+            check(True)
+
+    def test_only_verified_writes_can_replace_proof_code_or_a_recorded_test_input(self):
+        for execution in (False, True):
+            with self.subTest(execution=execution):
+                case = self.project_case()
+                scope = dict(model=".requirements/panorama/model.json", product="spec.md", ui="page.html",
+                             plan="plan.md", cases="cases.md", code="source.py")
+                if execution:
+                    (case.root / "base").mkdir()
+                    case.file("base/source.py", "current = True")
+                    case.file("base/other.py", "scope = 'local'")
+                    proof = case.fact_receipt("base", "禁止跨店撤回")
+                    fid = case.approved("feature", "--title", "既有权限", "--source", "spec.md", "--role", "申请人",
+                                        "--detail", "禁止跨店撤回", "--environment", "本地隔离",
+                                        "--baseline", "pc@123", *proof)["id"]
+                    scope.update(code="base/source.py", other="base/other.py", receipt="test.json",
+                                 log="test.json.output.txt")
+                else:
+                    _, fid = case.source_fact()
+                    scope.update(fact="fact.md")
+                case.target["features"] = [fid]
+                case.start()
+                case.approved("link", "T1", "--feature", fid + "@1", "--baseline", "pc@123")
+                case.params["files"] = [scope["code"]]
+                case.plan_round()
+                case.deliver(candidate=lambda: case.code(scope["code"][:-3], "改为核对门店"))
+                self.proofs(case, scope)
+
+                def verified():
+                    return atlas.Atlas(case.root, scope, {}).data["tasks"][0]["rounds"][-1]["verified"]
+
+                self.assertTrue(verified())
+                for key in (("code", "other", "receipt", "log") if execution else ("code", "fact")):
+                    path = scope.pop(key)
+                    self.assertFalse(verified())
+                    scope[key] = path
+                    original = (case.root / path).read_bytes()
+                    case.file(path, "未核实的改动")
+                    self.assertFalse(verified())
+                    (case.root / path).write_bytes(original)
+                self.assertTrue(verified())
+                if execution:
+                    case.file("base/extra.py", "scope = 'other'")
+                    scope["extra"] = "base/extra.py"
+                    self.assertFalse(verified())
 
     def test_text_primary_does_not_disclose_an_unselected_fact_specimen(self):
         case = self.project_case()
@@ -2703,6 +3180,9 @@ class AtlasTest(unittest.TestCase):
         self.assertEqual(req["versions"][0]["title"], "旧版")
         self.assertEqual(data["progress"], {"done": 0, "total": 0, "history": 1})
         self.assertEqual(data["focus"], "A")
+        self.assertEqual(data["flows"][0]["feature"], "B")
+        with self.assertRaisesRegex(ValueError, "功能需要不重复的代号"):
+            atlas.Atlas(self.root, {"model": "model.json"}, {"features": [dict(id="B", title="重复")]})
         self.assertNotIn("提交 B", atlas_facts.brief(data))
         self.assertIn("尚未核实", atlas_facts.brief(data))
 

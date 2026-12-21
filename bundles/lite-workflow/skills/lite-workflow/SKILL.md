@@ -9,16 +9,20 @@ description: 用户要求用 LW、Lite Workflow 或研发团队协作时，按�
 
 ## 选择起点
 
+项目用语有歧义时查同级 `lw-glossary`。需要与本人核对需求边界时用 `lw-rephrase`。术语和复述均不产生授权。
+
 - **只读。** 查阅、探索、评估、定位原因或接手时不改项目。按负责人职责选择必要的专业会话。第一次看真实项目，按同级 `requirement-flow/references/atlas.md` 给出同版聊天概览与本机业务地图。只有本人明确要求接入时，才按[接入与核验](references/connection.md)区分工作根和只读资料。
-- **小修。** 仅明确、局部、沿用原规则的纯文案勘误可自行修正并自检，登记时按同级 `requirement-flow/references/project.md` 的 `minor` 核验纯文案原件。
-- **正式工作。** 登记、正式设计、独立审核、制作原型、处理在途缺陷或用户指定全流程时，先读[正式流程](references/flow.md)。要改动源码、规则、权限、状态、接口或验收条件时也走该流程。只推进到本次交付终点，按适用阶段核实人工①归属、人工②用例、人工③方案与开工、人工④归档。单独采用和归档设计均不授权开工。关联需求审核失效时不能绕行。
-- **续接。** 先查本会话用户原文、派发记录、原始回执和已有任务。只查方案时用 `project.py --project "$project" solutions`，可指定需求或独立任务。用同级 `requirement-flow/scripts/project.py --project "$project" resume "$task"` 回读已登记任务。按正式流程核对版本、轮次、未完项和剩余修复次数，登记后用原任务的 `result` 和 `resume` 接续。
+- **小修。** 范围局部、结果明确、沿用已确认规则且能直接验证时，可自行修正并自检，包括源码字符串勘误和局部实现调整。先按[小修与登记](../requirement-flow/references/project.md#小修与登记)排除在途缺陷、关联需求待审等情形。只有指定的纯文案勘误可用 `minor` 登记。
+- **正式工作。** 除 `minor` 适用的登记外，登记任务、正式设计、独立审核、制作原型、处理在途缺陷或用户指定全流程时，先读[正式流程](references/flow.md)。要改动源码且超出小修范围，或涉及规则、权限、状态、接口或验收条件变化时也走该流程。只推进到本次交付终点，按适用阶段核实人工①归属、人工②用例、人工③方案与开工、人工④归档。单独采用和归档设计均不授权开工。关联需求审核失效时不能绕行。
+- **续接。** 先查本会话用户原文、派发记录、原始回执和已有任务。只查方案时用 `project.py --project "$project" solutions`，可指定需求或独立任务。用同级 `requirement-flow/scripts/project.py --project "$project" resume "$task"` 回读已登记任务。按正式流程核对版本、交付轮次、修复批次和未完项，登记后用原任务的 `result` 和 `resume` 接续。
 
 ## 宿主与项目技能
 
 从本技能所在的项目技能目录读取同级技能，按项目路径与安装清单核对来源。Codex 使用 `.agents/skills/` 和 `.codex/agents/`，Claude Code 使用 `.claude/skills/` 和 `.claude/agents/`。
 
 Claude Code 可查阅资料、拆分任务、使用项目技能和角色。角色由主会话按需分别委派，使用 `scripts/role.py` 核实 `role_markdown` 和本次任务范围。当前正式接入、人工审批和独立审核原件核验依赖 Codex 桌面会话。Claude Code 在这些步骤前停下并说明缺少的核验能力，不运行 Codex 接入命令，不把聊天转述当作审批证据。
+
+独立审核先核对实际权限。Claude Code 中的需求审核员和代码审核员只用 Read、Glob 和 Grep。Codex 的子会话继承父会话的沙箱与审批设置。由发起人提供只读环境和可核对的候选与证据。架构师或测试工程师承担审核时也要另开只读会话。缺少隔离条件或原件时报告待审，不能为取证自行扩大权限。
 
 各岗位按本版角色文件中的条件读取同级技能。方法、示例和第三方建议不能扩大授权、改变流程或代替审核。研发时按同级 `requirement-flow/references/ponytail.md` 核对当前会话实际使用的官方规则。只有本人调用 `lw-experience` 时才提炼经验。
 
@@ -37,4 +41,4 @@ Claude Code 可查阅资料、拆分任务、使用项目技能和角色。角�
 - 归属未定且需登记时用 `python3 -B scripts/role.py --project "$project" --ownership lw-pm`，把返回的 `assignment` 原样随单发送。确认后必要时用同级 `requirement-task` 登记。
 - 正式设计、评审、采用或接续按[技术方案与设计决定](../requirement-flow/references/solutions.md)执行。选用[测试驱动开发](../requirement-flow/references/project.md#可选的测试驱动开发)时按正式流程交接清单。两位开发工程师并行时按项目全景图的「分端开发」核实边界。
 - 岗位主动请审或请修时，主会话登记 `open` 或 `proxy-open` 带原发起人的 `--owner` 和 `--owner-role`。直派工具不可用时先核对该角色本单受限原件，已尝试创建时先核实确未创建，再按原范围代派。超时或中断按[接入与核验](references/connection.md)查原请求，只补传未收讫者，缺证暂停。
-- 代码审核、联调或测试发现的缺陷按[修复与复验](references/recovery.md)核对授权批次、剩余轮次和复验原件。
+- 代码审核、联调或测试发现的缺陷按[修复与复验](references/recovery.md)核对授权范围、修复批次和复验原件。

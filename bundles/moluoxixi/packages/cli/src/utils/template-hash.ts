@@ -18,7 +18,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { DIR_NAMES, FILE_NAMES } from "../constants/paths.js";
-import type { TemplateHashes } from "../types/migration.js";
+import { getAllMigrations } from "../migrations/index.js";
+import type { MigrationItem, TemplateHashes } from "../types/migration.js";
 import { writeFileAtomic } from "./atomic-write.js";
 import { toPosix } from "./posix.js";
 
@@ -318,6 +319,92 @@ function collectFiles(cwd: string, dir: string): string[] {
   return files;
 }
 
+// Every path component must belong to this installation. An absent file
+// is different from a linked, unreadable or non-regular file.
+function installedText(cwd: string, name: string): string | undefined {
+  let file = cwd;
+  const parts = name.split("/");
+  for (const [index, part] of parts.entries()) {
+    if (!part || part === "." || part === ".." || /[\\:]/.test(part)) {
+      throw new Error("Invalid template path");
+    }
+    file = path.join(file, part);
+    const info = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!info) return undefined;
+    if (index < parts.length - 1 ? !info.isDirectory() : !info.isFile()) {
+      throw new Error("Linked or non-regular template");
+    }
+  }
+  return fs.readFileSync(file, "utf-8");
+}
+
+/**
+ * A retired reference can be removed only when our original and its
+ * replacement are identical to a known template. Never follow linked paths.
+ * Preview may consider a replacement scheduled to be written by update.
+ */
+export function verifiedTemplateCopy(
+  cwd: string,
+  item: MigrationItem,
+  previous: TemplateHashes,
+  planned = false,
+): boolean {
+  const hash = previous[item.from];
+  if (!item.to || !hash || !item.allowed_hashes?.includes(hash)) return false;
+  try {
+    for (const name of [item.from, item.to]) {
+      const text = installedText(cwd, name);
+      if (text === undefined) return planned && name === item.to;
+      if (computeHash(text) !== hash) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * During update, wait for the template merge to resolve links first. On
+ * reinit only rewrite the path in a still-owned, unchanged template. A
+ * user-edited or unowned reference keeps its old target until reconciled.
+ */
+export function referencesMoved(
+  cwd: string,
+  item: MigrationItem,
+  previous?: TemplateHashes,
+  hashes?: TemplateHashes,
+): boolean {
+  const suffix = "references/platform-files/agents.md";
+  if (!item.from.endsWith("/moluoxixi-meta/" + suffix)) return true;
+  const prefix = item.from.slice(0, -suffix.length);
+  const oldLink = "platform-files/agents.md";
+  const newLink = "platform-files/agent-files.md";
+  try {
+    const pending = new Map<string, string>();
+    for (const doc of ["SKILL.md", "references/local-architecture/multi-agent-channel.md"]) {
+      const name = prefix + doc;
+      const text = installedText(cwd, name);
+      if (text === undefined) continue;
+      const hash = computeHash(text);
+      if (!text.includes(oldLink)) {
+        if (hashes && previous?.[name] === hash) hashes[name] = hash;
+        continue;
+      }
+      if (!hashes || previous?.[name] !== hash) return false;
+      pending.set(name, text);
+    }
+    for (const [name, original] of pending) {
+      if (!hashes || installedText(cwd, name) !== original) return false;
+      const next = original.split(oldLink).join(newLink);
+      writeFileAtomic(path.join(cwd, name), next);
+      hashes[name] = computeHash(next);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Options accepted by {@link initializeHashes}. */
 export interface InitializeHashesOptions {
   /**
@@ -360,7 +447,8 @@ export function initializeHashes(
   options: InitializeHashesOptions = {},
 ): number {
   const { trackedPaths, merge = false } = options;
-  const hashes: TemplateHashes = merge ? loadHashes(cwd) : {};
+  const previous = loadHashes(cwd);
+  let hashes: TemplateHashes = merge ? { ...previous } : {};
 
   // Platform + root files: hash only paths actually written this run.
   if (trackedPaths) {
@@ -413,6 +501,33 @@ export function initializeHashes(
     }
   }
 
+  // Reinitialization replaces the manifest. A skipped replacement is
+  // eligible only if the prior install already owned that same template.
+  for (const item of getAllMigrations()) {
+    if (item.type !== "safe-file-delete" || !item.to || !trackedPaths ||
+        trackedPaths.has(item.from)) continue;
+    const existing = previous[item.to];
+    if (existing && item.allowed_hashes?.includes(existing)) {
+      try {
+        const text = installedText(cwd, item.to);
+        if (text !== undefined && computeHash(text) === existing) {
+          hashes[item.to] = existing;
+        }
+      } catch {
+        // A skipped link or edited copy cannot acquire ownership on reinit.
+      }
+    }
+    if (!hashes[item.to]) continue;
+    const clean = verifiedTemplateCopy(cwd, item, previous);
+    if (clean && referencesMoved(cwd, item, previous, hashes)) {
+      fs.unlinkSync(path.join(cwd, item.from));
+      const { [item.from]: _, ...rest } = hashes;
+      hashes = { ...rest, [item.to]: previous[item.from] };
+    } else if (fs.existsSync(path.join(cwd, item.from))) {
+      if (clean) hashes[item.from] = previous[item.from];
+      console.warn(`Kept ${item.from}: verify both copies and update references before removal.`);
+    }
+  }
   saveHashes(cwd, hashes);
   return Object.keys(hashes).length;
 }

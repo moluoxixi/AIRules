@@ -205,6 +205,11 @@ it('rejects bad locations, links, invalid flags and damaged inputs before writin
   f.replace(packed)
   f.refused([], path.join(packed, 'airules-install.mjs'))
   f.refused(['--host', 'invalid'])
+  f.refused(['--extensions'])
+  const guide = fs.readFileSync(path.join(f.bundle, 'README.md'), 'utf8')
+  expect(guide).toContain('node .agents/demo/install.mjs verify')
+  expect(guide).toContain('node .agents/demo/install.mjs uninstall')
+  expect(guide).not.toContain('--extensions')
   f.refused(['--project', f.outside])
   f.refused(['uninstall', '--host', 'all', '--host', 'codex'])
   f.refused([], f.entry, { HOME: f.project, USERPROFILE: f.project })
@@ -219,7 +224,7 @@ it('rejects bad locations, links, invalid flags and damaged inputs before writin
   f.refused([], path.join(redirected, 'airules-install.mjs'))
   fs.symlinkSync(f.outside, path.join(f.bundle, 'link'), 'junction')
   f.refused()
-  for (const file of ['SHA256', 'airules.mjs', 'hosts/project.json', 'bundle.json', 'inputs/skills/note/SKILL.md', 'airules-install.mjs']) {
+  for (const file of ['SHA256', 'README.md', 'airules.mjs', 'hosts/project.json', 'bundle.json', 'inputs/skills/note/SKILL.md', 'airules-install.mjs', 'install.mjs']) {
     f.replace(packed)
     fs.appendFileSync(path.join(f.bundle, file), '\n')
     expect(f.refused()).toMatch(/integrity/u)
@@ -296,11 +301,35 @@ it('checks, upgrades and uninstalls a legacy CLI receipt with no fetch after pac
   expect(fs.existsSync(f.receipt)).toBe(false)
 }, 30000)
 
-it('packs the new source layout and resolves agents from its core directory', async (ctx) => {
+it('projects read-only reviewers by declaration and rejects unknown or repeated names', async (ctx) => {
+  const f = fixture(ctx)
+  const project = f.contract.installation.project
+  project.agents.push('author', 'reviewer')
+  for (const name of project.agents) {
+    write(path.join(f.source, `agents/${name}.toml`), `name = "${name}"\ndescription = "Role"\ndeveloper_instructions = "Test"\n`)
+  }
+  for (const invalid of [['missing'], ['reviewer', 'reviewer'], 'reviewer']) {
+    project.read_only_agents = invalid
+    await expect(f.build()).rejects.toThrow(/read_only_agents/u)
+  }
+  project.read_only_agents = ['reviewer']
+  f.replace(await f.build())
+  f.ok('--host', 'all')
+  f.ok('verify')
+  for (const name of project.agents) {
+    const claude = fs.readFileSync(path.join(f.project, `.claude/agents/${name}.md`), 'utf8')
+    expect(claude.match(/^tools: (.*)$/mu)?.[1]).toBe(name === 'reviewer' ? 'Read, Glob, Grep' : undefined)
+    expect(fs.readFileSync(path.join(f.project, `.codex/agents/${name}.toml`)))
+      .toEqual(fs.readFileSync(path.join(f.source, `agents/${name}.toml`)))
+  }
+  f.ok('uninstall')
+}, 30000)
+
+it('packs declared sources once and supplies the same trusted installer under both names', async (ctx) => {
   const f = fixture(ctx)
   f.contract.installation.project.agents.push('writer')
   f.contract.installation.project.commands.push('manual')
-  write(path.join(f.source, 'software-engineering/core/agents/writer.toml'), [
+  write(path.join(f.source, 'agents/writer.toml'), [
     'name = "writer"',
     'description = "Writer"',
     'developer_instructions = """',
@@ -315,12 +344,12 @@ it('packs the new source layout and resolves agents from its core directory', as
   const packed = await f.build()
   expect(fs.readFileSync(path.join(packed, 'role/agents/writer.toml'), 'utf8'))
     .toContain('name = "writer"')
-  expect(fs.readFileSync(path.join(packed, 'software-engineering/core/skills/core/SKILL.md'), 'utf8')).toBe('core')
-  expect(fs.readFileSync(path.join(packed, 'commands/manual.md'), 'utf8')).toBe('manual')
-  expect(fs.readFileSync(path.join(packed, 'scripts/check.mjs'), 'utf8')).toContain('check')
-  expect(fs.readFileSync(path.join(packed, 'skills/note/SKILL.md'), 'utf8')).toBe('first')
-  expect(fs.readFileSync(path.join(packed, 'install.mjs'), 'utf8')).toContain('standalone')
-  expect(fs.existsSync(path.join(packed, 'airules-install.mjs'))).toBe(true)
+  for (const ignored of ['software-engineering', 'scripts', 'skills', 'commands'])
+    expect(fs.existsSync(path.join(packed, ignored))).toBe(false)
+  expect(fs.readFileSync(path.join(packed, 'inputs/skills/note/SKILL.md'), 'utf8')).toBe('first')
+  const installer = fs.readFileSync(path.join(packed, 'install.mjs'), 'utf8')
+  expect(installer).toBe(fs.readFileSync(path.join(packed, 'airules-install.mjs'), 'utf8'))
+  expect(installer).not.toContain('console.log("standalone")')
 }, 30000)
 
 it('keeps the generic installer compatible with its legacy filename', async (ctx) => {
@@ -328,7 +357,7 @@ it('keeps the generic installer compatible with its legacy filename', async (ctx
   const packed = await f.build()
   const legacy = path.join(f.base, 'legacy')
   fs.cpSync(packed, legacy, { recursive: true })
-  fs.renameSync(path.join(legacy, 'airules-install.mjs'), path.join(legacy, 'install.mjs'))
+  fs.unlinkSync(path.join(legacy, 'airules-install.mjs'))
   fs.writeFileSync(path.join(legacy, 'SHA256'), bundleDigest(legacy))
   f.replace(legacy)
   const entry = path.join(f.bundle, 'install.mjs')
@@ -336,4 +365,118 @@ it('keeps the generic installer compatible with its legacy filename', async (ctx
     const result = f.call(action, entry)
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0)
   }
+}, 30000)
+
+it('detects a same-version replacement and accepts it only after install', async (ctx) => {
+  const f = fixture(ctx)
+  f.replace(await f.build())
+  f.ok()
+  const asset = path.join(f.project, '.agents/skills/note/SKILL.md')
+  write(path.join(f.source, 'skills/note/SKILL.md'), 'different')
+  f.replace(await packProject(f.root, 'demo', path.join(f.base, 'same-release')))
+  expect(f.refused(['verify'])).toMatch(/differs from this distribution/u)
+  expect(fs.readFileSync(asset, 'utf8')).toBe('first')
+  f.ok()
+  f.ok('verify')
+  expect(fs.readFileSync(asset, 'utf8')).toBe('different')
+  f.ok('uninstall')
+}, 30000)
+
+it('isolates private peer edits while protecting modified shared assets', async (ctx) => {
+  const f = fixture(ctx)
+  f.replace(await f.build())
+  const parent = path.join(f.project, '.agents/skills')
+  const file = path.join(parent, 'private/SKILL.md')
+  const peer = path.join(f.project, '.airules/peer.json')
+  const state = {
+    format: 1,
+    role: 'peer',
+    version: '1',
+    files: { '.agents/skills/private/SKILL.md': hash('original') },
+    created: [],
+    hosts: ['codex'],
+    assets: { skills: ['private'], commands: [], agents: [], resources: [] },
+    configs: {},
+  }
+  write(peer, JSON.stringify(state))
+  write(file, 'edited')
+  f.ok()
+  f.ok('verify')
+  f.ok('uninstall')
+  expect(fs.readFileSync(file, 'utf8')).toBe('edited')
+  state.assets.skills.push('note')
+  state.files['.agents/skills/note/SKILL.md'] = hash('first')
+  write(peer, JSON.stringify(state))
+  write(path.join(parent, 'note/SKILL.md'), 'edited')
+  expect(f.refused()).toMatch(/modified/u)
+  write(path.join(parent, 'note/SKILL.md'), 'first')
+  f.ok()
+  const { files, assets } = state
+  for (const partial of [
+    { ...state, files: { '.agents/skills/private/SKILL.md': files['.agents/skills/private/SKILL.md'] } },
+    { ...state, assets: { ...assets, skills: ['private'] } },
+  ]) {
+    write(peer, JSON.stringify(partial))
+    for (const action of ['install', 'uninstall'])
+      expect(f.refused([action])).toMatch(/Inconsistent ownership/u)
+  }
+  write(peer, JSON.stringify(state))
+  f.ok('uninstall')
+  expect(fs.readFileSync(path.join(parent, 'note/SKILL.md'), 'utf8')).toBe('first')
+}, 30000)
+
+it('migrates only verified legacy standalone assets and never opens a short alias', async (ctx) => {
+  const f = fixture(ctx)
+  f.contract.installation.distribution = {
+    legacy_standalone: { version: '0', skills: ['note'] },
+    optional_skills: ['extra'],
+  }
+  write(path.join(f.source, 'extensions/skills/extra/SKILL.md'), 'opt-in')
+  f.replace(await f.build())
+  const old = {
+    format: 1,
+    role: 'demo',
+    version: '0',
+    created: [],
+    hosts: ['claude'],
+    configs: {},
+    assets: { skills: ['note', 'extra'], agents: [], commands: [], localSkills: [] },
+    files: {},
+  }
+  for (const key of old.assets.skills) {
+    const alias = `skills/${key}/SKILL.md`
+    const target = `.claude/${alias}`
+    write(path.join(f.project, alias), 'user')
+    write(path.join(f.project, target), 'old')
+    old.files[target] = hash('old')
+    old.files[alias] = hash('old')
+  }
+  const save = changes => write(f.receipt, JSON.stringify({ ...old, ...changes }))
+  save({ version: 'unknown' })
+  f.refused()
+  save({ files: { ...old.files, 'skills/note/SKILL.md': hash('user') } })
+  f.refused()
+  save({ files: { ...old.files, '../outside': hash('old') } })
+  f.refused()
+  save({ assets: { ...old.assets, skills: ['note', 'other'] } })
+  f.refused()
+  save({})
+  f.refused(['verify'])
+  const file = path.join(f.project, '.claude/skills/note/SKILL.md')
+  write(file, 'modified')
+  f.refused()
+  write(file, 'old')
+  f.ok()
+  f.ok('verify', '--extensions')
+  const guide = fs.readFileSync(path.join(f.bundle, 'README.md'), 'utf8')
+  expect(guide).toContain('extra')
+  expect(guide).toContain('--extensions')
+  expect(fs.readFileSync(file, 'utf8')).toBe('first')
+  expect(fs.readFileSync(path.join(f.project, '.claude/skills/extra/SKILL.md'), 'utf8')).toBe('opt-in')
+  const state = JSON.parse(fs.readFileSync(f.receipt, 'utf8'))
+  expect(state.hosts).toEqual(['claude'])
+  expect(Object.keys(state.files).every(key => key.startsWith('.claude/'))).toBe(true)
+  f.ok('uninstall')
+  for (const key of old.assets.skills)
+    expect(fs.readFileSync(path.join(f.project, `skills/${key}/SKILL.md`), 'utf8')).toBe('user')
 }, 30000)

@@ -42,37 +42,77 @@ function localInputs(root, target, role, vendor, contract) {
   }
 }
 
-function roleAgentFile(source, name) {
-  for (const relative of [`agents/${name}.toml`, `software-engineering/core/agents/${name}.toml`]) {
-    const file = path.join(source, relative)
-    if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile())
-      return file
+function standaloneScope(dir, source, plan, assets, distribution) {
+  const scope = { resources: assets.resources, servers: Object.keys(projectServers(plan)).sort() }
+  const optional = distribution?.optional_skills
+  if (optional !== undefined) {
+    if (!Array.isArray(optional) || !optional.length)
+      throw new Error('Expected a non-empty list of optional skills')
+    const names = optional.map(requireRoleName)
+    projectTargets(projectHost('codex'), { ...assets, skills: [...assets.skills, ...names] })
+    for (const name of names) {
+      const input = path.join(source, 'extensions/skills', name)
+      assertProjectionDirectory(input)
+      if (!fs.lstatSync(path.join(input, 'SKILL.md'), { throwIfNoEntry: false })?.isFile())
+        throw new Error(`Missing optional skill: ${name}`)
+      copyInput(input, inputPath(dir, `skills/${name}`))
+    }
+    scope.optionalSkills = names
   }
-  throw new Error(`Missing project role: ${name}`)
+  const legacy = distribution?.legacy_standalone
+  if (legacy !== undefined) {
+    if (typeof legacy?.version !== 'string' || !legacy.version || !Array.isArray(legacy.skills)
+      || !legacy.skills.length || new Set(legacy.skills).size !== legacy.skills.length
+      || legacy.skills.some(name => !assets.skills.includes(name) && !assets.commands.includes(name))) {
+      throw new Error('Legacy standalone skills must be current skills or manual commands')
+    }
+    scope.legacyStandalone = { version: legacy.version, skills: legacy.skills }
+  }
+  return scope
 }
 
-function copySupplementalSource(dir, source) {
-  for (const name of ['software-engineering', 'skills', 'commands', 'scripts']) {
-    const input = path.join(source, name)
-    if (fs.lstatSync(input, { throwIfNoEntry: false })?.isDirectory())
-      copyInput(input, path.join(dir, name))
-  }
-  const installer = path.join(source, 'install.mjs')
-  if (fs.lstatSync(installer, { throwIfNoEntry: false })?.isFile())
-    copyInput(installer, path.join(dir, 'install.mjs'))
+function projectGuide(role, manifest, scope) {
+  const command = `node .agents/${role}/install.mjs`
+  const hosts = manifest.hosts.map(host => `\`--host ${host}\``)
+  const guide = [
+    `# ${role} · ${manifest.project.version}`,
+    '',
+    `从可信来源取得完整分发目录，使用 Node.js。把目录放在目标项目的 \`.agents/${role}/\`，在项目根目录运行以下命令。`,
+    '',
+    '```bash',
+    command,
+    `${command} verify`,
+    '```',
+    '',
+    `安装时可指定 ${hosts.join(' 或 ')}，选全部宿主可加 \`--host all\`。${manifest.hosts.includes('codex') ? '首次安装默认使用 Codex。' : '首次安装请指定宿主。'}`,
+    '',
+    '安装过程可离线完成。技能、工作流和 MCP 服务可能需要另行配置运行环境。',
+  ]
+  if (scope.optionalSkills?.length)
+    guide.push('', `可选技能 ${scope.optionalSkills.join('、')} 需在安装命令后加 \`--extensions\`。`)
+  guide.push(
+    '',
+    '## 更新和卸载',
+    '',
+    '- 保留完整分发目录供离线维护。升级时先把旧目录移到项目外备份，再将完整新目录放到原位运行安装命令。已有安装会沿用原宿主。',
+    '- 遇到文件冲突，先备份个人改动并核对归属。升级失败时可放回旧目录校验。文件摘要只用于检查完整性。',
+    `- 卸载用 \`${command} uninstall\`。仅卸载一端时加对应的 \`--host\` 参数。卸载完成后再移走分发目录。`,
+    '',
+  )
+  return guide.join('\n')
 }
 
-function writeBundle(dir, role, manifest, plan, revisions, source) {
+function writeBundle(dir, role, manifest, plan, revisions, source, distribution) {
   const { assets } = projectSources(plan, manifest)
   for (const host of manifest.hosts)
     projectTargets(projectHost(host), assets)
-  const scope = { resources: assets.resources, servers: Object.keys(projectServers(plan)).sort() }
+  const scope = standaloneScope(dir, source, plan, assets, distribution)
   const roleDir = path.join(dir, 'role')
   copyInput(path.join(plan.roleSource, 'role.yaml'), path.join(roleDir, 'role.yaml'))
   if (plan.roleMcpPath)
     copyInput(plan.roleMcpPath, path.join(roleDir, 'mcp.json'))
   for (const name of assets.agents) {
-    const agent = roleAgentFile(source, name)
+    const agent = path.join(source, 'agents', `${name}.toml`)
     copyInput(agent, path.join(roleDir, 'agents', `${name}.toml`))
   }
   for (const script of manifest.project.requiredScripts ?? []) {
@@ -88,11 +128,11 @@ function writeBundle(dir, role, manifest, plan, revisions, source) {
     copyInput(path.join(source, file), path.join(roleDir, file))
   }
   copyProjectPackages(source, path.join(roleDir, 'packages'), manifest)
-  copySupplementalSource(dir, source)
   for (const file of ['hosts/hosts.yaml', 'hosts/project.json'])
     copyInput(path.join(repo, file), path.join(dir, file))
   fs.writeFileSync(path.join(dir, 'airules.mjs'), runtimeBytes())
-  fs.copyFileSync(new URL('./project-installer.mjs', import.meta.url), path.join(dir, 'airules-install.mjs'))
+  for (const entry of ['install.mjs', 'airules-install.mjs'])
+    fs.copyFileSync(new URL('./project-installer.mjs', import.meta.url), path.join(dir, entry))
 
   // Freeze the exact discovered names even for roles without required_skill_files.
   // No checkout paths, mutable caches or remote resolution instructions travel.
@@ -112,6 +152,7 @@ function writeBundle(dir, role, manifest, plan, revisions, source) {
     }),
   }
   fs.writeFileSync(path.join(dir, 'bundle.json'), `${JSON.stringify(data, null, 2)}\n`)
+  fs.writeFileSync(path.join(dir, 'README.md'), projectGuide(role, manifest, scope))
   fs.writeFileSync(path.join(dir, 'SHA256'), bundleDigest(dir))
 }
 
@@ -151,7 +192,7 @@ export async function packProject(root, role, output, mirrors) {
     fs.mkdirSync(output, { recursive: true })
     const dir = fs.mkdtempSync(path.join(output, '.packing-'))
     try {
-      writeBundle(dir, role, manifest, plan, revisions, source)
+      writeBundle(dir, role, manifest, plan, revisions, source, contract.distribution)
       fs.renameSync(dir, target)
       return target
     }

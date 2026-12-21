@@ -282,11 +282,25 @@ os.fsync = interrupted_fsync
         self.assertEqual(handoff["task"]["results"][-1]["context"], 1)
         self.assertEqual(self.cmd("resume", "撤回验证")["id"], task)
         self.assertTrue(handoff["handbook"].endswith("#task-" + task))
+        self.cmd("feature", "--id", fid, "--revision", "2", "--title", "申请撤回入口", "--detail", "UAT已核实",
+                 "--source", "核对记录", "--environment", "UAT", "--role", "门店", "--baseline", "UAT@3")
         self.cmd("check")
         page = (self.card / "handbook.html").read_text(encoding="utf8")
         canonical = json.dumps(self.model(), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         self.assertIn(sha256(canonical.encode()).hexdigest(), page)
         self.assertIn('id="' + repeated["handbook"].split("#")[-1] + '"', page)
+        self.assertIn(f'功能目录（当前名称）</strong> · <a href="#feature-{fid}">申请撤回入口</a>', page)
+        self.assertIn(f'当时的产品功能</strong> · <a href="#feature-{fid}@v1">门店撤回 · v1</a>', page)
+        # Keep previously published handbooks verifiable without rewriting them.
+        old_page = page.replace("累计修复 0 批", "任务修复已用 0 轮，剩余 2 轮")
+        self.assertNotEqual(page, old_page)
+        handbook = self.card / "handbook.html"
+        for previous in (old_page, old_page.replace("功能目录（当前名称）", "涉及功能")):
+            handbook.write_text(previous, encoding="utf8")
+            self.cmd("check")
+            self.assertEqual(handbook.read_text(encoding="utf8"), previous)
+        handbook.write_text(previous.replace("涉及功能", "不明功能"), encoding="utf8")
+        self.cmd("check", error="不一致")
         for detail in ("审核前可撤回", "限首次提交", "源码有撤回和回读", "UAT待核实"):
             self.assertIn(detail, page)
         self.assertEqual((old / "model.json").read_text(), '{"old":true}')

@@ -14,8 +14,19 @@ ENTRY_ASSETS = ("SKILL.md", "scripts/role.py", "references/lw-lead.md", "referen
 
 
 def project_receipt(root, project, skill):
-    if root != project.resolve(strict=True):
+    # The tool's installed location fixes the only acceptable receipt. A
+    # desktop session can start below it, but cannot cross another checkout.
+    cwd = project.resolve(strict=True)
+    if not cwd.is_dir() or (cwd != root and root not in cwd.parents):
         raise ValueError("LW 入口与所选项目不一致，请使用目标项目内的技能")
+    while cwd != root:
+        for marker in (".git", ".hg", ".svn", ".jj", ".codex", ".claude", ".agents", ".airules"):
+            try:
+                (cwd / marker).lstat()
+            except FileNotFoundError:
+                continue
+            raise ValueError("当前工作目录属于嵌套项目，请使用该项目内的 LW 入口")
+        cwd = cwd.parent
     receipt = root / ".airules/lite-workflow.json"
     if receipt.resolve() != receipt or not receipt.is_file():
         raise ValueError("缺少有效的 LW 项目安装清单")
@@ -30,10 +41,10 @@ def project_receipt(root, project, skill):
         if (asset.resolve() != asset or not asset.is_file()
                 or files.get(asset.relative_to(root).as_posix()) != sha256(asset.read_bytes()).hexdigest()):
             raise ValueError("LW 项目入口与安装清单不一致")
-    return files
+    return state
 
 
-def definition(project, name):
+def definition(project, name, *, retired=None):
     if name not in ROLES:
         raise ValueError("无法识别 LW 角色")
     skill = Path(__file__).resolve().parents[1]
@@ -41,7 +52,8 @@ def definition(project, name):
     files = None
     claude = root.name == ".claude"
     if root.name in (".agents", ".claude") and skill.parent.name == "skills":
-        files = project_receipt(root.parent, project, skill)
+        state = project_receipt(root.parent, project, skill)
+        files = state["files"]
         root = root.parent / (".claude" if claude else ".codex")
     elif root.name != "lite-workflow" or not (root / "role.yaml").is_file():
         # Host links resolve to <AIRules --home>/vendor/skills/lite-workflow.
@@ -61,6 +73,11 @@ def definition(project, name):
     data = role.read_bytes()
     if files is not None and files.get(role.relative_to(root.parent).as_posix()) != sha256(data).hexdigest():
         raise ValueError("LW 角色与项目安装清单不一致")
+    if retired is not None and files is not None and not claude:
+        records = state.get("retiredAgents", {})
+        saved = records.get(role.relative_to(root.parent).as_posix()) if isinstance(records, dict) else None
+        if isinstance(saved, dict):
+            retired.update(saved)
     text = data.decode("utf-8").replace("\r\n", "\n")
     # Check this role's local methods against the same host receipt. Reading a
     # digest never injects skill text or authoring metadata into the handoff.
@@ -89,7 +106,7 @@ def definition(project, name):
             or not instructions.rstrip()[:-3].strip()):
         raise ValueError("LW 角色名称或指令格式不符")
 
-    candidate = project.resolve() / ".codex" / "agents" / role.name
+    candidate = (root.parent if files is not None else project.resolve()) / ".codex" / "agents" / role.name
     matched = (candidate.is_file() and candidate.resolve() == candidate
                and candidate.read_bytes() == data)
     # A matching file does not prove the running host registered a named role.

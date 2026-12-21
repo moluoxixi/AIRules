@@ -1,0 +1,24 @@
+{
+  "version": "0.6.28",
+  "description": "Keep skill references separate from host instructions on case-insensitive filesystems.",
+  "migrations": [
+    {
+      "type": "safe-file-delete",
+      "from": ".agents/skills/moluoxixi-meta/references/platform-files/agents.md",
+      "to": ".agents/skills/moluoxixi-meta/references/platform-files/agent-files.md",
+      "description": "Keep the platform agent reference out of instruction discovery.",
+      "allowed_hashes": [
+        "f3b5d8a52d10c24f84624dc0b73ae682b9fbf5eb2c499da185026b2c1b69d42f"
+      ]
+    },
+    {
+      "type": "safe-file-delete",
+      "from": ".claude/skills/moluoxixi-meta/references/platform-files/agents.md",
+      "to": ".claude/skills/moluoxixi-meta/references/platform-files/agent-files.md",
+      "description": "Keep the platform agent reference out of instruction discovery.",
+      "allowed_hashes": [
+        "f3b5d8a52d10c24f84624dc0b73ae682b9fbf5eb2c499da185026b2c1b69d42f"
+      ]
+    }
+  ]
+}

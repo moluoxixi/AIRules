@@ -17,17 +17,18 @@ export interface ProjectHost {
   base: string
   command: CommandProjection
   agent: (name: string) => string
-  renderAgent: (name: string, source: string) => string
+  renderAgent: (name: string, source: string, readOnly?: boolean) => string
   mcp: { path: string, format: 'toml' | 'json', key: string }
 }
 
-function claudeAgent(name: string, source: string) {
+function claudeAgent(name: string, source: string, readOnly?: boolean) {
   const data = parseToml(source)
   if (data.name !== name || typeof data.description !== 'string' || !data.description.trim()
     || typeof data.developer_instructions !== 'string' || !data.developer_instructions.trim()) {
     throw new Error(`Invalid project role: ${name}`)
   }
-  const header = stringify({ name, description: data.description })
+  // An explicit allowlist also excludes shell, write, delegation and MCP tools.
+  const header = stringify({ name, description: data.description, ...(readOnly ? { tools: 'Read, Glob, Grep' } : {}) })
   return `---\n${header}---\n${data.developer_instructions.trim()}\n`
 }
 
@@ -86,7 +87,12 @@ export function projectHost(id: string) {
 export interface ProjectManifest extends VendorManifest {
   project: NonNullable<VendorManifest['project']>
   // Present when the distribution already knows every managed resource and MCP name.
-  scope?: { resources: string[], servers: string[] }
+  scope?: {
+    resources: string[]
+    servers: string[]
+    optionalSkills?: string[]
+    legacyStandalone?: { version: string, skills: string[] }
+  }
 }
 
 export interface ProjectAssets {
@@ -168,7 +174,7 @@ export function projectSources(plan: VendorStagingPlan, manifest: ProjectManifes
   const initializer = entrypoints?.initialize_project_skill
   if (initializer && !assets.skills.includes(initializer))
     throw new Error(`Missing project initializer: ${initializer}`)
-  return { assets, commands, skills, initializer, roleSource: plan.roleSource, field: manifest.project.orchestration?.field }
+  return { assets, commands, skills, initializer, roleSource: plan.roleSource, field: manifest.project.orchestration?.field, readOnlyAgents: manifest.project.readOnlyAgents }
 }
 
 function projectSkillPolicy(host: ProjectHost, destination: string, name: string) {
@@ -223,7 +229,7 @@ export function stageHost(host: ProjectHost, root: string, next: string, sources
     const filename = path.join(roleSource, 'agents', `${name}.toml`)
     if (!fs.lstatSync(filename).isFile() || fs.realpathSync(filename) !== path.join(fs.realpathSync(roleSource), 'agents', `${name}.toml`))
       throw new Error(`Invalid project role: ${filename}`)
-    const content = host.renderAgent(name, fs.readFileSync(filename, 'utf8'))
+    const content = host.renderAgent(name, fs.readFileSync(filename, 'utf8'), sources.readOnlyAgents?.includes(name))
     const destination = path.join(next, host.agent(name))
     fs.mkdirSync(path.dirname(destination), { recursive: true })
     fs.writeFileSync(destination, content, { flag: 'wx' })

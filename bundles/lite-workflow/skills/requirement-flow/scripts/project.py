@@ -160,7 +160,126 @@ def observation(args, project):
             "sourceBinding": common["source_binder"](project, project)(args.source)}
 
 
-def product_edit(model, args, project, proof):
+def pending_proposals(requirement, releases):
+    """A partial release merges only the changes belonging to delivered tasks."""
+    delivered = set()
+    for target in reversed(requirement.get("drafts", [])):
+        release = releases.get(life["target_version"](requirement, target))
+        if not release:
+            if target is life["current"](requirement):
+                yield dict(target, id=requirement["id"])
+                yield from target["changes"]
+            continue
+        pending = {d["task"] for d in release["deferred"]} - delivered
+        if pending:
+            if target is life["current"](requirement):
+                yield dict(target, id=requirement["id"])
+            included = life["delivered_changes"](target, release)
+            scopes = {s for d in release["deferred"] if d["task"] in pending for s in d["scope"]}
+            for change in target["changes"]:
+                if change not in included and (change["task"] in pending if "task" in change
+                                               else change["scope"] in scopes):
+                    yield change
+        delivered.update(t["task"] for t in release["tasks"])
+
+
+def guard_fact(flow, item, fact, inputs, observed, *, separate=False):
+    """A current literal or passing assertion can still belong to an unreleased change."""
+    reason = "所补录的规则或依据属于未归档变更，请保留草案并走整项需求归档"
+    versions = {v["delivery"]["target"]: (req, v)
+                for req in flow.model["requirements"] for v in req["versions"] if "delivery" in v}
+    releases = {key: version["delivery"] for key, (_, version) in versions.items()}
+    replacements = {}
+    details = {fact["detail"].strip(), observed.strip()}
+    for requirement in flow.model["requirements"]:
+        for proposed in pending_proposals(requirement, releases):
+            if proposed["detail"].strip() not in details:
+                continue
+            require(item["id"] != proposed["id"], reason)
+            if fact["title"] != proposed["title"]:
+                continue
+            distinct = (separate and "role" in fact and "role" in proposed
+                        and (fact["environment"], fact["role"]) != (proposed["environment"], proposed["role"])
+                        and fact["source"] != proposed["source"])
+            if distinct and fact["sourceBinding"]["status"] == proposed["sourceBinding"]["status"] == "bound":
+                distinct = set(flow.release_path(fact["source"])[1]).isdisjoint(flow.release_path(proposed["source"])[1])
+            require(distinct, reason)
+
+    # Evidence inputs are literal project paths, including extensionless
+    # files. Match both spelling and file identity against candidate links.
+    proofs = {}
+    if fact["sourceBinding"]["status"] == "bound":
+        for alias in flow.release_path(fact["source"])[1]:
+            proofs[alias] = fact["sourceBinding"]["sha256"]
+    for path, sha in inputs:
+        proofs[path] = sha
+        info = common["source_tools"]()[1]["local"](flow.project, path).stat()
+        if info.st_ino:
+            proofs[(info.st_dev, info.st_ino)] = sha
+    dispatch = life["dispatcher"]()
+    for task in flow.model["tasks"]:
+        # A later release of this task may supersede an earlier draft at the same path.
+        published = {}
+        for rd in reversed(task.get("rounds", [])):
+            released = releases.get(rd["target"], {}).get("tasks", [])
+            # Archiving an independent task or linking it to a requirement is
+            # not approval to publish its business rules. Only the exact delivery
+            # included in a requirement release can supersede those bytes.
+            if any(t["task"] == task["id"] and t["round"] == rd["round"] and t["delivery"] == rd.get("delivery")
+                   for t in released):
+                for f in rd["candidate"]["files"]:
+                    path = flow.release_path(f["source"])[0]
+                    published.setdefault((rd["object"], path), (rd["target"], f))
+                    published.setdefault((task["id"], path), (rd["target"], f))
+                continue
+            reports = [r["report"] for r in rd["reviews"] if r["stage"] in ("develop", "fix")]
+            if rd.get("candidate") and not reports:
+                reports.append(rd["candidate"])
+            for row in task.get("dispatches", {}).values():
+                if row["round"] != rd["round"] or row["stage"] not in ("develop", "fix"):
+                    continue
+                stopped = row["state"] == "failed" and row.get("executor") and "written" not in row
+                if stopped and row["stage"] == "fix" and "next" in row:
+                    # A repair can first supply the stopped writer's inventory on retry.
+                    progress = task["dispatches"][row["next"]]["progressSource"]
+                    original = dispatch["before_repair"](task, row["batch"])
+                    dispatch["fix_inventory"](flow, task, row, progress, baseline=original, current=False)
+                    row = dict(row, written=progress)
+                    stopped = False
+                if stopped or row["state"] in ("pending", "running", "delivering"):
+                    plan = by_id(rd["split"]["parts"], row["part"]) if "part" in row else row.get("batch", rd)
+                    for path in plan.get("files", []):
+                        require(proofs.keys().isdisjoint(flow.release_path(path)[1]), reason)
+                    if not plan.get("files") and "pendingReport" not in row and "answer" not in row:
+                        writing = (list(dispatch["uncollected_files"](flow, row))
+                                   if row["state"] == "running" else [])
+                        require(writing, "未归档的开发或修复单尚未核清写入范围，请先核收原单或核实停止进展")
+                        reports.append({"files": writing})
+                if "pendingReport" in row:
+                    reports.append(row["pendingReport"])
+                if "answer" in row:
+                    reports.append(row["answer"])
+                if "written" in row:
+                    reports.append({"files": dispatch["written_files"](flow.project, row)})
+            for report in reports:
+                for f in report["files"]:
+                    path, aliases = flow.release_path(f["source"])
+                    # Compare by path and identity. A comment or an editor's atomic
+                    # replacement must not turn a pending submission into a fact.
+                    for alias in proofs.keys() & set(aliases):
+                        prior = published.get((rd["object"], path))
+                        require(prior, reason)
+                        key, approved = prior
+                        # Another task in the same requirement may have released newer bytes.
+                        if key not in replacements:
+                            req, version = versions[key]
+                            replacements[key] = flow.later_files(req, version["revision"])
+                        approved = replacements[key].get(path, approved)
+                        require(approved["sha256"] == proofs[alias], reason)
+
+
+def product_edit(flow, args, proof, inputs, observed):
+    model, project = flow.model, flow.project
     kind = args.command
     items = model[GROUP[kind]]
     v = {"title": args.title, **observation(args, project), "proof": proof}
@@ -194,6 +313,7 @@ def product_edit(model, args, project, proof):
         return item, previous["revision"]
     require(args.id or not item["versions"],
             "已有同名条目：" + item["id"] + "；用 --id 和 --revision 更新，确实独立的业务条目可用 --new")
+    guard_fact(flow, item, v, inputs, observed, separate=args.new or args.id is not None)
     v.update(revision=len(item["versions"]) + 1, recordedAt=now())
     item["versions"].append(v)
     item["title"] = args.title
@@ -284,6 +404,10 @@ def inspect_test_evidence(flow, task, rd, gate):
         raise ValueError("。".join(errors))
 
 
+def repair_next(writer):
+    return f'重新核实授权后用 retry --previous {writer["id"]} 按原批次接手，不重复登记批次'
+
+
 def resume_gate(flow, info, history):
     task = info["task"]
     rd = life["delivered"](task)
@@ -302,6 +426,26 @@ def resume_gate(flow, info, history):
             info["solutionRequests"] = requests
         if obj.get("solutions"):
             info["solutions"] = [life["solutions"]()["describe"](obj, sol) for sol in obj["solutions"]]
+        if task.get("deferred"):
+            gate.update(reason="任务已延期，请保留原承诺", round=rd["round"], scope=rd["scope"],
+                        next=f'核对接续条件并请本人确认 reopen {task["id"]} --round {rd["round"]}，再按新目标复审')
+            return gate
+        release = life["prior_release"](obj, task, rd)
+        if release and rd["target"] != life["target_version"](obj):
+            gate.update(reason="当前目标已变化，历史交付不能授权新工作", round=rd["round"], scope=rd["scope"],
+                        release=release["revision"],
+                        next=f'已收录在正式第{release["revision"]}版，仅供追溯。新工作须核对当前采用版并另开轮次')
+            return gate
+        if release:
+            number = release["revision"]
+            gate.update(round=rd["round"], scope=rd["scope"], release=number)
+            next_step = f"请复核正式第{number}版的归档、原交付及前置任务"
+            require(release is obj["versions"][-1], "正式需求修订冲突，请核对最新版本")
+            flow.verify_release(obj, task, rd, release)
+            flow.prerequisites(task, rd, historical=True)
+            gate.update({key: history[key] for key in keys})
+            gate.update(status="verified", next=f"本轮已收录在正式第{number}版。新工作请核对采用版、修订目标并另开轮次")
+            return gate
         flow.rules(obj)
         next_step = "请准备本轮范围、用例和方案"
         if not rd and info.get("solutions"):
@@ -340,13 +484,14 @@ def resume_gate(flow, info, history):
             next_step = "请核对修复批次和已写范围，补齐原件并复验，不能重复派发"
             writer = life["dispatcher"]()["inspect_charged_fix"](flow, task, rd)
             name = ("修复续单 " if "previous" in writer else "修复单 ") + writer["id"]
-            if writer["state"] == "failed":
-                if "previous" in writer:
-                    next_step = "保留现场，请本人决定后续处理范围"
-                    require(writer.get("executor"), name + " 未加载，本批不能自动重派")
-                    raise ValueError("已核实最新进展" if writer.get("written") else "最新进展尚待核实")
-                next_step = ("核实授权后按原批次接手，不能重复扣次" if writer.get("written")
-                             else "请用 stopped --progress 核实本单已写范围")
+            if writer["state"] in ("failed", "uncreated"):
+                next_step = (f'核实环境和授权后用新号 retry --previous {writer["id"]} --progress 恢复记录.json，'
+                             '记录须含 task、request、version 和 detail')
+                require(writer.get("executor"), name + " 未创建或未加载，保留原批次，暂停派发")
+                if writer.get("written"):
+                    next_step = repair_next(writer)
+                    raise ValueError(name + " 已停止，已核实最新进展")
+                next_step = "请用 stopped --progress 核实本单已写范围，无新进展时暂停派发"
                 raise ValueError(name + " 已停止")
             if writer["state"] == "delivering":
                 next_step = "请按原单核对收讫，收齐后独立复审和复测"
@@ -372,12 +517,16 @@ def resume_gate(flow, info, history):
                 else:
                     dispatch["previous_steps"](flow, task, rd, order[order.index(last) + 1])
         elif rd.get("priorFix"):
-            next_step = f'请核实原修复单 {rd["priorFix"]["request"]} 的终态、进展原件和已用批次，不能重复派发'
+            next_step = f'请核实原修复单 {prior_fix["id"]} 的终态、进展原件和原批次，不能重复派发'
             life["dispatcher"]()["verify_takeover"](flow, task, rd)
         elif rd.get("split"):
-            next_step = "请逐端核对原单、原件与文件内容，再由指定开发者汇总"
             dispatch = life["dispatcher"]()
-            for row in dispatch["split_requests"](task, rd).values():
+            writers = dispatch["split_requests"](task, rd)
+            if len(writers) < len(rd["split"]["parts"]):
+                next_step = "请先核收已派原单，按最新技术方案准备新一轮"
+                life["solutions"]()["check_current"](obj, rd)
+            next_step = "请逐端核对原单、原件与文件内容，再由指定开发者汇总"
+            for row in writers.values():
                 if row["state"] == "done":
                     report = dispatch["part_report"](task, rd, row, flow)
                     dispatch["code_files"](flow.project, report, rd, part=row["part"])
@@ -385,17 +534,12 @@ def resume_gate(flow, info, history):
         next_step = history["next"]
         require(history["status"] != "blocked", next_step)
         gate.update(status="verified", next=history["next"])
+        if prior_fix and not rd.get("candidate"):
+            gate["next"] = repair_next(prior_fix)
         if gate["deployment"] == "未通过" or gate["acceptance"] == "未通过":
             gate["next"] = "核对未通过项及原始记录，请本人确认后续处理范围"
     except (ValueError, OSError) as exc:
         gate.update(reason=str(exc), next=next_step)
-    interrupted = life["dispatcher"]()["interrupted_fix"](task)
-    if interrupted and "previous" in interrupted:
-        reason = f'修复续单 {interrupted["id"]} 已停止，本批已接手一次，不能自动重派'
-        if gate.get("reason"):
-            reason += "。" + gate["reason"]
-        progress = "保留本单进展" if interrupted.get("written") else "先用 stopped --progress 核实本单已写范围"
-        gate.update(status="paused", reason=reason, next=progress + "，请本人决定后续处理范围")
     return gate
 
 
@@ -474,7 +618,7 @@ def literal_fact(path, text, line, quote, detail):
                 require(not any(_may_rebind(later, name) for later in tree.body[index + 1:]), reason)
             except RecursionError as exc:
                 raise ValueError(reason) from exc
-            return
+            return statement.value.value
     raise ValueError(reason)
 
 
@@ -505,14 +649,18 @@ def fact(flow, args):
     lines = text.splitlines()
     require(int(line) <= len(lines) and args.quote.strip() and args.quote.strip() == lines[int(line)-1].strip(),
             "补录依据与当前源码不符，拟议变更请保留在任务草案")
+    inputs = [(path, bound["sourceBinding"]["sha256"])]
+    observed = args.detail
     if "receipt" in bound:
         life["fresh"](flow.project, bound["receipt"])
+        inputs.append((bound["receipt"]["source"], bound["receipt"]["sourceBinding"]["sha256"]))
         receipt = common["read_json"](reader["local_path"](flow.project.resolve(), bound["receipt"]["source"]))
         require(receipt["log"]["sha256"] == bound["sourceBinding"]["sha256"], "读取期间实测日志已变化")
+        inputs.extend((f["path"], f["sha256"]) for f in receipt["inputs_after"]["files"] if f["kind"] == "file")
     else:
-        literal_fact(source_path, text, int(line), args.quote.strip(), args.detail)
+        observed = literal_fact(source_path, text, int(line), args.quote.strip(), args.detail)
     proof = {**bound, "line": int(line), "quote": args.quote}
-    item, revision = product_edit(flow.model, args, flow.project, proof)
+    item, revision = product_edit(flow, args, proof, inputs, observed)
     content = {k: v for k, v in item["versions"][revision-1].items() if k != "recordedAt"}
     label = "业务功能" if args.command == "feature" else "需求条款"
     hint = f'{label} 第{revision}版 {life["display"](args.detail)} {life["display"](path)} 第{line}行'
@@ -844,12 +992,12 @@ def cli():
                         ("dispatch", "查重、核权并登记原生委派与收讫"), ("approve", "核对人工②或③"),
                         ("revise", "退回用例或方案，重新委派"), ("archive", "核对人工④并按对象归档"),
                         ("defer", "保留承诺和接续条件，明确延期"), ("reopen", "按新范围恢复延期任务"),
-                        ("budget", "核对本人调整的自动修复上限"), ("minor", "记录已授权的局部改字与自检")):
+                        ("minor", "记录已授权的局部改字与自检")):
         p = cmds.add_parser(name, help=usage, description=usage)
         p.add_argument("task", help="任务标识；草案、设计及整项操作也可使用需求标识")
         if name in ("prepare", "dispatch", "approve", "revise", "archive", "defer", "reopen"):
             p.add_argument("--round", type=int, required=name not in ("approve", "archive"), help="交付轮次，架构派单填方案版次")
-        if name in ("approve", "archive", "defer", "reopen", "budget", "minor", "dispatch"):
+        if name in ("approve", "archive", "defer", "reopen", "minor", "dispatch"):
             p.add_argument("--preview", action="store_true", help="只读查看本轮授权句")
         if name in ("draft", "archive", "approve"):
             p.add_argument("--revision", type=int, required=name == "draft", help="目标草案修订，首次为 0。solution 指技术方案版次")
@@ -864,8 +1012,6 @@ def cli():
                 p.add_argument("--" + key)
             p.add_argument("--by", choices=("owner", "main"), default="main")
             p.add_argument("--bug", action="append", help="本批缺陷，可重复")
-        if name == "budget":
-            p.add_argument("--limit", type=int, required=True)
         if name == "defer":
             p.add_argument("--reason", required=True)
             p.add_argument("--next", required=True)

@@ -40,23 +40,23 @@ READER_FILES = [
 WORKFLOW_FILES = ["role-workflow.test.ts", "orchestration.test.mjs", "lite-workflow-install.test.mjs"]
 VITEST_FILES = READER_FILES + WORKFLOW_FILES
 READER_SUITES = [
-    ("test_evidence.py", 29), ("test_panorama.py", 17), ("test_second_projects.py", 6),
-    ("test_reader.py", 101), ("test_ponytail.py", 40),
-    ("test_workflow_conflicts.py", 33), ("test_atlas.py", 111), ("test_codex_host.py", 71),
+    ("test_evidence.py", 30), ("test_panorama.py", 17), ("test_second_projects.py", 6),
+    ("test_reader.py", 101), ("test_ponytail.py", 43),
+    ("test_workflow_conflicts.py", 33), ("test_atlas.py", 124), ("test_codex_host.py", 72),
     ("test_lw_connect.py", 37),
 ]
 WORKFLOW_SUITES = [
-    ("test_lifecycle.py", 104), ("test_archive.py", 17), ("test_lw_dispatch.py", 13),
-    ("test_solutions.py", 11),
+    ("test_lifecycle.py", 150), ("test_archive.py", 20), ("test_lw_dispatch.py", 14),
+    ("test_solutions.py", 20),
     ("test_feature_scan.py", 21), ("test_project.py", 26), ("test_recovery.py", 44),
 ]
 PYTHON_SUITES = READER_SUITES + WORKFLOW_SUITES
 GROUPS = {
-    "full": (VITEST_FILES, 342, PYTHON_SUITES),
+    "full": (VITEST_FILES, 345, PYTHON_SUITES),
     "reader": (READER_FILES, 321, READER_SUITES),
-    "workflow": (WORKFLOW_FILES, 21, WORKFLOW_SUITES),
+    "workflow": (WORKFLOW_FILES, 24, WORKFLOW_SUITES),
 }
-BROWSER_ATLAS_MINIMUM = 33
+BROWSER_ATLAS_MINIMUM = 42
 CODEX_BASELINE = "0.177.3"
 WINDOWS_PATHS = "test_evidence.EvidenceTest.test_partly_anchored_windows_paths_are_rejected_before_execution"
 POSIX_DIRECTORY = "test_lw_connect.ConnectTests.test_directory_swap_cannot_redirect_writes_or_cleanup_into_another_root"

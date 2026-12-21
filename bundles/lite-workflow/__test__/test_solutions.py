@@ -85,6 +85,160 @@ class SolutionTests(base.LifecycleFixture):
         self.assertEqual(author["role"], reviewer["role"])
         self.assertNotEqual(author["receipt"]["thread"], reviewer["receipt"]["thread"])
 
+    def test_design_blocker_survives_a_favourable_review_until_a_new_edition(self):
+        self.start()
+        issue = "旧端不能区分提交失败与 <结果未知>，接口负责人须确认回查方式"
+        report = dict(self.report(), blockers=[issue], **self.file("方案1.md", issue))
+        self.stage("architecture", report, "R17")
+        # Preserve the independent receipt, even if the reviewer missed a declared gap.
+        self.assertEqual(self.review_solution()["solution"]["blockers"], [issue])
+        status = self.cmd("solutions", "R17")["solutions"][0]
+        self.assertEqual(status["status"], "需修订")
+        self.assertEqual(status["review"]["verdict"], "pass")
+        self.assertIn(issue, self.cmd("resume", "T1")["solutions"][0]["blockers"])
+        page = self.snapshot()["handbook.html"].decode()
+        self.assertIn("本版采用前须解决", page)
+        self.assertIn("独立评审通过也不能解除", page)
+        self.assertIn("&lt;结果未知&gt;", page)
+        self.assertNotIn("<结果未知>", page)
+        for action in ("approve", "archive"):
+            self.reject(action, "R17", "solution", "--revision", 1, "--preview", message="阻塞.*新版")
+        self.reject("prepare", "T1", "--round", 1, data=dict(self.params, solution=1), message="采用依据")
+        self.round = 2
+        self.design_solution()
+        self.reject("approve", "R17", "solution", "--revision", 2, "--preview", message="独立回执")
+        self.review_solution()
+        self.approved("approve", "R17", "solution", "--revision", 2)
+        current, prior = self.cmd("solutions", "R17")["solutions"]
+        self.assertEqual((current["status"], prior["blockers"]), ("已采用", [issue]))
+
+    def test_plan_blocker_prevents_start_without_forcing_a_formal_design(self):
+        self.start()
+        self.cmd("prepare", "T1", "--round", 1, data=self.params)
+        issue = "消息写入后丢失确认，后端负责人须明确 <去重键> 才能避免重复入账"
+        self.stage("plan", dict(self.plan, blockers=[issue], **self.file("plan.md", issue)))
+        page = self.snapshot()["handbook.html"].decode()
+        self.assertIn("本稿开工前须解决", page)
+        self.assertIn("&lt;去重键&gt;", page)
+        self.assertNotIn("<去重键>", page)
+        self.stage("design", self.design)
+        self.stage("cases", base.PASS)
+        self.reject("approve", "T1", "both", "--round", 1, "--preview", message="阻塞.*修订")
+        self.approved("approve", "T1", "cases", "--round", 1)
+        self.reject("approve", "T1", "start", "--round", 1, "--preview", message="阻塞")
+        self.reject("dispatch", "T1", "develop", "--round", 1, "--request", "early", "--action", "open",
+                    message="阻塞")
+        resume = self.cmd("resume", "T1")
+        self.assertEqual(resume["gate"]["status"], "paused")
+        self.assertIn("阻塞", resume["gate"]["reason"])
+        self.assertEqual(resume["status"]["status"], "blocked")
+        self.assertIn("修订", resume["status"]["next"])
+        self.cmd("revise", "T1", "plan", "--round", 1, "--generation", 1)
+        changes = "按租户与流水号防重。上线前须由值班人核实告警窗口，尚未演练"
+        updated = self.file("plan2.md", changes)
+        self.stage("plan", dict(self.plan, detail=changes, version="p2", blockers=[], **updated))
+        self.reject("dispatch", "T1", "develop", "--round", 1, "--request", "still-early", "--action", "open",
+                    message="人工决定")
+        self.approved("approve", "T1", "start", "--round", 1)
+        self.stage("develop", self.code())
+
+    def test_replayed_design_is_recorded_but_needs_a_changed_original_and_a_fresh_review(self):
+        self.start()
+        issue = "旧端无法识别写入结果，客户端负责人须给出兼容分支"
+        self.stage("architecture", dict(self.report(), blockers=[issue], **self.file("方案1.md", issue)), "R17")
+        self.review_solution()
+        self.round = 2
+        self.stage("architecture", dict(self.report(2), **self.file("方案2.md", issue)), "R17")
+        self.review_solution()
+        # Preserve both receipts exactly. The decision has to account for past blockers, too.
+        author = self.model()["requirements"][0]["solutions"][-1]["reviews"][0]["report"]
+        self.assertNotIn("blockers", author)
+        current = self.cmd("solutions", "R17")["solutions"][0]
+        self.assertEqual(current["status"], "需修订")
+        self.assertIn("原件", current["blockers"][0])
+        self.reject("approve", "R17", "solution", "--revision", 2, "--preview", message="阻塞")
+        self.round = 3
+        self.accept()
+        page = self.snapshot()["handbook.html"].decode()
+        self.assertIn("历史阻塞", page)
+        self.assertNotIn("请提交新版", page)
+
+    def test_plan_replay_and_overwrite_remain_revisable_on_the_same_round(self):
+        self.start()
+        self.cmd("prepare", "T1", "--round", 1, data=self.params)
+        self.stage("design", self.design)
+        self.stage("cases", base.PASS)
+        self.approved("approve", "T1", "cases", "--round", 1)
+        issue = "消费确认丢失时有重复入账风险，需明确去重键"
+        self.stage("plan", dict(self.plan, blockers=[issue], **self.file("plan.md", issue)))
+        for version, path, body in (("p2", "again.md", issue), ("p3", "plan.md", "覆盖了旧计划")):
+            self.cmd("revise", "T1", "plan", "--round", 1, "--generation", int(version[1]) - 1)
+            self.stage("plan", dict(self.plan, version=version, blockers=[], **self.file(path, body)))
+            self.assertEqual(self.cmd("resume", "T1")["status"]["status"], "blocked")
+            self.reject("approve", "T1", "start", "--round", 1, "--preview", message="阻塞")
+        self.cmd("revise", "T1", "plan", "--round", 1, "--generation", 3)
+        self.stage("plan", dict(self.plan, version="p4", **self.file("ready.md", "已明确租户和单据号防重")))
+        self.approved("approve", "T1", "start", "--round", 1)
+        page = self.snapshot()["handbook.html"].decode()
+        self.assertIn("历史稿 · p1", page)
+        self.assertIn("当前稿 · p4", page)
+        self.assertNotIn("本稿开工前须解决", page)
+
+    def test_plan_blockers_follow_the_same_goal_across_rounds_only(self):
+        self.start()
+        self.cmd("prepare", "T1", "--round", 1, data=self.params)
+        issue = "提交超时后能否重发未定，须由产品明确"
+        plan = dict(self.plan, **self.file("plan.md", "读回当前记录，不自动重发"))
+        self.stage("plan", dict(plan, blockers=[issue]))
+        self.round = 2
+        self.cmd("prepare", "T1", "--round", 2, data=dict(self.params, reason="复核失败重试"))
+        self.stage("plan", dict(plan, version="p2"))
+        self.assertEqual(self.cmd("resume", "T1")["status"]["status"], "blocked")
+        self.cmd("draft", "R17", "--revision", 1, data=dict(self.target, detail="超时后只允许回查，不能重发"))
+        self.stage("requirements", base.DUAL, "R17")
+        self.round = 3
+        self.cmd("prepare", "T1", "--round", 3, data=self.params)
+        self.stage("plan", dict(plan, version="p3"))
+        self.assertEqual(self.cmd("resume", "T1")["status"]["status"], "active")
+
+    def test_blocker_descriptions_must_be_lists_of_non_blank_text(self):
+        self.start()
+        flow = self.tools["life"]["Workflow"](self.model(), self.root, self.host)
+        for stage in ("architecture", "plan"):
+            for bad in (False, None, "没有", [""], ["  "], [42]):
+                with self.subTest(stage=stage, bad=bad), self.assertRaises(ValueError):
+                    report = self.report() if stage == "architecture" else self.plan
+                    self.tools["life"]["dispatcher"]()["check_report"](
+                        flow, {"stage": stage, "round": 1},
+                        dict(report, blockers=bad), None, {})
+
+    def test_blockers_are_visible_only_with_the_matching_selected_source(self):
+        from test_atlas import atlas
+        self.start()
+        self.cmd("prepare", "T1", "--round", 1, data=self.params)
+        plan_gap, solution_gap = "重复消费没有去重依据", "旧版无法回读新写入"
+        self.stage("plan", dict(self.plan, blockers=[plan_gap]))
+        self.stage("architecture", dict(self.report(), blockers=[solution_gap]), "R17")
+        scope = {"model": ".requirements/panorama/model.json", "product": "spec.md", "ui": "page.html"}
+
+        def check(exposed):
+            graph = atlas.Atlas(self.root.resolve(), scope, {})
+            plan = graph.data["tasks"][0]["rounds"][0]
+            solution = graph.data["requirements"][0]["solutions"][0]
+            for record, reason in ((plan, plan_gap), (solution, solution_gap)):
+                self.assertEqual(record.get("blockers", []), [reason] if exposed else [])
+                self.assertEqual(reason in graph.body.decode(), exposed)
+            if not exposed:
+                self.assertNotIn("file", solution["source"])
+                self.assertFalse(any(ref.get("file") for ref in plan["materials"]))
+
+        check(False)
+        scope.update(plan="plan.md", solution="方案1.md")
+        check(True)
+        self.file("plan.md", "新一版实施稿")
+        self.file("方案1.md", "新一版设计稿")
+        check(False)
+
     def test_selected_design_cannot_be_dropped_or_grant_start_permission(self):
         self.start()
         self.accept()
@@ -213,6 +367,40 @@ class SolutionTests(base.LifecycleFixture):
         self.plan_round()
         self.deliver()
         self.assertEqual(self.model()["tasks"][0]["rounds"][-1]["solution"], 2)
+
+    def check_split_revision(self, first, peer):
+        self.target["scope"] = ["PC", "服务端"]
+        self.start()
+        self.accept()
+        self.params.update(solution=1, scope=self.target["scope"], integration="required",
+                           files=["front.py", "back.py"])
+        self.plan_round()
+        opened = self.dispatch("T1", "develop", request=first, data={**base.SPLIT, "part": first})
+        base.LifecycleTest.part_writer(self, opened, self.code(first))
+        self.round = 2
+        report = dict(self.report(2), choice="A")
+        self.stage("architecture", report, "R17")
+        self.review_solution()
+        self.approved("approve", "R17", "solution", "--revision", 2)
+        self.round = 1
+        self.assertEqual(self.dispatch("T1", "develop", request=first, action="inspect")["effect"], "lookup")
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "paused")
+        command = ("dispatch", "T1", "develop", "--round", 1, "--request", peer, "--action", "open")
+        self.reject(*command, "--preview", data={"part": peer}, message="技术方案已更新")
+        self.assertIsNone(base.LifecycleTest.part_ack(self, first))
+        self.reject(*command, data={"part": peer}, message="技术方案已更新")
+        self.assertNotIn(peer, self.model()["tasks"][0]["dispatches"])
+        self.round = 2
+        self.params["solution"] = 2
+        self.plan_round()
+        new = self.dispatch("T1", "develop", request=peer, data={**base.SPLIT, "part": peer})
+        self.assertEqual((new["effect"], new["solution"]["choice"]), ("create", "A"))
+
+    def test_new_solution_blocks_first_backend_dispatch_but_keeps_frontend_receipt(self):
+        self.check_split_revision("front", "back")
+
+    def test_new_solution_blocks_first_frontend_dispatch_but_keeps_backend_receipt(self):
+        self.check_split_revision("back", "front")
 
     def test_launched_work_keeps_its_own_version_while_a_new_one_is_reviewed(self):
         self.start()

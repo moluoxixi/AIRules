@@ -4,9 +4,13 @@ role_version: 0.1.0
 status: experimental
 canonical_root: bundles/matt
 description: Development role using Matt Pocock's skills and shared coding and frontend tools.
-extends_roles: [development]
+extends_roles: []
 provides:
   capabilities:
+    - common
+    - coding
+    - productivity
+    - frontend
     - engineering
 installation:
   project: {agents: [], commands: []}

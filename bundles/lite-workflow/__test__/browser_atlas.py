@@ -193,6 +193,79 @@ A[保存] --> B[刷新]
         expect(page.locator(".title h1")).to_have_text("方案1.md")
         self.assertEqual(before, case.snapshot())
 
+    def test_unresolved_design_and_plan_appear_at_the_right_decision(self):
+        from test_solutions import SolutionTests
+        case = SolutionTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.start()
+        case.cmd("prepare", "T1", "--round", 1, data=case.params)
+        plan_gap = "消费已写入但确认丢失，后端负责人须明确去重键"
+        design_gap = "旧客户端遇到 <未知状态> 可能重复提交"
+        case.stage("plan", dict(case.plan, blockers=[plan_gap], **case.file("plan.md", plan_gap)))
+        case.stage("architecture", dict(case.report(), blockers=[design_gap],
+                                        **case.file("方案1.md", design_gap)), "R17")
+        case.review_solution()
+        before = case.snapshot()
+        scope = dict(model=".requirements/panorama/model.json", product="spec.md", ui="page.html",
+                     solution="方案1.md", plan="plan.md")
+        self.use_map(case.root, scope, {})
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.view("req/R17", "撤回")
+        decision = self.page.locator("details").filter(has_text="技术方案第 1 版")
+        for phrase in ("需修订", "采用前须解决", design_gap, "重新独立评审", "通过，原稿仍有阻塞项"):
+            expect(decision).to_contain_text(phrase)
+        expect(decision).not_to_contain_text("待本人选择")
+        self.assertFalse(self.page.evaluate("document.documentElement.scrollWidth > innerWidth"))
+        decision.scroll_into_view_if_needed()
+        self.capture("decision-blockers")
+        self.view("progress", "项目进展")
+        revisions = self.page.locator(".next-actions > div").filter(has_text="待修订")
+        expect(revisions).to_contain_text(design_gap)
+        expect(revisions).to_contain_text(plan_gap)
+        expect(self.page.locator(".next-actions").get_by_text("可选下一步")).to_have_count(0)
+        self.assertFalse(self.page.evaluate("document.documentElement.scrollWidth > innerWidth"))
+        self.view("task/T1", "撤回接口")
+        plan = self.page.locator("details").filter(has_text="第 1 轮 · 目标 1")
+        expect(plan).to_contain_text("开工前须解决")
+        expect(plan).to_contain_text(plan_gap)
+        self.assertFalse(self.page.evaluate("document.documentElement.scrollWidth > innerWidth"))
+        self.assertEqual(before, case.snapshot())
+
+    def test_changed_design_sources_and_earlier_plans_are_not_current_actions(self):
+        from test_solutions import SolutionTests
+        case = SolutionTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.start()
+        case.cmd("prepare", "T1", "--round", 1, data=case.params)
+        old = "旧目标的开工阻塞"
+        case.stage("plan", dict(case.plan, blockers=[old]))
+        case.stage("architecture", dict(case.report(), blockers=["旧端无法识别状态"]), "R17")
+        scope = dict(model=".requirements/panorama/model.json", product="spec.md", ui="page.html", plan="plan.md")
+        self.use_map(case.root, scope, {})
+        self.view("progress", "项目进展")
+        actions = self.page.locator(".next-actions > div").filter(has_text="待修订")
+        expect(actions).to_contain_text("技术方案第 1 版")
+        expect(actions).to_contain_text("未选择")
+        expect(actions).not_to_contain_text("旧端无法识别状态")
+        case.file("方案1.md", "无关的新内容")
+        scope["solution"] = "方案1.md"
+        self.use_map(case.root, scope, {})
+        self.view("req/R17", "撤回")
+        card = self.page.locator("details").filter(has_text="技术方案第 1 版")
+        card.locator("summary").first.click()
+        expect(card).to_contain_text("原件已变")
+        expect(card.get_by_role("link")).to_have_count(0)
+        case.cmd("draft", "R17", "--revision", 1, data=dict(case.target, detail="新目标待审"))
+        self.use_map(case.root, scope, {})
+        self.view("progress", "项目进展")
+        expect(self.page.locator(".next-actions")).not_to_contain_text(old)
+        self.view("task/T1", "撤回接口")
+        plan = self.page.locator("details").filter(has_text="第 1 轮 · 目标 1")
+        expect(plan).to_contain_text("历史阻塞")
+        expect(plan).not_to_contain_text("开工前须解决")
+
     def test_adjacent_references_render_and_navigate(self):
         sample = self.fixture
         sample.file("public.md", "# 公开原件")
@@ -351,12 +424,52 @@ A[保存] --> B[刷新]
         expect(page.locator(".tabs [aria-current]")).to_have_text("状态变化")
         expect(page.locator('.board a[href="#clause/R17/c"]')).to_be_focused()
 
+    def test_repair_progress_links_only_open_selected_originals(self):
+        case = self.fixture.project_case()
+        case.finish_consecutive_repair()
+        scope = dict(model=".requirements/panorama/model.json", product="spec.md", ui="page.html", plan="plan.md",
+                     cases="cases.md", code="T1.py", extra="extra.py", second="third.json", finding="evidence.log")
+        self.fixture.proofs(case, scope)
+        before = case.snapshot()
+        self.use_map(case.root.resolve(), scope, {})
+        self.view("task/T1", "撤回接口")
+        panel = self.page.locator("section.panel").filter(
+            has=self.page.get_by_role("heading", name="修复接手", exact=True))
+        expect(panel).to_contain_text("接手单 third")
+        expect(panel).to_contain_text("未核实")
+        link = panel.get_by_role("link", name=re.compile("修复进展原件"))
+        expect(link).to_have_count(1)
+        link.click()
+        self.assertIn("#" + self.file_route("second/third.json") + "/", self.page.url)
+        reverse = self.page.locator('aside a[href="#task/T1"]')
+        expect(reverse).to_have_count(1)
+        reverse.click()
+        issue = self.page.locator("section.panel").filter(
+            has=self.page.get_by_role("heading", name="缺陷记录", exact=True))
+        issue.get_by_role("link", name=re.compile("evidence.log")).first.click()
+        expect(self.page.locator(".code-view")).to_be_visible()
+        expect(reverse).to_have_count(1)
+        self.assertEqual(case.snapshot(), before)
+
+        scope["first"] = "second.json"
+        case.file("second.json", '{"task": "T_OTHER"}')
+        case.file("evidence.log", "其他任务的证据")
+        self.use_map(case.root.resolve(), scope, {})
+        self.view("task/T1", "撤回接口")
+        expect(panel).to_contain_text("原件已变")
+        expect(link).to_have_count(1)
+        expect(panel.get_by_role("link", name=re.compile("second.json"))).to_have_count(0)
+        expect(issue.get_by_role("link", name=re.compile("evidence.log"))).to_have_count(0)
+        for key in ("first/second.json", "finding/evidence.log"):
+            self.view(self.file_route(key) + "/0", key.split("/")[1])
+            expect(reverse).to_have_count(0)
+
     def test_project_roles_blocker_actions_and_exact_card(self):
         self.project_sample()
         page = self.page
         self.assertEqual(self.model.data["progress"], dict(done=1, total=3, history=0))
         self.assertEqual(self.model.data["riskLinks"], [[dict(kind="task", id="T2")]])
-        derived = {"riskLinks", "requirementProgress", "snapshot"}
+        derived = {"riskLinks", "requirementProgress", "taskReferences", "snapshot"}
         original = {k: v for k, v in self.model.data.items() if k not in derived}
         self.assertEqual(self.model.data["requirementProgress"], {"R17": "已交付待归档", "R18": "进行中"})
         self.assertEqual(self.model.version, test_atlas.atlas_sources.digest(
@@ -1140,6 +1253,207 @@ A[保存] --> B[刷新]
         expect(page.locator(".title h1")).to_have_text("项目资料")
         self.view("feature/save", "保存申请")
         expect(page.locator(".feature-number")).to_have_count(0)
+
+    def test_disputed_filter_and_keyboard_navigation_include_clause_only_conflicts(self):
+        sample, page = self.fixture, self.page
+        sample.clause["conflict"] = "分店与总部通知对象不一致"
+        sample.guide["requirements"].extend([
+            dict(id="R18", title="撤回", conflict="撤回期限未定"),
+            dict(id="R19", title="归档", conflict="归档方式未定",
+                 clauses=[dict(id="rule", title="归档载体", conflict="格式未定")]),
+            dict(id="R20", title="无争议"),
+        ])
+        self.use_map(sample.root, sample.source, sample.guide)
+        self.view("overview", "业务地图")
+        expect(page.locator(".next-actions")).to_contain_text("R17 · 确认业务规则")
+        page.get_by_role("link", name="需求中心", exact=True).press("Enter")
+        expect(page.locator(".req-row")).to_have_count(4)
+        audit = page.get_by_label("按审核结论筛选")
+        audit.select_option("disputed")
+        expect(page.locator(".req-row")).to_have_count(3)
+        expect(page.locator(".tabs a").first).to_contain_text("全部需求3")
+        for rid in ("R17", "R18", "R19"):
+            row = page.locator(f'.req-row:has(a[href="#req/{rid}"])')
+            expect(row.locator(".req-meta .badge", has_text="待确认")).to_have_count(1)
+        expect(page.locator('.req-row a[href="#req/R20"]')).to_have_count(0)
+        page.locator('.req-row a[href="#req/R17"]').press("Enter")
+        expect(page.locator("main")).to_contain_text("业务规则待确认")
+        page.locator(".tooltip").focus()
+        expect(page.get_by_role("tooltip")).to_contain_text("确认口径")
+        page.locator('a[href="#clause/R17/c"]').press("Enter")
+        expect(page.locator(".heading")).to_contain_text("分店与总部通知对象不一致")
+        page.get_by_role("button", name="返回").press("Enter")
+        page.get_by_role("button", name="返回").press("Enter")
+        expect(audit).to_have_value("disputed")
+        audit.select_option("pending")
+        expect(page.locator(".req-row")).to_have_count(4)
+        self.view("tasks", "任务中心")
+        expect(page.locator(".audit-brief").first).to_contain_text("规则待确认")
+
+    def test_task_references_survive_missing_or_partial_model_selection(self):
+        sample, page = self.fixture, self.page
+        sample.guide["requirements"][0]["clauses"] = [sample.clause]
+        scope = {k: v for k, v in sample.source.items() if k != "history"}
+        self.use_map(sample.root, scope, sample.guide)
+        self.assertEqual(self.model.data["tasks"], [])
+        self.assertEqual(self.model.data["progress"]["total"], 0)
+        self.view("overview", "业务地图")
+        metric = page.locator('.metric[href="#tasks"]')
+        expect(metric).to_contain_text("缺少 1 项任务原件")
+        expect(metric).not_to_contain_text("还未拆分任务")
+        metric.press("Enter")
+        expect(page.locator(".task-gap")).to_contain_text("T01")
+        expect(page.locator("main")).not_to_contain_text("没有符合条件的任务")
+        page.keyboard.press("Control+k")
+        page.locator("#query").fill("T01")
+        page.locator('#matches a[href="#clause/R17/c"]').press("Enter")
+        expect(page.locator(".title h1")).to_have_text("刷新列表")
+        page.set_viewport_size({"width": 320, "height": 820})
+        for route, title in (("clause/R17/c", "刷新列表"), ("req/R17", "保存"), ("feature/save", "保存申请")):
+            self.view(route, title)
+            expect(page.locator(".task-gap")).to_contain_text("T01")
+            expect(page.locator(".task-gap")).to_contain_text(".requirements/panorama/model.json")
+            expect(page.locator("main")).not_to_contain_text("没有关联任务")
+            expect(page.locator('main a[href^="#task/"]')).to_have_count(0)
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        page.locator('.task-gap a[href="#sources"]').press("Enter")
+        expect(page.locator(".title h1")).to_have_text("项目资料")
+        expect(page.locator("main")).not_to_contain_text("history")
+        self.view("requirements", "需求中心")
+        expect(page.locator(".req-meta")).to_contain_text("1 项任务缺少原件")
+        sample.clause["tasks"] = ["T01", "T-077"]
+        self.use_map(sample.root, sample.source, sample.guide)
+        self.view("clause/R17/c", "刷新列表")
+        expect(page.locator(".task-gap")).to_contain_text("T-077")
+        expect(page.locator(".task-gap")).not_to_contain_text("T01")
+        expect(page.locator('a[href="#task/T-077"]')).to_have_count(0)
+        page.locator('a[href="#task/T01"]').press("Enter")
+        expect(page.locator(".title h1")).to_have_text("核对提交结果 01")
+        sample.clause["tasks"] = ["T01"]
+        self.use_map(sample.root, sample.source, sample.guide)
+        self.view("clause/R17/c", "刷新列表")
+        expect(page.locator(".task-gap")).to_have_count(0)
+        expect(page.locator('a[href="#task/T01"]')).to_have_count(1)
+        sample.clause["tasks"] = []
+        self.use_map(sample.root, scope, sample.guide)
+        self.view("clause/R17/c", "刷新列表")
+        expect(page.locator(".task-gap")).to_contain_text("T01")
+        sample.clause["evidence"] = []
+        self.use_map(sample.root, scope, sample.guide)
+        self.view("clause/R17/c", "刷新列表")
+        expect(page.locator(".task-gap")).to_have_count(0)
+        expect(page.locator("main")).to_contain_text("此范围还没有关联任务")
+
+    def test_evidence_only_links_survive_selection_without_assigning_the_task(self):
+        sample, page = self.fixture, self.page
+        sample.guide["requirements"][0]["clauses"] = [sample.clause]
+        sample.clause["tasks"] = []
+        sample.guide["features"].append(dict(id="other", title="其他功能"))
+        sample.guide["requirements"].append(dict(id="R18", title="其他需求"))
+        self.use_map(sample.root, sample.source, sample.guide)
+        req = self.model.data["requirements"][0]
+        self.assertEqual(req["tasks"], [])
+        self.assertEqual(self.model.data["tasks"][0]["requirements"], [])
+        self.assertEqual(self.model.data["tasks"][0]["features"], [])
+        self.assertEqual(self.model.data["progress"], dict(total=0, done=0, history=28))
+        self.assertIn("条款引用 · T01", test_atlas.atlas_facts.brief(self.model.data))
+        page.set_viewport_size({"width": 320, "height": 820})
+        self.view("requirements", "需求中心")
+        expect(page.locator(".req-meta").first).to_contain_text("1 项任务可查")
+        for route, title in (("req/R17", "保存"), ("feature/save", "保存申请"), ("risk/0", "待核对事项 1"),
+                             ("clause/R17/c", "刷新列表")):
+            self.view(route, title)
+            expect(page.locator('main a[href="#task/T01"]')).to_contain_text("条款引用")
+            expect(page.locator(".task-gap")).to_have_count(0)
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        page.locator('main a[href="#task/T01"]').press("Enter")
+        expect(page.locator(".title h1")).to_have_text("核对提交结果 01")
+        expect(page.locator('main a[href="#clause/R17/c"]')).to_have_count(1)
+        for destination in ("req/R17", "feature/save"):
+            expect(page.locator(f'main a[href="#{destination}"]')).to_contain_text("条款引用")
+        expect(page.locator("main")).not_to_contain_text("独立任务，尚未关联需求")
+        self.view("tasks?req=R17&feature=save", "任务中心")
+        expect(page.locator(".workrow>a:first-child small")).to_have_text(["T01"])
+        expect(page.locator(".workrow")).to_contain_text("条款引用")
+        page.get_by_label("筛选功能").select_option("other")
+        expect(page.locator(".workrow")).to_have_count(0)
+        page.get_by_label("筛选需求").select_option("R18")
+        page.get_by_label("筛选功能").select_option("save")
+        expect(page.locator(".workrow")).to_have_count(0)
+
+    def test_unverified_evidence_only_mentions_never_link_or_count_as_delivery(self):
+        sample, page = self.fixture, self.page
+        sample.guide["requirements"][0]["clauses"] = [sample.clause]
+        sample.clause["tasks"] = []
+        for proof in sample.clause["evidence"]:
+            proof.update(task="T01", case="TC01", round=2)
+        scope = {k: v for k, v in sample.source.items() if k not in ("history", "evidence")}
+        for history in (False, True):
+            if history:
+                scope["history"] = sample.source["history"]
+            self.use_map(sample.root, scope, sample.guide)
+            self.assertEqual(self.model.data["progress"]["total"], 0)
+            self.assertIn("任务引用待核对 · T01", test_atlas.atlas_facts.brief(self.model.data))
+            self.view("overview", "业务地图")
+            expect(page.locator('.metric[href="#tasks"]')).to_contain_text("任务引用待核对")
+            self.view("requirements", "需求中心")
+            expect(page.locator(".req-meta")).to_contain_text("1 项任务引用待核对")
+            for route, title in (("req/R17", "保存"), ("feature/save", "保存申请"), ("clause/R17/c", "刷新列表"),
+                                 ("tasks?req=R17&feature=save", "任务中心"), ("progress", "项目进展")):
+                self.view(route, title)
+                expect(page.locator(".task-gap")).to_contain_text("任务引用待核对 · T01")
+                expect(page.locator('main a[href="#task/T01"]')).to_have_count(0)
+                expect(page.locator("main")).not_to_contain_text("没有关联任务")
+
+    def test_parent_dispute_keeps_the_passing_clause_and_explains_the_hold_on_deep_links(self):
+        sample, page = self.fixture, self.page
+        sample.guide["requirements"][0].update(clauses=[sample.clause], conflict="是否应通知总店仍未确认")
+        sample.clause.update(targets=["电脑"], evidence=sample.clause["evidence"][:1])
+        self.use_map(sample.root, sample.source, sample.guide)
+        clause = self.model.data["requirements"][0]["clauses"][0]
+        self.assertEqual((clause["status"], clause["conflict"]), ("已满足", ""))
+        for route, title in (("feature/save", "保存申请"), ("step/start/0", "保存"),
+                             ("task/T01", "核对提交结果 01"), ("clause/R17/c", "刷新列表")):
+            self.view(route, title)
+            expect(page.locator("main")).to_contain_text("已满足")
+            expect(page.locator("main")).to_contain_text("R17 的业务规则待确认")
+            expect(page.locator("main")).to_contain_text("是否应通知总店仍未确认")
+            expect(page.locator("main")).to_contain_text("暂停执行")
+        expect(page.locator(".proof")).to_contain_text("通过")
+
+    def test_sibling_dispute_pauses_only_its_requirement_on_deep_links(self):
+        sample, page = self.fixture, self.page
+        page.set_viewport_size({"width": 320, "height": 820})
+        sample.clause.update(targets=["电脑"], evidence=sample.clause["evidence"][:1])
+        sample.guide["features"].extend([dict(id="alert", title="触发通知"), dict(id="cancel", title="取消")])
+        sample.guide["requirements"][0]["clauses"] = [
+            sample.clause,
+            dict(id="again", title="再次提交", feature="save", refs=["client/save.ts#L1"], tasks=["T01"]),
+            dict(id="notice", title="通知收件人", feature="alert", conflict="是否通知总部存在争议"),
+        ]
+        sample.guide["requirements"].append(dict(id="R18", title="其他需求", clauses=[
+            dict(id="cancel", title="取消提交", feature="cancel", tasks=["T02"]),
+        ]))
+        self.use_map(sample.root, sample.source, sample.guide)
+        main = page.locator("main")
+        hold = main.locator(".issue", has_text="R17 的业务规则待确认")
+        for route, title in (("feature/save", "保存申请"), ("flow/start", "保存"), ("task/T01", "核对提交结果 01"),
+                             ("step/start/0", "保存"), ("clause/R17/c", "刷新列表")):
+            self.view(route, title)
+            expect(main).to_contain_text("已满足")
+            expect(hold).to_have_count(1)
+            expect(hold).to_contain_text("验收条款存在争议")
+            expect(hold).to_contain_text("整项需求暂停执行")
+            expect(hold).to_contain_text("独立复审")
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        expect(page.locator(".proof")).to_contain_text("通过")
+        self.view("clause/R17/notice", "通知收件人")
+        expect(page.locator(".heading")).to_contain_text("是否通知总部存在争议")
+        for route, title in (("feature/cancel", "取消"), ("clause/R18/cancel", "取消提交"),
+                             ("task/T02", "核对提交结果 02")):
+            self.view(route, title)
+            expect(main).not_to_contain_text("业务规则待确认")
+            expect(main).not_to_contain_text("暂停执行")
 
     def test_conflict_is_one_decision_with_direct_clause_evidence(self):
         case, scope = self.fixture.failed_round(kind="rule", verdict="fail")

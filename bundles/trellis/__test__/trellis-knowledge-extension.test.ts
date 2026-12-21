@@ -628,3 +628,482 @@ describe('ensurePythonCommand', () => {
     expect(fs.readFileSync(file, 'utf8')).toBe('mine')
   })
 })
+
+const settingsPaths = [
+  { platform: 'claude', settings: '.claude/settings.json', instructions: 'CLAUDE.md', skills: '.claude/skills' },
+  { platform: 'codex', settings: '.codex/hooks.json', instructions: 'AGENTS.md', skills: '.agents/skills' },
+]
+const receipt = '.trellis/airules-init-manifest.json'
+const backupDirectory = '.trellis/.airules-init-backups'
+const marker = '--airules-trellis-knowledge-hook'
+
+function writeFixture(root: string, relative: string, text: string, mode = 0o600) {
+  const target = path.join(root, relative)
+  fs.mkdirSync(path.dirname(target), { recursive: true })
+  fs.writeFileSync(target, text)
+  fs.chmodSync(target, mode)
+  return target
+}
+
+function checkMode(target: string, mode: number) {
+  if (process.platform !== 'win32')
+    expect(fs.statSync(target).mode & 0o777).toBe(mode)
+}
+
+function readText(root: string, relative: string) {
+  return fs.readFileSync(path.join(root, relative), 'utf8')
+}
+
+function runInstaller(root: string, args: string[], mask = 0o022) {
+  const script = path.join(skillRoot, 'scripts/install-extension.mjs')
+  return spawnSync(process.execPath, [
+    '--input-type=module',
+    '--eval',
+    `process.umask(${mask}); await import('node:url').then(({pathToFileURL}) => import(pathToFileURL(process.argv[1])))`,
+    script,
+    '--project',
+    root,
+    ...args,
+  ], { encoding: 'utf8', cwd: root })
+}
+
+// Capture the version 1.0 format independently of the current installer.
+// Direct and nested marked commands disappeared, but empty groups survived.
+function legacyHookFixture({ platform, settings }: typeof settingsPaths[number]) {
+  const root = projectFixture()
+  const digest = (text: string) => createHash('sha256').update(text).digest('hex')
+  const manual = { type: 'command', command: `echo ${marker}` }
+  const kept = { command: 'echo keep' }
+  const original = ` ${JSON.stringify({
+    env: { key: 'before' },
+    hooks: {
+      UserPromptSubmit: [
+        { powershell: `echo ${marker}` },
+        { hooks: [manual] },
+        { matcher: '*', hooks: [manual, kept, { bash: `echo ${marker}` }] },
+        { hooks: [] },
+      ],
+    },
+  })}\r\n`
+  const managed = { hooks: [{ type: 'command', command: `python3 -X utf8 .trellis/scripts/knowledge-hook.py --platform ${platform} --event prompt ${marker}`, timeout: 15 }] }
+  const installed = `${JSON.stringify({
+    env: { key: 'before' },
+    hooks: { UserPromptSubmit: [{ matcher: '*', hooks: [kept] }, { hooks: [] }, managed] },
+  }, null, 2)}\n`
+  const entry = {
+    kind: 'json-hook',
+    installedHash: digest(installed),
+    ownership: { type: 'modified', originalContent: Buffer.from(original).toString('base64'), originalHash: digest(original) },
+    sourceHash: digest(JSON.stringify(managed)),
+  }
+  const manifest = { schemaVersion: 1, generatorVersion: '1.0.0', platforms: [platform], entries: { [settings]: entry } }
+  const target = writeFixture(root, settings, installed, 0o644)
+  writeFixture(root, receipt, JSON.stringify(manifest), 0o644)
+  return { root, installed, original, target, backup: `${backupDirectory}/${digest(settings)}.bak` }
+}
+
+describe('extension ownership and discovery', () => {
+  it.each(settingsPaths)('keeps exact $platform settings and instructions private across installs and removal', ({ platform, settings, instructions }) => {
+    const root = projectFixture()
+    const original = ' { "env" : {"token":"fixture-only-secret } \\"["}, "integer":9007199254740993,\r\n "hooks": {"UserPromptSubmit" : [ {"command":"existing"}  ]} }\r\n'
+    const rules = '# Private project rules\r\n\r\n'
+    const settingsPath = writeFixture(root, settings, original)
+    const rulesPath = writeFixture(root, instructions, rules, 0o640)
+
+    for (const mask of [0o022, 0o077, 0]) {
+      const run = runInstaller(root, ['--platform', platform], mask)
+      expect(run.status, run.stderr).toBe(0)
+      checkMode(settingsPath, 0o600)
+      checkMode(rulesPath, 0o640)
+      checkMode(path.join(root, receipt), 0o600)
+      const installed = readText(root, settings)
+      expect(installed).toContain('9007199254740993')
+      expect(JSON.parse(installed).hooks.UserPromptSubmit).toHaveLength(2)
+      const manifest = readText(root, receipt)
+      expect(manifest).not.toContain('originalContent')
+      for (const secret of [original, rules, 'fixture-only-secret']) {
+        expect(manifest).not.toContain(secret)
+        expect(manifest).not.toContain(Buffer.from(secret).toString('base64'))
+      }
+      expect(fs.existsSync(path.join(root, backupDirectory))).toBe(false)
+    }
+
+    const before = readText(root, settings)
+    expect(runInstaller(root, ['--uninstall', '--dry-run']).status).toBe(0)
+    expect(readText(root, settings)).toBe(before)
+    const remove = runInstaller(root, ['--uninstall'])
+    expect(remove.status, remove.stderr).toBe(0)
+    expect(readText(root, settings)).toBe(original)
+    expect(readText(root, instructions)).toBe(rules)
+    checkMode(settingsPath, 0o600)
+    checkMode(rulesPath, 0o640)
+    expect(fs.existsSync(path.join(root, receipt))).toBe(false)
+    expect(fs.existsSync(path.join(root, '.trellis/knowledge/index.md'))).toBe(true)
+    expect(fs.existsSync(path.join(root, '.trellis/scripts/knowledge-hook.py'))).toBe(false)
+    expect(runInstaller(root, ['--uninstall']).status).toBe(0)
+  })
+
+  it.each(settingsPaths)('preserves $platform user edits and removes only managed fields', ({ platform, settings, instructions }) => {
+    for (const original of ['{}', '{"hooks":{}}', '{"hooks":{"UserPromptSubmit":[]}}']) {
+      const root = projectFixture()
+      const target = writeFixture(root, settings, original)
+      const install = () => installExtension({ project: root, platforms: [platform] })
+      install()
+      const changed = JSON.parse(readText(root, settings))
+      changed.env = { secret: 'my change' }
+      fs.writeFileSync(target, JSON.stringify(changed))
+      fs.appendFileSync(path.join(root, instructions), 'Added after initialization.\n')
+      install()
+      expect(installExtension({ project: root, uninstall: true }).conflicts).toEqual([])
+      expect(JSON.parse(readText(root, settings))).toEqual({ ...JSON.parse(original), env: changed.env })
+      expect(readText(root, instructions)).toBe('Added after initialization.\n')
+    }
+  })
+
+  it.each(settingsPaths)('rejects unknown or ambiguous $platform hook shapes, including with force', ({ platform, settings }) => {
+    const root = projectFixture()
+    const malformed = [null, false, 3, 'custom', [], { hooks: null }, { hooks: [1] }, { hooks: [{ hooks: [] }] }]
+    for (const value of [
+      'null',
+      '[]',
+      '0',
+      '"custom"',
+      '{"UserPromptSubmit":{}}',
+      '{"UserPromptSubmit":null}',
+      '{"UserPromptSubmit":[],"UserPromptSubmit":[]}',
+      ...malformed.map(item => JSON.stringify({ UserPromptSubmit: [item] })),
+    ]) {
+      const original = `{"hooks":${value}}\n`
+      writeFixture(root, settings, original)
+      const result = installExtension({ project: root, platforms: [platform], force: true })
+      expect(result.conflicts).toContain(settings)
+      expect(readText(root, settings)).toBe(original)
+      expect(JSON.parse(readText(root, receipt)).entries[settings]).toBeUndefined()
+    }
+  })
+
+  it.each(['knowledge-hook.py', 'common/knowledge.py', 'knowledge.py'])('never registers hooks against a conflicting %s', (script) => {
+    const root = projectFixture()
+    const relative = `.trellis/scripts/${script}`
+    const file = writeFixture(root, relative, '# custom\n')
+    const install = () => installExtension({ project: root, platforms: ['all'] })
+    expect(install().conflicts).toContain(relative)
+    expect(readText(root, relative)).toBe('# custom\n')
+    expect(fs.existsSync(path.join(root, '.claude/settings.json'))).toBe(false)
+    expect(readText(root, '.codex/hooks.json')).not.toContain(marker)
+    fs.rmSync(file)
+    expect(install().conflicts).toEqual([])
+    for (const { settings } of settingsPaths)
+      expect(readText(root, settings)).toContain(marker)
+
+    fs.writeFileSync(file, '# user modification after installation\n')
+    expect(install().conflicts).toContain(relative)
+    expect(fs.existsSync(path.join(root, '.claude/settings.json'))).toBe(false)
+    expect(readText(root, '.codex/hooks.json')).not.toContain(marker)
+    expect(readText(root, '.codex/hooks.json')).toContain('python user-hook.py')
+    expect(readText(root, relative)).toBe('# user modification after installation\n')
+  })
+
+  it.each(settingsPaths)('reports unselected registrations without changing them when the $platform runtime conflicts', ({ platform }) => {
+    const root = projectFixture()
+    installExtension({ project: root, platforms: ['all'] })
+    const other = settingsPaths.find(host => host.platform !== platform)!.settings
+    const previous = readText(root, other)
+    const script = '.trellis/scripts/knowledge-hook.py'
+    writeFixture(root, script, '# edited\n')
+    const result = installExtension({ project: root, platforms: [platform] })
+    expect(result.conflicts).toContain(script)
+    expect(result.uncheckedHooks).toEqual([other])
+    expect(readText(root, other)).toBe(previous)
+  })
+
+  it('does not claim a manual command containing the marker or overwrite a modified group', () => {
+    const root = projectFixture()
+    const settings = '.codex/hooks.json'
+    const custom = JSON.stringify({ hooks: { UserPromptSubmit: [{ command: `echo ${marker}` }] } })
+    const target = writeFixture(root, settings, custom)
+    expect(installExtension({ project: root, platforms: ['codex'] }).conflicts).toContain(settings)
+    expect(readText(root, settings)).toBe(custom)
+    fs.writeFileSync(target, '{}')
+    installExtension({ project: root, platforms: ['codex'] })
+    const touched = readText(root, settings).replace('knowledge-hook.py', 'custom.py')
+    fs.writeFileSync(target, touched)
+    expect(installExtension({ project: root, platforms: ['codex'], force: true }).conflicts).toContain(settings)
+    const result = runInstaller(root, ['--uninstall'])
+    expect(result.status, result.stderr).toBe(2)
+    expect(JSON.parse(result.stdout).removed).toEqual([])
+    expect(readText(root, settings)).toBe(touched)
+    expect(fs.existsSync(path.join(root, '.trellis/scripts/knowledge-hook.py'))).toBe(true)
+    expect(fs.existsSync(path.join(root, receipt))).toBe(true)
+  })
+
+  it('rolls back sensitive files and permissions even when only the manifest remains to be written', () => {
+    const root = projectFixture()
+    const original = '{"env":{"token":"fixture-only-secret"}}\n'
+    const settings = '.claude/settings.json'
+    const target = writeFixture(root, settings, original)
+    const options = { project: root, platforms: ['all'] }
+    const preview = installExtension({ ...options, dryRun: true })
+    expect(() => installExtension({ ...options, failAfter: preview.created.length + preview.updated.length })).toThrow(/rolled back/u)
+    expect(readText(root, settings)).toBe(original)
+    checkMode(target, 0o600)
+    expect(fs.existsSync(path.join(root, receipt))).toBe(false)
+    expect(fs.readdirSync(path.dirname(target))).toEqual(['settings.json'])
+
+    installExtension(options)
+    const installed = readText(root, settings)
+    const uninstall = { project: root, uninstall: true }
+    const removal = installExtension({ ...uninstall, dryRun: true })
+    expect(() => installExtension({ ...uninstall, failAfter: removal.removed.length + removal.updated.length })).toThrow(/rolled back/u)
+    expect(readText(root, settings)).toBe(installed)
+    checkMode(target, 0o600)
+    expect(fs.existsSync(path.join(root, receipt))).toBe(true)
+    expect(() => installExtension(uninstall)).not.toThrow()
+  })
+
+  it.each(settingsPaths)('recovers hand-written $platform commands filtered by version 1.0, directly or after upgrade', (host) => {
+    for (const upgrade of [false, true]) {
+      const { root, installed, original, target, backup } = legacyHookFixture(host)
+      if (upgrade) {
+        const options = { project: root, platforms: [host.platform], force: true }
+        expect(installExtension(options).conflicts).toContain(host.settings)
+        expect(readText(root, host.settings)).toBe(installed)
+        expect(readText(root, receipt)).not.toContain('originalContent')
+        expect(readText(root, backup)).toBe(original)
+        checkMode(path.join(root, backup), 0o600)
+      }
+      expect(installExtension({ project: root, uninstall: true }).conflicts).toEqual([])
+      expect(readText(root, host.settings)).toBe(original)
+      checkMode(target, 0o600)
+      expect(fs.existsSync(path.join(root, backupDirectory))).toBe(false)
+    }
+  })
+
+  it.each(settingsPaths)('keeps the $platform backup and later edits when legacy removal cannot be reversed safely', (host) => {
+    for (const recorded of [false, true]) {
+      const { root, installed, original, target, backup } = legacyHookFixture(host)
+      const edited = installed.replace('before', 'after')
+      fs.writeFileSync(target, edited)
+      if (recorded) {
+        // The old installer recorded this edit in its latest hash on re-install.
+        const manifest = JSON.parse(readText(root, receipt))
+        manifest.entries[host.settings].installedHash = createHash('sha256').update(edited).digest('hex')
+        writeFixture(root, receipt, JSON.stringify(manifest))
+      }
+      const options = { project: root, platforms: [host.platform], force: true }
+      expect(installExtension(options).conflicts).toContain(host.settings)
+      expect(installExtension({ project: root, uninstall: true }).conflicts).toContain(host.settings)
+      expect(readText(root, host.settings)).toBe(edited)
+      expect(readText(root, backup)).toBe(original)
+      expect(readText(root, receipt)).toContain('"backup": "legacy"')
+    }
+  })
+
+  it.each([
+    { original: 0o600, current: 0o644, expected: 0o600 },
+    { original: 0o750, current: 0o640, expected: 0o640 },
+    { original: 0o640, current: 0o704, expected: 0o600 },
+    { original: undefined, current: 0o755, expected: 0o600 },
+  ])('limits restored files and blocks to the original ($original) and current ($current) modes', ({ original, current, expected }) => {
+    const root = projectFixture()
+    const script = '.trellis/scripts/knowledge-hook.py'
+    const block = '<!-- AIRULES:TRELLIS-EXTENSION:START -->\nprivate\n<!-- AIRULES:TRELLIS-EXTENSION:END -->'
+    const targets = [writeFixture(root, script, '# user script\n', original), writeFixture(root, 'CLAUDE.md', block, original)]
+    const options = { project: root, platforms: ['claude'], force: true }
+    expect(installExtension(options).conflicts).toEqual([])
+    const manifest = JSON.parse(readText(root, receipt))
+    if (original === undefined) {
+      for (const key of [script, 'CLAUDE.md'])
+        delete manifest.entries[key].ownership.originalMode
+      writeFixture(root, receipt, JSON.stringify(manifest))
+    }
+    fs.appendFileSync(targets[1], '\nAdded after install.\n')
+    for (const target of targets)
+      fs.chmodSync(target, current)
+    expect(installExtension(options).conflicts).toEqual([])
+    const uninstall = { project: root, uninstall: true }
+    const preview = installExtension({ ...uninstall, dryRun: true })
+    const failAfter = preview.removed.length + preview.updated.length + fs.readdirSync(path.join(root, backupDirectory)).length
+    expect(() => installExtension({ ...uninstall, failAfter })).toThrow(/rolled back/u)
+    for (const target of targets)
+      checkMode(target, current)
+    expect(installExtension(uninstall).conflicts).toEqual([])
+    for (const target of targets)
+      checkMode(target, expected)
+    expect(readText(root, script)).toBe('# user script\n')
+    expect(readText(root, 'CLAUDE.md')).toBe(`${block}\nAdded after install.\n`)
+    expect(fs.existsSync(path.join(root, backupDirectory))).toBe(false)
+  })
+
+  it('migrates legacy originals for every host and restores forced replacements from restricted backups', () => {
+    const root = projectFixture()
+    const userFile = '.trellis/scripts/knowledge-hook.py'
+    const file = writeFixture(root, userFile, '# user hook\n', 0o700)
+    const settings = '.claude/settings.json'
+    const original = '{ "env": { "token": "synthetic-secret" } }\r\n'
+    writeFixture(root, settings, original)
+    installExtension({ project: root, platforms: ['all'], force: true })
+    checkMode(file, 0o700)
+    const legacy = JSON.parse(readText(root, receipt))
+    legacy.generatorVersion = '1.0.0'
+    legacy.entries[settings].ownership = {
+      type: 'modified',
+      originalContent: Buffer.from(original).toString('base64'),
+      originalHash: createHash('sha256').update(original).digest('hex'),
+    }
+    const manifestPath = writeFixture(root, receipt, JSON.stringify(legacy), 0o644)
+    expect(installExtension({ project: root, platforms: ['codex'] }).conflicts).toEqual([])
+    checkMode(manifestPath, 0o600)
+    expect(readText(root, receipt)).not.toContain('originalContent')
+    const privateRoot = path.join(root, backupDirectory)
+    checkMode(privateRoot, 0o700)
+    for (const name of fs.readdirSync(privateRoot))
+      checkMode(path.join(privateRoot, name), 0o600)
+    expect(readText(root, `${backupDirectory}/.gitignore`)).toBe('*\n')
+    expect(installExtension({ project: root, uninstall: true }).conflicts).toEqual([])
+    expect(readText(root, userFile)).toBe('# user hook\n')
+    checkMode(file, 0o700)
+    expect(readText(root, settings)).toBe(original)
+    expect(fs.existsSync(privateRoot)).toBe(false)
+  })
+
+  it.each([false, true])('checks legacy settings against the actual previous content, including earlier user edits (%s)', (changed) => {
+    const root = projectFixture()
+    const settings = '.claude/settings.json'
+    const original = '{"env":{"value":"before"}}\n'
+    const target = writeFixture(root, settings, original)
+    const options = { project: root, platforms: ['claude'] }
+    installExtension(options)
+    const current = JSON.parse(readText(root, settings))
+    if (changed)
+      current.env.value = 'after'
+    const legacy = JSON.parse(readText(root, receipt))
+    const legacySettings = `${JSON.stringify(current, null, 2)}\n`
+    fs.writeFileSync(target, legacySettings)
+    legacy.generatorVersion = '1.0.0'
+    const entry = legacy.entries[settings]
+    entry.installedHash = createHash('sha256').update(legacySettings).digest('hex')
+    entry.ownership = {
+      type: 'modified',
+      originalContent: Buffer.from(original).toString('base64'),
+      originalHash: createHash('sha256').update(original).digest('hex'),
+    }
+    writeFixture(root, receipt, JSON.stringify(legacy), 0o644)
+    expect(installExtension(options).conflicts).toEqual([])
+    expect(readText(root, receipt)).not.toContain('originalContent')
+    if (!changed)
+      expect(fs.existsSync(path.join(root, backupDirectory))).toBe(false)
+    expect(installExtension({ project: root, uninstall: true }).conflicts).toEqual([])
+    if (changed)
+      expect(JSON.parse(readText(root, settings))).toEqual({ env: { value: 'after' } })
+    else
+      expect(readText(root, settings)).toBe(original)
+  })
+
+  it('refuses an unverified backup and rejects a manifest entry outside the managed paths', () => {
+    const root = projectFixture()
+    const file = '.trellis/scripts/knowledge-hook.py'
+    writeFixture(root, file, '# original script\n', 0o700)
+    installExtension({ project: root, platforms: ['codex'], force: true })
+    const installed = readText(root, file)
+    const backup = path.join(root, backupDirectory, `${createHash('sha256').update(file).digest('hex')}.bak`)
+    fs.writeFileSync(backup, '# replaced backup\n')
+    expect(() => installExtension({ project: root, uninstall: true })).toThrow(/backup/u)
+    expect(readText(root, file)).toBe(installed)
+    expect(readText(root, '.codex/hooks.json')).toContain(marker)
+    fs.writeFileSync(backup, '# original script\n')
+    const manifest = JSON.parse(readText(root, receipt))
+    const originalMode = manifest.entries[file].ownership.originalMode
+    for (const invalid of [-1, 0o1000, '0600', 1.5]) {
+      manifest.entries[file].ownership.originalMode = invalid
+      writeFixture(root, receipt, JSON.stringify(manifest))
+      expect(() => installExtension({ project: root, uninstall: true })).toThrow(/manifest entry/u)
+      expect(readText(root, file)).toBe(installed)
+    }
+    manifest.entries[file].ownership.originalMode = originalMode
+    manifest.entries['user-file.txt'] = manifest.entries[file]
+    writeFixture(root, 'user-file.txt', installed)
+    writeFixture(root, receipt, JSON.stringify(manifest))
+    expect(() => installExtension({ project: root, uninstall: true })).toThrow(/manifest entry/u)
+    expect(readText(root, 'user-file.txt')).toBe(installed)
+  })
+
+  it('rejects a symlinked manifest without following it or changing any project assets', () => {
+    const root = projectFixture()
+    const foreign = writeFixture(root, 'foreign.json', '{"schemaVersion":1,"entries":{},"platforms":[]}')
+    try {
+      fs.symlinkSync(foreign, path.join(root, receipt), 'file')
+    }
+    catch {
+      return
+    }
+    expect(() => installExtension({ project: root, platforms: ['all'] })).toThrow(/Unsafe extension manifest/u)
+    expect(fs.existsSync(path.join(root, '.trellis/scripts/knowledge-hook.py'))).toBe(false)
+    expect(readText(root, 'foreign.json')).toBe('{"schemaVersion":1,"entries":{},"platforms":[]}')
+  })
+
+  it('uses restrictive defaults on a fresh install and keeps the existing mode even under a stricter umask', () => {
+    for (const mask of [0, 0o022, 0o077]) {
+      const root = projectFixture()
+      const existing = writeFixture(root, '.codex/hooks.json', '{}', 0o640)
+      const run = runInstaller(root, ['--platform', 'all'], mask)
+      expect(run.status, run.stderr).toBe(0)
+      checkMode(existing, 0o640)
+      checkMode(path.join(root, '.claude/settings.json'), 0o600)
+      checkMode(path.join(root, receipt), 0o600)
+      expect(runInstaller(root, ['--uninstall'], mask).status).toBe(0)
+      checkMode(existing, 0o640)
+      expect(fs.existsSync(path.join(root, '.claude/settings.json'))).toBe(false)
+    }
+  })
+
+  it.each(['inputs/skills/init-project', 'skills/init-project'])('uses the distribution layout for %s and removes only owned directories', (relative) => {
+    const root = projectFixture()
+    const distribution = path.join(root, 'bundle')
+    const staged = path.join(distribution, relative)
+    fs.cpSync(skillRoot, staged, { recursive: true })
+    fs.mkdirSync(path.join(distribution, 'hosts'))
+    fs.copyFileSync(path.resolve('hosts/project.json'), path.join(distribution, 'hosts/project.json'))
+    const run = (...args: string[]) => spawnSync(process.execPath, [path.join(staged, 'scripts/install-extension.mjs'), '--project', root, ...args], { cwd: root, encoding: 'utf8' })
+    if (relative.startsWith('inputs/')) {
+      fs.mkdirSync(path.join(root, 'hosts'))
+      fs.renameSync(path.join(distribution, 'hosts/project.json'), path.join(root, 'hosts/project.json'))
+      const missing = run('--platform', 'all', '--dry-run')
+      expect(missing.status).not.toBe(0)
+      expect(missing.stderr).toContain('Missing project host layout')
+      fs.renameSync(path.join(root, 'hosts/project.json'), path.join(distribution, 'hosts/project.json'))
+    }
+    const retained = path.join(root, '.agents/skills/trellis-knowledge')
+    fs.mkdirSync(retained, { recursive: true })
+    const install = run('--platform', 'all')
+    expect(install.status, install.stderr).toBe(0)
+    expect(fs.existsSync(path.join(root, '.claude/skills/trellis-knowledge/SKILL.md'))).toBe(true)
+    const removal = run('--uninstall')
+    expect(removal.status, removal.stderr).toBe(0)
+    expect(fs.existsSync(path.join(root, '.claude'))).toBe(false)
+    expect(fs.readdirSync(retained)).toEqual([])
+    expect(fs.existsSync(path.join(root, '.trellis/knowledge/sources'))).toBe(true)
+  })
+
+  it.each(settingsPaths)('exposes one rendered $platform knowledge skill only after initialization', ({ platform, skills }) => {
+    const root = projectFixture()
+    const staged = path.join(root, skills, 'init-project')
+    fs.cpSync(skillRoot, staged, { recursive: true })
+    const parentLayout = path.join(staged, '../../hosts/project.json')
+    fs.mkdirSync(path.dirname(parentLayout), { recursive: true })
+    fs.copyFileSync(path.resolve('hosts/project.json'), parentLayout)
+    const missing = spawnSync(process.execPath, [path.join(staged, 'scripts/install-extension.mjs'), '--project', root, '--platform', platform, '--dry-run'], { cwd: root, encoding: 'utf8' })
+    expect(missing.status).not.toBe(0)
+    expect(missing.stderr).toContain('Missing project host layout')
+    fs.copyFileSync(path.resolve('hosts/project.json'), path.join(staged, 'scripts/airules-hosts.json'))
+    const entries = () => fs.readdirSync(path.join(root, skills), { recursive: true, encoding: 'utf8' })
+      .filter(file => path.basename(file) === 'SKILL.md')
+      .map(file => readText(root, path.join(skills, file)))
+      .filter(text => text.includes('name: trellis-knowledge'))
+    expect(entries()).toEqual([])
+    const run = spawnSync(process.execPath, [path.join(staged, 'scripts/install-extension.mjs'), '--project', root, '--platform', platform], { cwd: root, encoding: 'utf8' })
+    expect(run.status, run.stderr).toBe(0)
+    expect(entries()).toHaveLength(1)
+    expect(entries()[0]).not.toContain('{{PYTHON_COMMAND}}')
+  })
+})

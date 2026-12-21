@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -21,16 +22,24 @@ export function writeYaml(file, value) {
   writeFile(file, stringify(value))
 }
 
-export function createInstallSandbox(packageRoot) {
+export function createInstallSandbox(packageRoot, inherited = process.env) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'airules-role-install-'))
   const runtime = path.join(root, 'runtime')
   const home = path.join(root, 'home')
   const userHome = path.join(root, 'user')
   const prefix = path.join(root, 'npm-prefix')
   const env = {
-    ...process.env,
+    ...inherited,
     HOME: userHome,
     USERPROFILE: userHome,
+    CODEX_HOME: path.join(userHome, '.codex'),
+    AIRULES_HOST_HOME: home,
+    CLAUDE_CONFIG_DIR: path.join(userHome, '.claude'),
+    XDG_CONFIG_HOME: path.join(root, 'xdg-config'),
+    XDG_DATA_HOME: path.join(root, 'xdg-data'),
+    XDG_CACHE_HOME: path.join(root, 'xdg-cache'),
+    XDG_STATE_HOME: path.join(root, 'xdg-state'),
+    XDG_RUNTIME_DIR: path.join(root, 'xdg-runtime'),
     npm_config_prefix: prefix,
     npm_config_cache: path.join(root, 'npm-cache'),
     GIT_CONFIG_GLOBAL: path.join(root, 'gitconfig'),
@@ -468,16 +477,76 @@ export const roleInstallScenarios = [
   }],
 ]
 
+function pathSnapshot(root) {
+  function hashFile(file) {
+    const hash = createHash('sha256')
+    const fd = fs.openSync(file, 'r')
+    const buffer = Buffer.allocUnsafe(1024 * 1024)
+    try {
+      let bytes
+      do {
+        bytes = fs.readSync(fd, buffer, 0, buffer.length, null)
+        if (bytes)
+          hash.update(buffer.subarray(0, bytes))
+      } while (bytes)
+    }
+    finally {
+      fs.closeSync(fd)
+    }
+    return hash.digest('hex')
+  }
+  function visit(file, relative) {
+    const stats = fs.lstatSync(file, { throwIfNoEntry: false })
+    if (!stats)
+      return []
+    if (stats.isDirectory()) {
+      const entries = [[relative, 'directory']]
+      for (const name of fs.readdirSync(file).sort()) {
+        if (name.endsWith('.sqlite-shm') || name.endsWith('.sqlite-wal'))
+          continue
+        entries.push(...visit(path.join(file, name), path.join(relative, name)))
+      }
+      return entries
+    }
+    if (stats.isSymbolicLink())
+      return [[relative, `link:${fs.readlinkSync(file)}`]]
+    return [[relative, hashFile(file)]]
+  }
+  return visit(root, '.')
+}
+
 export async function runRoleInstallScenario(packageRoot, scenario) {
-  const sandbox = createInstallSandbox(packageRoot)
-  let stopServer
+  const externalRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'airules-role-install-external-'))
   try {
-    stopServer = await startGitServer(sandbox)
-    const fixture = createDiamondFixture(sandbox)
-    scenario(sandbox, fixture)
+    const inherited = { ...process.env }
+    const names = ['CODEX_HOME', 'AIRULES_HOST_HOME', 'CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR']
+    const externalPaths = names.map((name, index) => {
+      const directory = path.join(externalRoot, name)
+      if (name !== 'XDG_RUNTIME_DIR')
+        writeFile(path.join(directory, 'nested', `sentinel-${index}.txt`), `sentinel-${index}`)
+      inherited[name] = directory
+      return directory
+    })
+    const snapshot = () => externalPaths.map(root => [root, pathSnapshot(root)])
+    const before = snapshot()
+    const sandbox = createInstallSandbox(packageRoot, inherited)
+    let stopServer
+    try {
+      stopServer = await startGitServer(sandbox)
+      const fixture = createDiamondFixture(sandbox)
+      await scenario(sandbox, fixture)
+    }
+    finally {
+      try {
+        await stopServer?.()
+        assert.deepEqual(snapshot(), before)
+      }
+      finally {
+        fs.rmSync(sandbox.root, { recursive: true, force: true })
+      }
+    }
   }
   finally {
-    await stopServer?.()
-    fs.rmSync(sandbox.root, { recursive: true, force: true })
+    fs.rmSync(externalRoot, { recursive: true, force: true })
   }
 }

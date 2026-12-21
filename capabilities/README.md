@@ -67,33 +67,37 @@ provides:
 
 ### 套装组合
 
-| Role | 继承 | 自身 Capabilities |
-|---|---|---|
-| [`general`](../bundles/general/README.md) | 无 | `common` |
-| [`development`](../bundles/development/README.md) | `general` | `coding`, `productivity`, `frontend` |
-| `trellis` | `development` | 无，使用模板的共享能力 |
-| `moluoxixi` | `development` | 无，使用模板的共享能力 |
-| `matt` | `development` | `engineering` |
-| `lite-workflow` | 无 | Matt 五个单选技能、`task-framing`、`workflow-tools`、`agent-orchestration` |
+| 套装 | 清单直接选择的能力 |
+|---|---|
+| `general` | `common` |
+| `development` | `common`、`coding`、`productivity`、`frontend` |
+| `trellis` | `common`、`coding`、`productivity`、`frontend` |
+| `moluoxixi` | `common`、`coding`、`productivity`、`frontend` |
+| `matt` | `common`、`coding`、`productivity`、`frontend`、`engineering` |
+| `lite-workflow` | Matt 五个单选技能、`task-framing`、`workflow-tools`、`agent-orchestration` |
+| `memory-superpowers` | 只用自身资产 |
 
-套装选择示例：
+每套源码都能在移走其他 `bundles/` 子目录后独立打包。新套装直接列出所用能力。
 
 ```yaml
-# bundles/<role>/role.yaml
 schema_version: 2
 role_id: example
-extends_roles: [development]
+extends_roles: []
 provides:
-  capabilities: []
+  capabilities: [common, coding, productivity, frontend]
 ```
 
 `bundles/<role>/role.yaml` 把共享能力放在 `provides`，把套装自身的安装设置放在 `installation`。套装自有的 `init-project`、hooks、agents、packages 等仍放在 `bundles/<role>/`，由 `role-assets` 全量远程同步。旧包若仍带有 `constants/skills.ts`，安装器会在没有 `role.yaml` 时兼容读取它；v2 声明不会执行这些旧模块。
 
-七个套装均在 `installation.project` 声明项目安装，执行时必须指定 `--project`。支持 `codex` 和 `claude`。声明 `distribution.required_skill_files` 时需覆盖全部选中技能。`project.agents` 和 `project.commands` 列出角色与手动命令，空列表表示没有该类资产。项目安装拒绝全局 setup。MCP 由各套装的清单合并生成，复用相同配置，同名冲突时停止并保留原文件。
+七个套装均在 `installation.project` 声明项目安装。远程 CLI 需指定 `--project`，独立分发入口按所在目录定位项目。支持 `codex` 和 `claude`。声明 `distribution.required_skill_files` 时需覆盖全部选中技能。`project.agents` 和 `project.commands` 列出角色与手动命令，空列表表示没有该类资产。项目安装拒绝全局 setup。MCP 由各套装的清单合并生成，复用相同配置，同名冲突时停止并保留原文件。
 
 共享能力的上游仓库、固定 commit 和投影路径统一以 `capability.yaml` 的 `vendors` 为准；套装通过 `provides.capabilities` 与 `extends_roles` 引用这些声明。
 
+`installation.project.read_only_agents` 可以列出只负责审核的岗位，名称必须唯一并出现在 `agents` 中。Claude Code 生成的这些岗位只使用 `Read`、`Glob` 和 `Grep`。Codex 保留角色 TOML，由父会话控制沙箱及审批。混合承担设计或测试执行的岗位，按本次任务单独隔离审核会话。
+
 ## 套装继承
+
+以下兼容规则供使用旧清单或自定义模板的项目查阅。内置套装的 `extends_roles` 均为空。要维持独立构建，请直接选能力。
 
 `schema_version: 2` 支持在 `extends_roles` 中声明多个父套装。套装可以作为纯能力模板，也可以独立安装。继承只读取 `provides.capabilities`；`installation` 中的设置始终属于当前选择的套装：
 
@@ -123,9 +127,7 @@ installation:
         source_dir: bundles/example
 ```
 
-安装器按父套装声明顺序进行深度优先遍历，先处理祖先，再处理自身。上例中 `development` 已继承 `general`，最终顺序仍是 `general → development → example`；同一祖先与 capability 只处理一次。父套装顺序不会产生隐式覆盖。
-
-`general` 提供记忆、skill 编写与文档整理；`development` 继承 `general`，集中维护 `coding`、`productivity` 与 `frontend`。具体开发套装统一继承 `development` 的基础 skills 与 MCP，再选择自己的工程工作流。`engineering` 由 Matt 套装单独选择。两个基础套装也可独立安装。
+安装器按父套装声明顺序进行深度优先遍历。按上例的显式引用，顺序是 `development → general → example`，同一祖先与能力只处理一次。父套装顺序不会产生隐式覆盖。
 
 纯模板只需声明 `schema_version`、`role_id`、`extends_roles` 和 `provides.capabilities`。安装共享能力的具体套装必须提供自己的 `installation.role_vendor`，使第一方能力从该套装的 AIRules 远程 checkout 投影到 vendor；父模板的私有 skills、MCP、hooks、agents 和 packages 不会随继承安装。
 

@@ -710,6 +710,8 @@ class Selection:
 
     def visible_batches(self, task, project):
         """A repair summary copies the report of its own request, even after a later fix."""
+        from lifecycle import repair_chain
+
         if not task.get("batches"):
             return []
         repairs = {(rd["round"], r["request"]): (rd, r) for rd in task.get("rounds", [])
@@ -728,13 +730,13 @@ class Selection:
                       and review.get("version") == row.get("version") == digest(row["batch"])
                       and batch.get("changes") == report.get("after")
                       and batch.get("rootCause") == report.get("rootCause"))
-            if "resumedBy" in batch:
-                prior = dispatches.get(batch.get("request"), {})
-                linked = (linked and row.get("previous") == batch["request"] and prior.get("next") == request
-                          and prior.get("state") == "failed" and prior.get("batch") == row["batch"]
-                          and prior.get("round") == batch["round"]
-                          and (rd["round"] == batch["round"]
-                               or rd.get("priorFix") == {"round": batch["round"], "request": batch["request"]}))
+            if linked and "resumedBy" in batch:
+                try:
+                    chain = repair_chain(task, row)
+                    linked = (len(chain) > 1 and chain[-1]["id"] == batch["request"]
+                              and row["id"] == request and "next" not in row)
+                except (KeyError, TypeError, IndexError, AttributeError, ValueError):
+                    linked = False
             else:
                 linked = linked and row.get("round") == batch["round"] and "previous" not in row
             if not linked or not self.implementation_selected(report, project):

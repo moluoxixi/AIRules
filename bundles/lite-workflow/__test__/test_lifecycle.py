@@ -1,8 +1,9 @@
 """Project write boundary. Only this test module substitutes the native Codex host."""
 import concurrent.futures
+import io
 from contextlib import contextmanager
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from hashlib import sha256
 import json
@@ -156,9 +157,19 @@ class LifecycleFixture(unittest.TestCase):
             events = self.events.get(thread, [])
             if method == "thread/turns/list":
                 turns = {key: [] for key, _ in events}
-                for key, item in self.summaries.get(thread, []):
+                summaries = self.summaries.get(thread, [])
+                actor = self.threads.get(thread, {})
+                # The original visible to terminal() also belongs to the paginated
+                # history, including when a later question is still in progress.
+                if "answer" in actor and not any(key == "out" for key, _ in summaries):
+                    if actor.get("status") == "active" and not events and not summaries:
+                        turns["current"] = []
+                    original = dict(type="agentMessage", phase="final_answer", id="final",
+                                    text=self.tools["life"]["canonical"](actor["answer"]))
+                    summaries = [*summaries, ("out", original)]
+                for key, item in summaries:
                     turns.setdefault(key, []).append(item)
-                finished = {key for key, item in [*events, *self.summaries.get(thread, [])]
+                finished = {key for key, item in [*events, *summaries]
                             if item.get("phase") == "final_answer"}
                 rows = [dict(id=key, items=items, status=self.turn_status.get(
                     (thread, key), "completed" if key in finished else "inProgress"))
@@ -174,18 +185,16 @@ class LifecycleFixture(unittest.TestCase):
     def items(self, call, thread):
         yield from self.events.get(thread, [])
 
-    def decision(self, project, sentence, *, previous=None, history=False, archived=False, successors=()):
+    def decision(self, project, sentence, *, previous=None, archived=False, retired=()):
+        if retired:
+            self.assertTrue(previous and not archived)
         ref = self.auth.get(sentence)
         if project != self.root or not ref or (previous and previous != ref):
             raise ValueError("缺本人决定")
         if archived:
             self.assertTrue(previous and sentence.startswith(("确认采用用例 ", "确认按方案开工 ", "确认归档整项需求 ", "确认采用技术方案 ")))
             self.prior(project, ref["thread"])
-        if history:
-            self.assertTrue(previous and sentence.startswith("确认调整修复上限 "))
-            for successor in successors:
-                self.prior(project, successor)
-        if ref["thread"] != self.host["main_thread"](project) and not (history or archived):
+        if ref["thread"] != self.host["main_thread"](project) and not archived:
             raise ValueError("须核实当前主会话决定")
         return ref
 
@@ -194,7 +203,8 @@ class LifecycleFixture(unittest.TestCase):
             raise ValueError("旧主会话不属本项目")
         return thread
 
-    def child(self, project, thread, *, parent, role, request=None, version=None, since=None, history=False):
+    def child(self, project, thread, *, parent, role, request=None, version=None, since=None, history=False,
+              settling=False):
         record = self.threads.get(thread, {})
         if (project, parent, role) != (self.root, record.get("parent"), record.get("role")):
             raise ValueError("未知独立会话")
@@ -228,7 +238,7 @@ class LifecycleFixture(unittest.TestCase):
         child["answers"] = [text for _, text in self.answers(thread).values()]
         return child
 
-    def receipt(self, project, thread, text, *, parent, previous=None, role, history=False):
+    def receipt(self, project, thread, text, *, parent, previous=None, role, history=False, issued_at=None):
         child = self.child(project, thread, parent=parent, role=role, history=history)
         found = None
         expected = json.loads(text)
@@ -304,6 +314,12 @@ class LifecycleFixture(unittest.TestCase):
         thread = "t" + str(self.n)
         if callable(report):
             report = report()
+        # AT is the shared fixture placeholder, never an actual event time.
+        for bug in report.get("bugs", []):
+            if bug.get("foundAt") == AT:
+                bug["foundAt"] = datetime.now(timezone.utc).isoformat()
+        if report.get("fixedAt") == AT:
+            report["fixedAt"] = datetime.now(timezone.utc).isoformat()
         if stage in ("test", "integration"):
             task = self.tools["by_id"](self.model()["tasks"], key)
             document = self.tools["life"]["dispatcher"]()["observation_document"]
@@ -538,6 +554,36 @@ class LifecycleTest(LifecycleFixture):
         self.assertEqual(opened["tdd"], boundaries)
         self.assertEqual(opened["effect"], "create")
 
+    def test_tdd_preview_round_trips_through_native_decisions(self):
+        self.start()
+        self.params["tdd"] = True
+        self.design["tdd"] = [dict(case="C1", entry="can_withdraw", observe="回读撤回权限")]
+        self.plan_round(authorize=False)
+        args = ("approve", "T1", "both", "--round", 1)
+        cases, start = self.cmd(*args, "--preview")["decisions"]
+        one = ("approve", "T1", "cases", "--round", 1)
+        self.assertEqual(self.cmd(*one, "--preview")["decisions"], [cases])
+        native = run_path(str(SCRIPT.with_name("codex_host.py")))["require_decision"]
+        self.host["require_decision"] = native
+        def reply(text):
+            self.events["main"] = [("t", dict(type="userMessage", id="u", clientId="native",
+                                               content=[dict(type="text", text=text)]))]
+        with patch.dict(native.__globals__, session=self.session, _main=lambda call, project: "main"):
+            for altered in ("0", "01", "2", "-1", "先别"):
+                reply(cases.replace("1 项", altered + " 项") + "\n" + start)
+                self.reject(*args, message="明确同意")
+            reply(cases)
+            self.cmd(*one)
+            self.reject(*args, message="明确同意")
+            reply(cases + "\n" + start)
+            self.cmd(*args)
+            self.assertEqual(set(self.model()["tasks"][0]["rounds"][0]["approvals"]), {"cases", "start"})
+            self.cmd("revise", "T1", "cases", "--round", 1)
+            self.design["tdd"][0]["entry"] = "withdraw_v2"
+            self.stage("design", self.design)
+            self.stage("cases", PASS)
+            self.reject(*one, message="明确同意")
+
     def test_tdd_missing_or_unrelated_boundary_never_advances_design(self):
         self.start()
         self.params["tdd"] = True
@@ -718,7 +764,7 @@ class LifecycleTest(LifecycleFixture):
         self.assertEqual([r["owner"] for r in task["dispatches"].values() if r["stage"] == "pre"],
                          ["writer-front", "writer-front"])
         self.assertEqual(task["rounds"][0]["delivery"]["candidate"], "web-2")
-        self.assertEqual(self.cmd("resume", "T1")["status"]["remaining"], 1)
+        self.assertEqual(self.cmd("resume", "T1")["status"]["used"], 1)
 
     def split_failure(self, dependency=False):
         if dependency:
@@ -730,11 +776,17 @@ class LifecycleTest(LifecycleFixture):
             self.part_writer(opened, self.code(part, part))
             original = self.part_ack(part)
         self.part_summary(original)
-        self.stage("pre", self.defect("B1"))
+        self.stage("pre", self.split_defects())
+
+    def split_defects(self):
+        failed = self.defect("B1")
+        failed["bugs"].append(dict(self.defect("B2")["bugs"][0], scope="服务端"))
+        failed["issues"].append("遗漏 B2")
+        return failed
 
     def split_fix(self, value="fixed"):
         front, back = (self.code(part, value) for part in ("front", "back"))
-        return {**front, "files": front["files"] + back["files"], "rootCause": "统一接口", "fixedAt": AT}
+        return {**front, "files": front["files"] + back["files"], "rootCause": "统一接口", "fixedAt": datetime.now(timezone.utc).isoformat()}
 
     def reject_split_alias(self, *args, data=None):
         front, back = self.root / "front.py", self.root / "back.py"
@@ -744,6 +796,61 @@ class LifecycleTest(LifecycleFixture):
         self.reject(*args, data=data, message="同一文件")
         back.unlink()
         back.write_bytes(front.read_bytes())
+
+    def test_split_repair_compares_the_combined_original_for_repeated_failures(self):
+        self.use_prefix(LifecycleTest.split_failure)
+        flags = ("--bug", "B1", "--bug", "B2")
+        self.stage("fix", self.split_fix, more=flags)
+        self.stage("pre", self.split_defects())
+
+        def original():
+            front, back = (self.code(part, part) for part in ("front", "back"))
+            return {**front, "files": back["files"] + front["files"], "rootCause": "接口回退", "fixedAt": AT}
+
+        self.stage("fix", original, more=flags)
+        self.stage("pre", self.split_defects())
+        self.reject("dispatch", "T1", "fix", "--round", 1, "--action", "open", "--request", "cycle",
+                    *flags, message="同一候选")
+
+    def test_split_repair_limits_writes_through_interruption_and_takeover(self):
+        self.use_prefix(LifecycleTest.split_failure)
+        opened = self.create("T1", "fix", {}, more=("--bug", "B1"))
+        old = opened["request"]
+        self.assertEqual(old["batch"]["files"], ["front.py"])
+        self.assertEqual(old["batch"]["candidateFiles"], ["back.py", "front.py"])
+        original = self.model()["tasks"][0]["rounds"][0]["candidate"]["files"]
+        back = self.code("back", "unauthorized")
+        wrong = dict(back, rootCause="应改前端", files=[original[1], *back["files"]],
+                     fixedAt=datetime.now(timezone.utc).isoformat())
+        writer = self.threads["t" + str(self.n)]
+        writer["answer"]["report"] = wrong
+        cmd = ("dispatch", "T1", "fix", "--round", 1, "--request", old["id"], "--action")
+        self.reject(*cmd, "receipt", data=wrong, message="对应端")
+        writer["status"] = "failed"
+        progress = dict(task="T1", request=old["id"], version=old["version"], detail="改入口", remaining="补读回")
+        self.file("progress.json", json.dumps(dict(progress, files=wrong["files"])))
+        self.reject(*cmd, "stopped", "--progress", "progress.json", message="对应端")
+        self.code("back", "back")
+        front = self.code("front", "partial")
+        self.file("progress.json", json.dumps(dict(progress, files=[*front["files"], original[0]])))
+        self.cmd(*cmd, "stopped", "--progress", "progress.json")
+        retry = self.dispatch("T1", "fix", request="next", action="retry", more=("--previous", old["id"]))
+        self.assertEqual(retry["request"]["batch"], old["batch"])
+        actor = self.threads["resume"] = dict(thread="resume", parent="main", role="lw-bugfix", status="completed",
+                                              isolation="fork_turns=none", created=self.creation(retry))
+        self.dispatch("T1", "fix", action="created", request="next", more=("--thread", "resume"))
+        changed = self.split_fix()
+        actor["answer"] = {**retry["template"], "report": changed}
+        next_cmd = ("dispatch", "T1", "fix", "--round", 1, "--request", "next", "--action")
+        self.reject(*next_cmd, "receipt", data=changed, message="对应端")
+        self.code("back", "back")
+        changed["files"][-1] = original[0]
+        changed["fixedAt"] = wrong["fixedAt"]
+        self.reject(*next_cmd, "receipt", data=changed, message="修复时间")
+        changed["fixedAt"] = datetime.now(timezone.utc).isoformat()
+        self.assertEqual(self.cmd(*next_cmd, "receipt", data=changed)["effect"], "relay")
+        self.assertEqual(self.cmd(*next_cmd, "ack")["effect"], "advance")
+        self.assertEqual(len(self.model()["tasks"][0]["batches"]), 1)
 
     def test_split_repair_requires_distinct_files_through_receipt_ack_and_review(self):
         self.use_prefix(LifecycleTest.split_failure)
@@ -763,11 +870,12 @@ class LifecycleTest(LifecycleFixture):
         self.plan_round()
         self.stage("develop", self.model()["tasks"][0]["rounds"][0]["candidate"])
         author = "t" + str(self.n)
-        self.stage("pre", self.defect("B1"))
+        self.stage("pre", self.split_defects())
         self.check_split_repair(author)
 
     def check_split_repair(self, author):
-        opened = self.create("T1", "fix", self.split_fix, more=("--bug", "B1"))
+        opened = self.create("T1", "fix", self.split_fix, more=("--bug", "B1", "--bug", "B2"))
+        self.assertEqual(opened["request"]["batch"]["files"], ["back.py", "front.py"])
         report = self.threads["t" + str(self.n)]["answer"]["report"]
         command = ("dispatch", "T1", "fix", "--round", self.round, "--request", opened["request"]["id"], "--action")
         pre = ("dispatch", "T1", "pre", "--round", self.round, "--request", "again", "--action", "open",
@@ -811,17 +919,30 @@ class LifecycleTest(LifecycleFixture):
         self.assertEqual(self.model()["tasks"][:2], history["tasks"][:2])
         self.assertEqual(self.model()["requirements"][0]["versions"][0], history["requirements"][0]["versions"][0])
 
-    def split_takeover(self, dependency):
+    def test_cancelled_takeover_can_cross_a_rule_correction(self):
+        self.check_stopped_takeover(dependency=False)
+
+    def test_uncreated_takeover_can_cross_a_changed_prerequisite(self):
+        self.check_stopped_takeover(dependency=True)
+
+    def check_stopped_takeover(self, dependency):
+        request, new, original = self.split_takeover(dependency, no_start=True)
+        self.assertEqual(new["request"]["replaces"], "missed")
+        self.assertEqual(new["request"]["progressSource"]["source"], "progress.json")
+        self.finish_split_takeover(request, new, original, "resume")
+        self.file("recovery.json", "替换恢复依据")
+        self.assertNotEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+
+    def split_takeover(self, dependency, *, no_start=False):
         parent = self.params
         if dependency:
             self.split_failure(dependency)
         else:
             self.use_prefix(LifecycleTest.split_failure)
-        self.approved("budget", "T1", "--limit", 1)
-        old = self.create("T1", "fix", {}, more=("--bug", "B1"))["request"]
+        old = self.create("T1", "fix", {}, more=("--bug", "B1", "--bug", "B2"))["request"]
         self.threads["t" + str(self.n)]["status"] = "failed"
         partial = self.split_fix("partial")
-        if not dependency:
+        if not dependency and not no_start:
             self.split_conflict()
         self.file("progress.json", json.dumps(dict(task="T1", request=old["id"], version=old["version"],
                   files=partial["files"], detail="已改入口", remaining="补读回")))
@@ -829,6 +950,20 @@ class LifecycleTest(LifecycleFixture):
                 "--progress", "progress.json")
         self.reject_split_alias(*stop)
         self.cmd(*stop)
+        if no_start:
+            opened = self.dispatch("T1", "fix", request="missed", action="retry", more=("--previous", old["id"]))
+            if dependency:
+                event = dict(type="collabAgentToolCall", tool="spawnAgent", id="missed", senderThreadId="main",
+                             prompt=opened["marker"], status="failed", receiverThreadIds=[], agentsStates={})
+                self.events.setdefault("main", []).append(("spawn-missed", event))
+                self.dispatch("T1", "fix", request="missed", action="uncreated")
+            else:
+                self.threads["inactive"] = dict(thread="inactive", parent="main", role="lw-bugfix", status="cancelled",
+                                                isolation="fork_turns=none", created=self.creation(opened))
+                self.dispatch("T1", "fix", request="missed", action="stopped", more=("--thread", "inactive"))
+                self.split_conflict()
+                with patch.dict(self.threads["inactive"], status="active"):
+                    self.reject("draft", "R17", "--revision", 1, data={**self.target, "detail": "限本店待审"})
         original = self.model()["tasks"][0]["rounds"][0]
         self.round = 2
         if dependency:
@@ -842,6 +977,14 @@ class LifecycleTest(LifecycleFixture):
         self.plan_round()
         request = ("dispatch", "T1", "fix", "--round", 2, "--request", "takeover", "--action")
         retry = (*request, "retry", "--previous", old["id"])
+        if no_start:
+            self.assertIn("retry --previous missed", self.cmd("resume", "T1")["gate"]["next"])
+            self.reject(*retry)
+            retry = (*request, "retry", "--previous", "missed", "--progress", "recovery.json")
+            self.file("recovery.json", json.dumps(dict(task="T1", request="missed", version=old["version"],
+                                                       detail="核对宿主恢复")))
+            with patch.dict(self.auth, clear=True):
+                self.reject(*retry)
         self.reject_split_alias(*retry)
         new = self.cmd(*retry)
         self.assertEqual(new["request"]["batch"], old["batch"])
@@ -850,7 +993,7 @@ class LifecycleTest(LifecycleFixture):
         self.cmd(*request, "created", "--thread", "resume")
         return request, new, original
 
-    def test_split_repair_stopped_again_keeps_current_progress_and_single_debit(self):
+    def test_split_repair_stopped_again_keeps_current_progress_through_two_rule_changes(self):
         request, new, original = self.split_takeover(dependency=False)
         self.threads["resume"]["status"] = "failed"
         latest = self.split_fix("second")
@@ -859,22 +1002,59 @@ class LifecycleTest(LifecycleFixture):
         stop = (*request, "stopped", "--progress", "latest.json")
         self.reject_split_alias(*stop)
         self.assertEqual(self.cmd(*stop)["request"]["written"]["source"], "latest.json")
-        self.reject("dispatch", "T1", "fix", "--round", 2, "--request", "third", "--action", "retry",
-                    "--previous", "takeover")
         result = self.cmd("resume", "T1")
         self.assertIn("已核实最新进展", result["gate"]["reason"])
+        self.assertIn("retry --previous takeover", result["gate"]["next"])
         self.assertEqual(result["task"]["rounds"][0], original)
         self.assertEqual(len(result["task"]["batches"]), 1)
-        self.assertEqual(result["status"]["remaining"], 0)
+        self.assertEqual(result["status"]["used"], 1)
+        third = ("dispatch", "T1", "fix", "--round", 2, "--request", "third", "--action")
+        retry = (*third, "retry", "--previous", "takeover")
+        self.reject_split_alias(*retry)
+        self.reject(*retry, "--progress", "progress.json")
+        resumed = self.cmd(*retry)
+        self.assertEqual(resumed["request"]["batch"], new["request"]["batch"])
+        self.threads["third"] = dict(thread="third", parent="main", role="lw-bugfix", status="failed",
+                                     isolation="fork_turns=none", created=self.creation(resumed))
+        self.cmd(*third, "created", "--thread", "third")
+        self.split_conflict()
+        self.file("third.json", json.dumps(dict(task="T1", request="third", version=new["template"]["version"],
+                  files=self.split_fix("third")["files"], detail="前后端读回", remaining="补齐拒绝处理")))
+        self.cmd(*third, "stopped", "--progress", "third.json")
+        self.reject(*third[:6], "unapproved", "--action", "retry", "--previous", "third", message="业务规则")
+        self.cmd("draft", "R17", "--revision", 2, data={**self.target, "detail": "仅本人、本店待审"})
+        self.round = 3
+        self.stage("requirements", DUAL)
+        self.plan_round(authorize=False)
+        current = self.model()["tasks"][0]["rounds"][-1]
+        self.assertEqual(current["priorFix"], {"round": 2, "request": "third"})
+        last = ("dispatch", "T1", "fix", "--round", 3, "--request", "last", "--action")
+        retry = (*last, "retry", "--previous", "third")
+        self.reject(*retry, message="人工决定")
+        self.approved("approve", "T1", "both", "--round", 3)
+        self.reject(*last, "retry", "--previous", "takeover")
+        self.reject(*last, "retry", "--previous", result["task"]["batches"][0]["request"])
+        final = self.cmd(*retry)
+        self.assertEqual(final["request"]["batch"], new["request"]["batch"])
+        self.threads["last"] = dict(thread="last", parent="main", role="lw-bugfix", status="completed",
+                                    isolation="fork_turns=none", created=self.creation(final))
+        self.cmd(*last, "created", "--thread", "last")
+        self.finish_split_takeover(last, final, original, "last")
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 3)
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
 
     def check_split_takeover(self, dependency):
         request, new, original = self.split_takeover(dependency)
+        self.finish_split_takeover(request, new, original, "resume")
+
+    def finish_split_takeover(self, request, new, original, thread):
         fixed = self.split_fix()
-        self.threads["resume"]["answer"] = {**new["template"], "report": fixed}
+        self.threads[thread]["answer"] = {**new["template"], "report": fixed}
         for action, data, effect in (("receipt", fixed, "relay"), ("ack", None, "advance")):
             self.reject_split_alias(*request, action, data=data)
             self.assertEqual(self.cmd(*request, action, data=data)["effect"], effect)
-        pre = ("dispatch", "T1", "pre", "--round", 2, "--request", "again", "--action", "open")
+        pre = ("dispatch", "T1", "pre", "--round", self.round, "--request", "again", "--action", "open")
         owner = ("--owner-role", "lw-developer", "--owner", "writer-front")
         self.reject_split_alias(*pre, *owner)
         self.reject(*pre, *owner[:-1], "writer-back", message="发起人")
@@ -887,17 +1067,17 @@ class LifecycleTest(LifecycleFixture):
         self.stage("pre", PASS, more=owner)
         self.stage("integration", self.observations())
         self.stage("post", PASS)
-        test = self.create("T1", "test", {**self.observations(), "regression": "跨店", "retested": ["B1"]})
+        test = self.create("T1", "test", {**self.observations(), "regression": "跨店", "retested": ["B1", "B2"]})
         self.dispatch("T1", "test", action="receipt", data=self.threads["t" + str(self.n)]["answer"]["report"])
-        ack = ("dispatch", "T1", "test", "--round", 2, "--request", test["request"]["id"], "--action", "ack")
+        ack = ("dispatch", "T1", "test", "--round", self.round, "--request", test["request"]["id"], "--action", "ack")
         self.reject_split_alias(*ack)
         self.assertEqual(self.cmd(*ack)["effect"], "advance")
         task = self.model()["tasks"][0]
         self.assertEqual(task["rounds"][0], original)
-        self.assertEqual(task["rounds"][1]["delivery"]["candidate"], "fixed")
-        self.assertEqual([b["resumedBy"] for b in task["batches"]], ["takeover"])
+        self.assertEqual(task["rounds"][-1]["delivery"]["candidate"], "fixed")
+        self.assertEqual([b["resumedBy"] for b in task["batches"]], [new["request"]["id"]])
         resumed = self.cmd("resume", "T1")
-        self.assertEqual((resumed["gate"]["status"], resumed["status"]["remaining"]), ("verified", 0))
+        self.assertEqual((resumed["gate"]["status"], resumed["status"]["used"]), ("verified", 1))
 
     def test_split_interruption_preserves_other_original_and_late_lead_cannot_resume(self):
         self.use_prefix(LifecycleTest.split_round)
@@ -958,7 +1138,7 @@ class LifecycleTest(LifecycleFixture):
             dict(kind="deployment", environment="隔离发布", actual="已部署 v1", verdict="pass")]})
         resumed = self.cmd("resume", "T1")
         self.assertEqual(resumed["gate"]["deployment"], "已通过")
-        self.assertEqual(resumed["status"]["remaining"], 2)
+        self.assertEqual(resumed["status"]["used"], 0)
         self.assertEqual(resumed["task"]["rounds"][0]["summary"]["receipt"]["thread"], "writer-again")
 
     def test_split_retry_without_executor_protects_original_files_on_revise_and_prepare(self):
@@ -1022,7 +1202,7 @@ class LifecycleTest(LifecycleFixture):
         task = self.model()["tasks"][0]
         self.assertEqual(task["dispatches"][peer], original)
         self.assertEqual([r["id"] for r in task["dispatches"].values() if r.get("previous") == part], ["again"])
-        self.assertEqual(self.cmd("resume", "T1")["status"]["remaining"], 2)
+        self.assertEqual(self.cmd("resume", "T1")["status"]["used"], 0)
 
     def test_split_protects_every_stopped_part_and_single_developer_is_unchanged(self):
         self.use_prefix(LifecycleTest.split_round)
@@ -1127,7 +1307,7 @@ class LifecycleTest(LifecycleFixture):
         self.auth[prompts[1]] = saved
         self.cmd(*approval)
         self.file("page.html", "新版原型")
-        with self.assertRaisesRegex(ValueError, "原件已变化"):
+        with self.assertRaisesRegex(ValueError, "原件已变化.*补正草案.*重新独立审核.*page.html"):
             self.dispatch("T1", "develop", request="out")
         self.file("page.html", "<button>撤回</button>")
         self.threads["t1"]["answer"]["report"]["logic"]["basis"] = "变更结论"
@@ -1154,6 +1334,86 @@ class LifecycleTest(LifecycleFixture):
         self.deliver()
         self.params["dependencies"] = ["T1"]
         self.plan_round("T2")
+
+    def test_dependency_changes_between_preview_and_approval_require_fresh_decisions(self):
+        self.use_prefix(LifecycleTest.delivered_prefix)
+        self.add("T2")
+        self.params["dependencies"] = ["T1"]
+        self.plan_round("T2", authorize=False)
+        args = ("approve", "T2", "both", "--round", 1)
+        old = self.permit(*args)["decisions"]
+        self.assertNotIn("dependencyProof", self.model()["tasks"][1]["rounds"][0])
+        self.replace_developer_dependency()
+        self.round = 1
+        self.reject(*args, message="缺本人决定")
+        fresh = self.permit(*args)["decisions"]
+        self.assertTrue(all(a != b for a, b in zip(old, fresh)))
+        self.cmd("approve", "T2", "cases", "--round", 1)
+        parent, child = self.model()["tasks"]
+        self.assertEqual(child["rounds"][0]["dependencyProof"], {"T1": parent["rounds"][1]["delivery"]["sha256"]})
+        self.cmd("approve", "T2", "start", "--round", 1)
+        before = self.snapshot()
+        self.cmd(*args)
+        self.assertEqual(before, self.snapshot())
+        archive = ("archive", "T2", "task", "--round", 1, "--when-passed")
+        self.permit(*archive)
+        self.deliver("T2")
+        self.cmd(*archive)
+        self.assertEqual(self.cmd("resume", "T2")["gate"]["status"], "verified")
+
+    def test_dependency_replacement_with_identical_files_blocks_dispatch_and_conditional_archive(self):
+        self.use_prefix(LifecycleTest.downstream_plan_prefix)
+        archive = ("archive", "T2", "task", "--round", 1, "--when-passed")
+        self.permit(*archive)
+        old = self.model()["tasks"][1]["rounds"][0]
+        first = self.model()["tasks"][0]["rounds"][0]
+        self.assertEqual(old["dependencyProof"], {"T1": first["delivery"]["sha256"]})
+        del self.params["dependencies"]
+        self.round = 2
+        self.plan_round()
+        self.deliver(candidate=self.code("T1", "1"))
+        second = self.model()["tasks"][0]["rounds"][1]
+        self.assertEqual(first["candidate"]["files"], second["candidate"]["files"])
+        self.assertNotEqual(first["delivery"]["sha256"], second["delivery"]["sha256"])
+        self.assertEqual(self.cmd("resume", "T2")["gate"]["status"], "paused")
+        for command in (("dispatch", "T2", "develop", "--round", 1, "--request", "late", "--action", "open"),
+                        ("approve", "T2", "start", "--round", 1, "--preview"), archive, (*archive, "--preview")):
+            self.reject(*command, message="前置交付已变化")
+        self.assertEqual(old, self.model()["tasks"][1]["rounds"][0])
+        self.params["dependencies"] = ["T1"]
+        self.plan_round("T2")
+        self.deliver("T2")
+        self.reject("archive", "T2", "task", "--round", 2, "--when-passed", message="缺本人决定")
+
+    def test_legacy_dependency_approvals_only_verify_an_existing_delivery(self):
+        from test_atlas import atlas
+        self.use_prefix(LifecycleTest.delivered_prefix)
+        self.add("T2")
+        self.params["dependencies"] = ["T1"]
+        self.plan_round("T2", authorize=False)
+        life = self.tools["life"]
+        def legacy():
+            return patch.dict(life["approval_binding"].__globals__, approval_scope=life["scope_key"])
+        with legacy():
+            self.approved("approve", "T2", "both", "--round", 1)
+        self.reject("dispatch", "T2", "develop", "--round", 1, "--request", "late",
+                    "--action", "open", message="版本有变")
+        with legacy():
+            old = self.permit("archive", "T2", "task", "--round", 1, "--when-passed")["decisions"]
+            self.deliver("T2")
+        self.assertEqual(self.cmd("resume", "T2")["gate"]["status"], "verified")
+        changed = ("archive", "T2", "task", "--round", 1, "--when-passed")
+        self.assertNotEqual(self.cmd(*changed, "--preview")["decisions"], old)
+        self.reject(*changed, message="缺本人决定")
+        scope = {"model": ".requirements/panorama/model.json", "product": "spec.md", "ui": "page.html",
+                 "code": "T1.py", "code2": "T2.py", "plan": "plan.md", "cases": "cases.md"}
+        for i, task in enumerate(self.model()["tasks"]):
+            scope[f"proof{i}"] = task["rounds"][0]["reviews"][-1]["report"]["observations"][0]["source"]
+        info = atlas.Atlas(self.root, scope, {}).data["tasks"]
+        self.assertEqual([item["rounds"][0]["verified"] for item in info], [True, True])
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 1)
+        self.assertEqual(self.cmd("resume", "T2")["gate"]["release"], 1)
 
     def downstream_prefix(self):
         self.use_prefix(LifecycleTest.downstream_plan_prefix)
@@ -1421,7 +1681,7 @@ class LifecycleTest(LifecycleFixture):
         self.dispatch("T2", "develop", action="ack")
         self.reject("dispatch", "T2", "fix", "--round", 2, "--request", "fix-old", "--action", "open",
                     "--bug", "B1", message="不属本轮")
-        self.stage("pre", issue, "T2")
+        self.stage("pre", self.defect("B1"), "T2")
         self.stage("fix", lambda: {**self.code("T2", "fixed"), "rootCause": "缺二次确认", "fixedAt": AT},
                    key="T2", more=("--bug", "B1"))
         self.stage("pre", PASS, "T2")
@@ -1430,7 +1690,7 @@ class LifecycleTest(LifecycleFixture):
         self.assertEqual(task["bugs"][0]["status"], "closed")
         self.assertEqual(len(task["bugs"][0]["findings"]), 2)
         self.assertEqual(len(task["batches"]), 1)
-        self.assertEqual(self.cmd("resume", "T2")["status"]["remaining"], 1)
+        self.assertEqual(self.cmd("resume", "T2")["status"]["used"], 1)
         self.approved("archive", "T2", "task", "--round", 2)
 
     def test_develop_in_flight_must_settle_before_changing_any_input(self):
@@ -1607,7 +1867,43 @@ class LifecycleTest(LifecycleFixture):
         self.approved("approve", "T1", "both", "--round", 2)
         self.assertEqual(self.dispatch("T1", "develop", request="new")["effect"], "create")
 
-    def test_defect_budget_and_independent_retest(self):
+    def test_defect_times_follow_dispatch_and_record_observed_retest_separately(self):
+        self.use_prefix(LifecycleTest.review_prefix)
+        issue = self.defect("B1")
+        review = self.create("T1", "pre", issue)
+        original = self.threads["t" + str(self.n)]["answer"]["report"]
+        cmd = ("dispatch", "T1", "pre", "--round", 1, "--request", review["request"]["id"], "--action")
+        for invalid in ("2099-01-01T00:00:00+00:00", "2000-01-01T00:00:00Z", "2026-01-01T12:00:00"):
+            original["bugs"][0]["foundAt"] = invalid
+            self.reject(*cmd, "receipt", data=original, message="时间")
+        tz = timezone(timedelta(hours=8))
+        found = datetime.now(tz).isoformat()
+        original["bugs"][0]["foundAt"] = found
+        self.receive(self.cmd(*cmd, "receipt", data=original))
+        self.cmd(*cmd, "ack")
+        fix = self.create("T1", "fix", lambda: dict(self.code(value="fixed"), rootCause="遗漏校验"), more=("--bug", "B1"))
+        answer = self.threads["t" + str(self.n)]["answer"]["report"]
+        cmd = ("dispatch", "T1", "fix", "--round", 1, "--request", fix["request"]["id"], "--action")
+        for invalid in (found, "2099-01-01T00:00:00+00:00", "2000-01-01T00:00:00+00:00"):
+            answer["fixedAt"] = invalid
+            self.reject(*cmd, "receipt", data=answer, message="修复时间")
+        answer["fixedAt"] = datetime.now(tz).isoformat()
+        self.cmd(*cmd, "receipt", data=answer)
+        self.cmd(*cmd, "ack")
+        self.stage("pre", PASS)
+        test = {**self.observations(), "regression": "跨店", "retested": ["B1"]}
+        self.stage("test", test)
+        observed = test["observations"][0]["at"]
+        task = self.model()["tasks"][0]
+        bug, batch = task["bugs"][0], task["batches"][0]
+        for record in (bug, batch):
+            self.assertEqual(record["verifiedAt"], observed)
+            self.assertEqual(record["verificationReceivedAt"], task["rounds"][0]["reviews"][-1]["recordedAt"])
+            self.assertLess(observed, record["verificationReceivedAt"])
+        self.assertLessEqual(datetime.fromisoformat(found), datetime.fromisoformat(batch["startedAt"]))
+        self.assertLessEqual(datetime.fromisoformat(batch["fixedAt"]), datetime.fromisoformat(observed))
+
+    def test_defect_batch_and_independent_retest(self):
         self.use_prefix(LifecycleTest.review_prefix)
         issue = {"id": "B1", "title": "没有二次确认", "scope": "PC", "foundAt": AT, **self.proof}
         failed = {"verdict": "fail", "kind": "code", "basis": "发现缺少确认", "issues": ["缺少确认"],
@@ -1615,7 +1911,7 @@ class LifecycleTest(LifecycleFixture):
         self.stage("pre", failed)
         self.stage("fix", lambda: {**self.code(value="fixed"), "rootCause": "没有等待确认", "fixedAt": AT},
                    more=("--bug", "B1"))
-        self.assertEqual(self.cmd("resume", "T1")["status"]["remaining"], 1)
+        self.assertEqual(self.cmd("resume", "T1")["status"]["used"], 1)
         self.reject("archive", "T1", "task", "--round", 1)
         self.stage("pre", PASS)
         self.stage("test", {**self.observations(), "regression": "跨店仍拒绝", "retested": ["B1"]})
@@ -1623,8 +1919,97 @@ class LifecycleTest(LifecycleFixture):
         self.assertEqual(task["bugs"][0]["owner"], "未指定")
         self.assertEqual(task["bugs"][0]["status"], "closed")
         self.assertEqual(task["batches"][0]["status"], "verified")
-        self.approved("budget", "T1", "--limit", 1)
-        self.assertEqual(self.cmd("resume", "T1")["status"]["remaining"], 0)
+        self.assertEqual(self.cmd("resume", "T1")["status"]["used"], 1)
+
+    def legacy_split_repair(self, changed):
+        self.use_prefix(LifecycleTest.split_round)
+        for part in ("front", "back"):
+            opened = self.dispatch("T1", "develop", request=part, data=dict(SPLIT, part=part))
+            self.part_writer(opened, self.code(part, part))
+            summary = self.part_ack(part)
+        self.part_summary(summary)
+        self.stage("pre", self.defect("B1"))
+        prior = self.model()["tasks"][0]["rounds"][0]["candidate"]["files"]
+        dispatch = self.tools["life"]["dispatcher"]()
+        original = dispatch["fix_batch"]
+
+        def legacy_batch(*args):
+            batch = original(*args)
+            batch["files"] = batch.pop("candidateFiles")
+            return batch
+
+        def update():
+            report = self.code(changed, "修改" + changed)
+            unchanged = [f for f in prior if f["source"] != changed + ".py"]
+            return dict(report, files=unchanged + report["files"], rootCause="前端校验", fixedAt=AT)
+
+        # Earlier writers issued a complete inventory and accepted changes on either end.
+        with patch.dict(original.__globals__, fix_batch=legacy_batch, check_repair_scope=lambda *args: None):
+            self.stage("fix", update, more=("--bug", "B1"))
+
+    def test_legacy_repair_outside_the_reported_part_stays_readable_without_new_credit(self):
+        self.legacy_split_repair("back")
+        before = self.snapshot()
+        self.cmd("check")
+        self.assertIn("对应端", self.cmd("resume", "T1")["gate"]["reason"])
+        self.reject("dispatch", "T1", "pre", "--round", 1, "--request", "again", "--action", "open",
+                    "--owner", "writer-front", "--owner-role", "lw-developer", message="对应端")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_legacy_same_part_repair_and_second_resolution_timestamps_can_be_archived(self):
+        self.legacy_split_repair("front")
+        self.stage("pre", PASS)
+        self.stage("integration", self.observations())
+        self.stage("post", PASS)
+        self.stage("test", dict(self.observations(), regression="跨店", retested=["B1"]))
+        model = self.model()
+        task = model["tasks"][0]
+        batch = task["batches"][0]
+        first = task["dispatches"][batch["request"]]
+        created = next(h["at"] for h in first["history"] if h["action"] == "created")
+        batch["startedAt"] = datetime.fromisoformat(created).isoformat(timespec="seconds")
+        for status in (batch, task["bugs"][0]):
+            status["verifiedAt"] = status.pop("verificationReceivedAt")
+        self.file(".requirements/panorama/model.json", json.dumps(model))
+        self.file(".requirements/panorama/handbook.html", self.tools["view"]()["render"](model))
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 1)
+        self.assertEqual(self.model()["tasks"][0], task)
+
+    def test_legacy_inverted_fix_time_in_a_closed_delivery_prevents_first_archive(self):
+        self.use_prefix(LifecycleTest.review_prefix)
+        self.stage("pre", self.defect("B1"))
+        dispatch = self.tools["life"]["dispatcher"]()
+        event = dispatch["event_time"]
+
+        def legacy_time(row, value, label):
+            return datetime.now(timezone.utc) if label == "修复" else event(row, value, label)
+
+        with patch.dict(event.__globals__, event_time=legacy_time):
+            self.stage("fix", lambda: dict(self.code(value="修复"), rootCause="漏校验",
+                                           fixedAt="2000-01-01T00:00:00Z"), more=("--bug", "B1"))
+            self.stage("pre", PASS)
+            self.stage("test", dict(self.observations(), regression="跨店", retested=["B1"]))
+            self.stage("archive-requirement", DUAL, "R17")
+            self.permit("archive", "R17", "requirement", "--revision", 1)
+        before = self.snapshot()
+        self.cmd("check")
+        self.assertIn("修复时间", self.cmd("resume", "T1")["gate"]["reason"])
+        self.reject("archive", "T1", "task", "--round", 1, "--preview", message="修复时间")
+        self.reject("archive", "R17", "requirement", "--revision", 1, message="修复时间")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_legacy_future_finding_cannot_launch_a_repair(self):
+        self.use_prefix(LifecycleTest.review_prefix)
+        issue = self.defect("B1")
+        issue["bugs"][0]["foundAt"] = "2099-01-01T00:00:00Z"
+        dispatch = self.tools["life"]["dispatcher"]()
+        with patch.dict(dispatch["finding_time"].__globals__, finding_time=lambda *args: None):
+            self.stage("pre", issue)
+        self.assertIn("发现时间", self.cmd("resume", "T1")["gate"]["reason"])
+        self.reject("dispatch", "T1", "fix", "--round", 1, "--request", "repair", "--action", "open",
+                    "--bug", "B1", message="发现时间")
 
     def test_cross_round_retest_binds_original_case_input_and_expected_business_result(self):
         case = {**CASE, "precondition": "他店待审单", "steps": "跨店确认撤回", "expected": brief(DENIED)}
@@ -1690,7 +2075,6 @@ class LifecycleTest(LifecycleFixture):
         self.reject("dispatch", "T1", "fix", "--round", 1, "--request", "wrong", "--action", "open",
                     "--bug", "B1", message="T1.py")
         self.assertEqual(self.code(), candidate)
-        self.approved("budget", "T1", "--limit", 1)
         opened = self.create("T1", "fix", {}, more=("--bug", "B1"))
         original = opened["request"]
         partial = self.code(value="partial")
@@ -1702,10 +2086,10 @@ class LifecycleTest(LifecycleFixture):
         self.assertEqual(self.dispatch("T1", "fix", action="stopped")["effect"], "blocked")
         self.reject(*link, "--preview", message="在途修复")
         self.host["main_thread"] = lambda p: "next-main"
-        self.auth = {line: ref for line, ref in self.auth.items() if line.startswith("确认调整修复上限")}
+        self.auth.clear()
         self.approved("approve", "T1", "both", "--round", 1)
-        self.assertEqual(self.cmd("resume", "T1")["status"]["remaining"], 0)
-        with self.assertRaisesRegex(ValueError, "额度已用尽"):
+        self.assertEqual(self.cmd("resume", "T1")["status"]["used"], 1)
+        with self.assertRaises(ValueError):
             self.dispatch("T1", "fix", request="new-batch", more=("--bug", "B1"))
         continuation = ("dispatch", "T1", "fix", "--round", 1, "--action", "retry", "--request", "takeover",
                         "--previous", original["id"], "--progress", "progress.json")
@@ -1723,7 +2107,7 @@ class LifecycleTest(LifecycleFixture):
         self.assertEqual(self.cmd(*continuation)["effect"], "lookup")
         self.threads["fixer2"] = {"thread": "fixer2", "role": "lw-bugfix", "isolation": "fork_turns=none",
                                   "status": "completed", "created": self.creation(resumed), "parent": "next-main"}
-        fixed = {**self.code(value="done"), "rootCause": "中断", "fixedAt": AT}
+        fixed = {**self.code(value="done"), "rootCause": "中断", "fixedAt": datetime.now(timezone.utc).isoformat()}
         self.threads["fixer2"]["answer"] = {**resumed["template"], "report": fixed}
         self.file("progress.json", json.dumps(progress) + " ")
         with self.assertRaisesRegex(ValueError, "原件已变化"):
@@ -1742,12 +2126,213 @@ class LifecycleTest(LifecycleFixture):
         self.assertEqual(task["batches"][0]["request"], original["id"])
         self.assertEqual(task["batches"][0]["resumedBy"], "takeover")
         self.assertEqual(task["batches"][0]["status"], "verified")
-        self.assertEqual(len(task["budget"]), 1)
-        self.assertEqual(self.cmd("resume", "T1")["status"]["remaining"], 0)
+        self.assertNotIn("budget", task)
+        self.assertEqual(self.cmd("resume", "T1")["status"]["used"], 1)
+        self.file("other.py", "rule='独立事实'")
+        fact = ("requirement", "--title", "无关规则", "--source", "spec.md", "--detail", "独立事实",
+                "--proof", "other.py:1", "--quote", "rule='独立事实'")
+        self.approved(*fact)
+        self.reject("requirement", "--title", "在途规则", "--source", "spec.md", "--detail", "done",
+                    "--proof", "T1.py:1", "--quote", "withdraw = 'done'", "--preview", message="未归档")
         self.assertEqual(self.approved(*link)["context"], 1)
         self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "paused")
 
-    def test_fix_proxy_and_replacement_recheck_budget_approval_and_overlapping_batches(self):
+    def consecutive_repair(self):
+        self.use_prefix(LifecycleTest.start)
+        self.params["files"] = ["T1.py", "extra.py"]
+        self.plan_round()
+        self.stage("develop", self.code())
+        self.stage("pre", self.defect("B1"))
+        first = self.create("T1", "fix", {}, more=("--bug", "B1"))["request"]
+        old, thread = first, "t" + str(self.n)
+        for name in ("second", "third"):
+            self.threads[thread].update(status="failed")
+            progress = dict(task="T1", request=old["id"], version=old["version"], detail="补校验", remaining="补读回",
+                            files=[*self.code(value=name)["files"], self.file("extra.py", "校验门店")])
+            path = name + ".json"
+            self.file(path, json.dumps(progress))
+            stop = ("dispatch", "T1", "fix", "--round", 1, "--request", old["id"], "--action", "stopped",
+                    "--progress", path)
+            self.assertEqual(self.cmd(*stop)["effect"], "blocked")
+            before = self.snapshot()
+            self.assertEqual(self.cmd(*stop)["effect"], "ignore")
+            self.assertEqual(self.snapshot(), before)
+            retry = ("dispatch", "T1", "fix", "--round", 1, "--action", "retry", "--previous", old["id"], "--request")
+            self.reject(*retry, name, "--bug", "B2", message="不得变更")
+            with patch.dict(self.auth, clear=True):
+                self.reject(*retry, name, message="本人决定")
+            opened = self.cmd(*retry, name)
+            self.assertEqual((opened["effect"], opened["request"]["batch"]), ("create", first["batch"]))
+            before = self.snapshot()
+            for alias in (name, "duplicate"):
+                replayed = self.cmd(*retry, alias)
+                self.assertEqual((replayed["effect"], replayed["request"]["id"]), ("lookup", name))
+            self.assertEqual(self.snapshot(), before)
+            old, thread = opened["request"], "fix-" + name
+            self.threads[thread] = dict(thread=thread, parent="main", status="completed", role="lw-bugfix",
+                                        isolation="fork_turns=none", created=self.creation(opened))
+            self.dispatch("T1", "fix", request=name, action="created", more=("--thread", thread))
+        return opened
+
+    def finish_consecutive_repair(self):
+        opened = self.use_prefix(LifecycleTest.consecutive_repair)
+        fixed = dict(self.code(value="done"), rootCause="缺少读回", fixedAt=datetime.now(timezone.utc).isoformat())
+        fixed["files"].append(self.file("extra.py", "核对校验结果"))
+        self.threads["fix-third"]["answer"] = {**opened["template"], "report": fixed}
+        args = ("dispatch", "T1", "fix", "--round", 1, "--request", "third", "--action")
+        self.assertEqual(self.cmd(*args, "receipt", data=fixed)["effect"], "relay")
+        self.assertEqual(self.cmd(*args, "ack")["effect"], "advance")
+        self.stage("pre", PASS)
+        self.stage("test", {**self.observations(), "regression": "补测跨店", "retested": ["B1"]})
+
+    def finish_cancelled_takeovers(self):
+        self.use_prefix(LifecycleTest.review_prefix)
+        self.stage("pre", self.defect("B1"))
+        first = self.create("T1", "fix", {}, more=("--bug", "B1"))["request"]
+        self.threads["t" + str(self.n)]["status"] = "failed"
+        original = dict(task="T1", request=first["id"], version=first["version"], detail="已写入", remaining="补读回",
+                        files=self.code(value="partial")["files"])
+        self.file("partial.json", json.dumps(original))
+        self.dispatch("T1", "fix", request=first["id"], action="stopped", more=("--progress", "partial.json"))
+        opened = self.dispatch("T1", "fix", request="a1", action="retry", more=("--previous", first["id"]))
+        for index in range(1, 4):
+            old, name = "a" + str(index), "a" + str(index + 1)
+            thread = "cancel-" + old
+            self.threads[thread] = dict(thread=thread, parent="main", role="lw-bugfix", status="cancelled",
+                                        isolation="fork_turns=none", created=self.creation(opened))
+            self.dispatch("T1", "fix", request=old, action="stopped", more=("--thread", thread))
+            args = ("dispatch", "T1", "fix", "--round", 1, "--action", "retry", "--previous", old, "--request", name)
+            path = old + "-recovery.json"
+            proof = dict(task="T1", request=old, version=first["version"], detail="已验证宿主恢复 " + old)
+            self.file(path, json.dumps(dict(proof, request="other")))
+            self.reject(*args, "--progress", path)
+            self.file(path, json.dumps(proof))
+            opened = self.cmd(*args, "--progress", path)
+            self.assertEqual(opened["effect"], "create")
+            self.assertNotEqual(self.cmd(*args, "--progress", path)["effect"], "create")
+            self.assertEqual(len(self.model()["tasks"][0]["batches"]), 1)
+        thread = "fix-restored"
+        self.threads[thread] = dict(thread=thread, parent="main", role="lw-bugfix", status="completed",
+                                    isolation="fork_turns=none", created=self.creation(opened))
+        self.dispatch("T1", "fix", request=name, action="created", more=("--thread", thread))
+        fixed = dict(self.code(value="done"), rootCause="未读回", fixedAt=datetime.now(timezone.utc).isoformat())
+        self.threads[thread]["answer"] = {**opened["template"], "report": fixed}
+        self.dispatch("T1", "fix", request=name, action="receipt", data=fixed)
+        self.dispatch("T1", "fix", request=name, action="ack")
+        self.stage("pre", PASS)
+        self.stage("test", {**self.observations(), "regression": "跨店", "retested": ["B1"]})
+        self.stage("archive-requirement", DUAL, "R17")
+        archive = ("archive", "R17", "requirement", "--revision", 1)
+        self.permit(*archive)
+        batch, = self.model()["tasks"][0]["batches"]
+        self.assertEqual((batch["resumedBy"], batch["executor"], batch["status"]), (name, thread, "verified"))
+        return archive
+
+    def test_cancelled_takeovers_recheck_recovery_and_preserve_one_charged_batch(self):
+        archive = self.finish_cancelled_takeovers()
+        for path in ("partial.json", "a1-recovery.json", "a2-recovery.json", "a3-recovery.json"):
+            text = (self.root / path).read_text()
+            self.file(path, text + " ")
+            self.reject(*archive)
+            self.file(path, text)
+        with patch.dict(self.threads["cancel-a1"], status="active"):
+            self.reject(*archive)
+        self.cmd(*archive)
+
+    def test_uncreated_repair_needs_its_own_recovery_before_another_attempt(self):
+        self.use_prefix(LifecycleTest.review_prefix)
+        self.stage("pre", self.defect("B1"))
+        args = ("dispatch", "T1", "fix", "--round", 1)
+        opened = self.cmd(*args, "--request", "launch1", "--action", "open", "--bug", "B1")
+        for i in (1, 2, 3):
+            key = "launch" + str(i)
+            event = dict(type="collabAgentToolCall", tool="spawnAgent", id="failed" + key, senderThreadId="main",
+                         prompt=opened["marker"], status="failed", receiverThreadIds=[], agentsStates={})
+            self.events.setdefault("main", []).append(("spawn-" + key, event))
+            self.cmd(*args, "--request", key, "--action", "uncreated")
+            action = (*args, "--request", "launch" + str(i + 1), "--action", "retry", "--previous", key)
+            if i == 1:
+                progress = "plan.md"
+            else:
+                progress = key + ".json"
+                proof = dict(task="T1", request=key, version=opened["request"]["version"], detail="已核对可用会话")
+                self.file(progress, json.dumps(proof))
+                self.reject(*action, "--progress", "plan.md")
+                with patch.dict(self.auth, clear=True):
+                    self.reject(*action, "--progress", progress, message="本人决定")
+            opened = self.cmd(*action, "--progress", progress)
+            self.assertEqual(opened["effect"], "create")
+            self.assertFalse(self.model()["tasks"][0].get("batches"))
+        thread = "finally-loaded"
+        self.threads[thread] = dict(thread=thread, parent="main", role="lw-bugfix", status="active",
+                                    isolation="fork_turns=none", created=self.creation(opened))
+        self.dispatch("T1", "fix", request="launch4", action="created", more=("--thread", thread))
+        batch, = self.model()["tasks"][0]["batches"]
+        self.assertEqual((batch["request"], batch["executor"]), ("launch4", thread))
+
+    def test_repair_chain_blocks_stalled_reverted_or_detached_writes(self):
+        opened = self.use_prefix(LifecycleTest.consecutive_repair)
+        self.threads["fix-third"]["status"] = "failed"
+        stopped = ("dispatch", "T1", "fix", "--round", 1, "--request", "third", "--action", "stopped")
+        self.cmd(*stopped)
+        retry = ("dispatch", "T1", "fix", "--round", 1, "--action", "retry", "--previous", "third",
+                 "--progress", "again.json", "--request")
+        for value in ("third", "second", "fourth"):
+            files = [self.file("extra.py", "校验门店"), *self.code(value=value)["files"]]
+            progress = dict(task="T1", request="third", version=opened["request"]["version"],
+                            files=files, detail="改描述与清单顺序", remaining="复核")
+            self.file("again.json", json.dumps(progress))
+            if value in ("third", "second"):
+                self.reject(*stopped, "--progress", "again.json", message="可核实进展")
+                self.reject(*retry, "fourth", message="可核实进展")
+                continue
+            self.reject(*retry, "second", message="新.*请求号")
+            self.file("again.json", json.dumps(dict(progress, files=files[1:])))
+            self.reject(*retry, "fourth", message="遗漏")
+            self.file("again.json", json.dumps(progress))
+            self.reject(*retry, "fourth", "--bug", "B2", message="不得变更")
+            self.assertEqual(self.cmd(*retry, "fourth")["effect"], "create")
+        model = self.model()
+        task = model["tasks"][0]
+        rows = task["dispatches"]
+        first = task["batches"][0]["request"]
+        self.assertEqual(len(task["batches"]), 1)
+        with patch.dict(rows["third"], previous="third", next="third"), self.assertRaisesRegex(ValueError, "回环"):
+            self.tools["validate"](model)
+        for row, edit in ((rows["second"], {"previous": "third"}), (rows["third"], {"previous": first}),
+                          (rows[first], {"next": "third"}), (rows["fourth"], {"progress": "wrong"}),
+                          (rows["second"]["batch"], {"bugs": ["B2"]}), (task["batches"][0], {"resumedBy": first})):
+            with patch.dict(row, edit), self.assertRaises(ValueError):
+                self.tools["validate"](model)
+
+    def test_consecutive_repair_rechecks_all_progress_and_terminal_proofs_at_archive(self):
+        self.finish_consecutive_repair()
+        task = self.model()["tasks"][0]
+        batch, = task["batches"]
+        self.assertEqual((batch["resumedBy"], batch["executor"], batch["status"]), ("third", "fix-third", "verified"))
+        self.stage("archive-requirement", DUAL, "R17")
+        archive = ("archive", "R17", "requirement", "--revision", 1)
+        self.permit(*archive)
+        for path in ("second.json", "third.json"):
+            old = (self.root / path).read_text()
+            self.file(path, old + " ")
+            gate = self.cmd("resume", "T1")["gate"]
+            self.assertEqual(gate["status"], "paused")
+            self.assertIn("原件已变化", gate["reason"])
+            self.assertIn("恢复记录时的版本", gate["reason"])
+            self.assertNotIn("草案", gate["reason"])
+            self.assertIn(path, gate["reason"])
+            self.reject(*archive, message=path)
+            self.file(path, old)
+            self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+        for key in (batch["request"], "second"):
+            with patch.dict(self.threads[task["dispatches"][key]["executor"]], status="active"):
+                self.reject(*archive, message="终态不明")
+        self.cmd(*archive)
+        self.cmd("check")
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+
+    def test_fix_proxy_and_replacement_recheck_approval_and_overlapping_batches(self):
         self.use_prefix(LifecycleTest.review_prefix)
         self.stage("pre", self.defect("B0"))
         self.stage("fix", lambda: {**self.code(value="fixed"), "rootCause": "漏校验", "fixedAt": AT},
@@ -1770,9 +2355,7 @@ class LifecycleTest(LifecycleFixture):
 
         failed_create(owner, first)
         proxy = (*args, "--request", "fix", "--action", "proxy")
-        self.approved("budget", "T1", "--limit", 1)
-        self.reject(*proxy, message="额度已用尽")
-        self.approved("budget", "T1", "--limit", 2)
+        self.reject(*proxy, "--bug", "B2")
         start = next(s for s in self.auth if s.startswith("确认按方案开工"))
         approval = self.auth.pop(start)
         self.reject(*proxy, message="本人决定")
@@ -1785,9 +2368,7 @@ class LifecycleTest(LifecycleFixture):
         failed_create("main", proxied)
         retry = (*args, "--request", "replacement", "--action", "retry", "--previous", "fix",
                  "--progress", "plan.md")
-        self.approved("budget", "T1", "--limit", 1)
-        self.reject(*retry, message="额度已用尽")
-        self.approved("budget", "T1", "--limit", 2)
+        self.reject(*retry, "--bug", "B2")
         replacement = self.cmd(*retry)
         self.assertEqual((replacement["effect"], replacement["request"]["batch"]),
                          ("create", first["request"]["batch"]))
@@ -1797,7 +2378,6 @@ class LifecycleTest(LifecycleFixture):
     def test_repair_crosses_corrected_target_only_with_its_progress_and_fresh_approvals(self):
         self.use_prefix(LifecycleTest.two_candidates_prefix)
         developer = self.model()["tasks"][0]["rounds"][0]["reviews"][-1]["receipt"]["thread"]
-        self.approved("budget", "T1", "--limit", 1)
         self.stage("pre", self.defect("B1"))
         original = self.create("T1", "fix", {}, more=("--bug", "B1"))["request"]
         writer = self.threads["t" + str(self.n)]
@@ -1832,7 +2412,7 @@ class LifecycleTest(LifecycleFixture):
         self.threads["new"] = dict(thread="new", role="lw-bugfix", parent="main", isolation="fork_turns=none",
                                    created=self.creation(restart), status="completed")
         self.dispatch("T1", "fix", action="created", request="resume", more=("--thread", "new"))
-        fixed = {**self.code(value="done"), "rootCause": "缺少读回", "fixedAt": AT}
+        fixed = {**self.code(value="done"), "rootCause": "缺少读回", "fixedAt": datetime.now(timezone.utc).isoformat()}
         self.threads["new"]["answer"] = {**restart["template"], "report": fixed}
         self.dispatch("T1", "fix", action="receipt", request="resume", data=fixed)
         self.assertEqual(self.dispatch("T1", "fix", action="ack", request="resume")["effect"], "advance")
@@ -1843,7 +2423,7 @@ class LifecycleTest(LifecycleFixture):
         self.assertEqual(task["batches"][0]["status"], "verified")
         self.assertEqual(task["batches"][0]["resumedBy"], "resume")
         self.assertEqual(task["bugs"][0]["status"], "closed")
-        self.assertEqual(self.cmd("resume", "T1")["status"]["remaining"], 0)
+        self.assertEqual(self.cmd("resume", "T1")["status"]["used"], 1)
         self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
 
     def prerequisite_prefix(self):
@@ -1891,9 +2471,7 @@ class LifecycleTest(LifecycleFixture):
         retry = (*args, "--action", "retry", "--previous", original["id"])
         with patch.dict(writer, status="active"):
             self.reject(*retry, message="终态不明")
-        self.approved("budget", "T1", "--limit", 0)
-        self.reject(*retry, message="额度")
-        self.approved("budget", "T1", "--limit", 1)
+        self.reject(*retry, "--bug", "B2")
         new = self.cmd(*retry)
         self.assertEqual(new["request"]["version"], original["version"])
         self.threads["resume"] = dict(thread="resume", role="lw-bugfix", parent="main", isolation="fork_turns=none",
@@ -1904,7 +2482,7 @@ class LifecycleTest(LifecycleFixture):
         self.reject(*created, message="本人决定")
         self.auth[start] = saved
         self.cmd(*created)
-        fixed = {**self.code(value="fixed"), "rootCause": "缺少读回", "fixedAt": AT}
+        fixed = {**self.code(value="fixed"), "rootCause": "缺少读回", "fixedAt": datetime.now(timezone.utc).isoformat()}
         self.threads["resume"]["answer"] = {**new["template"], "report": fixed}
         self.cmd(*args, "--action", "receipt", data=fixed)
         self.cmd(*args, "--action", "ack")
@@ -1933,7 +2511,6 @@ class LifecycleTest(LifecycleFixture):
         failure = self.defect("B1")
         failure["bugs"][0].update(self.file("bug-source.txt", "缺少读回"))
         self.stage("pre", failure)
-        self.approved("budget", "T1", "--limit", 1)
 
     def check_loaded_repair(self, takeover, early, stopped, *, swap=True, old_draft=False):
         base = self.params
@@ -1950,7 +2527,7 @@ class LifecycleTest(LifecycleFixture):
                 claimed = [dict(source="T1.py", sha256=sha("withdraw = 'latest'")),
                            dict(source="new.py", sha256=sha("latest"))]
                 prior_writer["answer"]["report"] = dict(partial, candidate="latest", files=claimed,
-                                                         rootCause="缺少读回", fixedAt=AT)
+                                                         rootCause="缺少读回", fixedAt=datetime.now(timezone.utc).isoformat())
             prior = json.dumps(dict(task="T1", request=original["id"], version=original["version"],
                                     detail="增加文件", remaining="读回", files=first))
             self.file("first.json", prior)
@@ -1976,13 +2553,15 @@ class LifecycleTest(LifecycleFixture):
         created = (*request, "--action", "created", "--thread", "child")
         if early:
             self.cmd(*created)
-        changed = dict(self.code(value="latest"), rootCause="缺少读回", fixedAt=AT)
+        changed = dict(self.code(value="latest"), rootCause="缺少读回", fixedAt=datetime.now(timezone.utc).isoformat())
         changed["files"].append(self.file("new.py", "latest"))
         if not stopped:
             writer["answer"] = {**opened["template"], "report": changed}
         if takeover:
             if old_draft:
-                self.assertEqual(prior_writer["answer"]["report"], changed)
+                old_report = prior_writer["answer"]["report"]
+                self.assertEqual(dict(old_report, fixedAt=changed["fixedAt"]), changed)
+                self.assertLess(old_report["fixedAt"], changed["fixedAt"])
             retry = (*request, "--action", "retry", "--previous", original["id"])
             self.assertEqual(self.cmd(*retry)["effect"], "lookup")
             self.assertEqual(self.dispatch("T1", "fix", request=original["id"], action="receipt",
@@ -2041,13 +2620,12 @@ class LifecycleTest(LifecycleFixture):
             self.assertEqual((failed["request"]["state"], failed["effect"]), ("failed", "blocked"))
             self.assertEqual(failed["request"]["written"]["source"], "last.json")
             if takeover:
-                self.reject("prepare", "T1", "--round", 2, data=child, message="在途修复")
                 gate = self.cmd("resume", "T1")["gate"]
                 self.assertEqual(gate["status"], "paused")
-                self.assertIn("已接手一次", gate["reason"])
-                self.assertIn("请本人决定", gate["next"])
                 if not swap:
+                    self.reject("prepare", "T1", "--round", 2, data=child, message="在途修复")
                     self.assertIn("已核实最新进展", gate["reason"])
+                    self.assertIn("retry --previous writer", gate["next"])
                     self.file("last.json", "{}")
                     self.assertIn("last.json", self.cmd("resume", "T1")["gate"]["reason"])
                     self.file("last.json", json.dumps(progress))
@@ -2055,9 +2633,14 @@ class LifecycleTest(LifecycleFixture):
                     self.assertIn("new.py", self.cmd("resume", "T1")["gate"]["reason"])
                     self.file("new.py", "latest")
                     self.assertEqual(self.cmd("resume", "T1")["gate"], gate)
-                self.reject("dispatch", "T1", "fix", "--round", 1, "--action", "retry", "--request", "another",
-                            "--previous", "writer", message="重请一次|前置交付")
-            else:
+                    retry = ("dispatch", "T1", "fix", "--round", 1, "--action", "retry", "--request", "another",
+                             "--previous", "writer")
+                    self.assertEqual(self.cmd(*retry)["effect"], "create")
+                    self.assertEqual(self.cmd(*retry)["effect"], "lookup")
+                else:
+                    self.reject("dispatch", "T1", "fix", "--round", 1, "--action", "retry", "--request", "another",
+                                "--previous", "writer", message="前置交付")
+            if swap:
                 self.plan_round(authorize=False)
                 retry = ("dispatch", "T1", "fix", "--round", 2, "--request", "next",
                          "--action", "retry", "--previous", "writer")
@@ -2105,7 +2688,7 @@ class LifecycleTest(LifecycleFixture):
             self.stage("test", {**self.observations(), "regression": "核前置", "retested": ["B1"]})
             self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
         self.assertEqual(len(self.model()["tasks"][0]["batches"]), 1)
-        self.assertEqual(self.cmd("resume", "T1")["status"]["remaining"], 0)
+        self.assertEqual(self.cmd("resume", "T1")["status"]["used"], 1)
         if takeover:
             self.assertEqual(self.model()["tasks"][0]["dispatches"][original["id"]], dict(closed, next="writer"))
 
@@ -2123,13 +2706,12 @@ class LifecycleTest(LifecycleFixture):
         self.stage("develop", self.code())
         developer = "t" + str(self.n)
         self.stage("pre", self.defect("B1"))
-        self.approved("budget", "T1", "--limit", 1)
         old = self.create("T1", "fix", {}, more=("--bug", "B1"))["request"]
         previous = self.threads["t" + str(self.n)]
         previous["status"] = "failed"
         partial = self.code(value="partial")
         files = [*partial["files"], self.file("extra.py", "before takeover")]
-        draft = dict(partial, rootCause="缺少读回", fixedAt=AT,
+        draft = dict(partial, rootCause="缺少读回", fixedAt=datetime.now(timezone.utc).isoformat(),
                      files=[files[0], dict(source="extra.py", sha256=sha("finished by successor"))])
         previous["answer"]["report"] = draft
         progress = json.dumps(dict(task="T1", request=old["id"], version=old["version"], files=files,
@@ -2193,7 +2775,7 @@ class LifecycleTest(LifecycleFixture):
         self.file("progress.json", progress)
         self.cmd(*created)
         self.assertEqual(self.cmd(*created)["effect"], "lookup")
-        fixed = dict(self.code(value="done"), rootCause="缺少读回", fixedAt=AT)
+        fixed = dict(self.code(value="done"), rootCause="缺少读回", fixedAt=datetime.now(timezone.utc).isoformat())
         child["answer"] = {**new["template"], "report": fixed}
         receipt = (*request, "--action", "receipt")
         self.reject(*receipt, data=fixed, message="遗漏|进展")
@@ -2226,108 +2808,67 @@ class LifecycleTest(LifecycleFixture):
             original, replacement = task["rounds"]
             self.assertEqual(original["target"], replacement["target"])
             self.assertNotEqual(original["dependencyProof"], replacement["dependencyProof"])
-        self.assertEqual(self.cmd("resume", "T1")["status"]["remaining"], 0)
+        self.assertEqual(self.cmd("resume", "T1")["status"]["used"], 1)
         self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
 
-    def test_same_main_reconfirms_current_limit_after_intervening_message_without_resetting_usage(self):
+    def test_no_command_or_preview_can_set_a_repair_limit(self):
+        self.assertNotIn("budget", self.parser.format_help())
+        before = self.snapshot()
+        for args in (("budget", "T1", "--limit", 2), ("budget", "T1", "--limit", 3, "--preview")):
+            with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                self.cmd(*args)
+            self.assertEqual(self.snapshot(), before)
+
+    def test_legacy_limit_and_receipt_stay_readable_but_do_not_control_work(self):
         self.use_prefix(LifecycleTest.review_prefix)
-        args = ("budget", "T1", "--limit", 2)
-        first = self.approved(*args)
         self.stage("pre", self.defect("B1"))
-        self.stage("fix", lambda: {**self.code(value="fixed"), "rootCause": "缺确认", "fixedAt": AT},
+        model = self.model()
+        task = model["tasks"][0]
+        old = dict(id="receipt-legacy", action="budget", object=task["id"], version="0", round=0,
+                   decision=dict(thread="old", turn="t", item="u", sha256=sha("old")),
+                   result={"from": 2, "to": 0, "used": 0, "index": 1}, recordedAt=AT)
+        task.update(limit=0, budget=[{**old["result"], "receipt": old["id"]}])
+        model["receipts"].append(old)
+        page = self.tools["view"]()["render"](model, old_repairs=True)
+        self.assertIn("修复额度已用尽", page)
+        self.assertIn("剩余 0 轮", page)
+        self.file(".requirements/panorama/model.json", json.dumps(model))
+        self.file(".requirements/panorama/handbook.html", page)
+        before = self.snapshot()
+        result = self.cmd("resume", "T1")["status"]
+        self.assertNotIn("remaining", result)
+        self.assertEqual(result["next"], "核对缺陷范围与修复授权")
+        self.assertEqual(self.snapshot(), before)
+        start = next(s for s in self.auth if s.startswith("确认按方案开工 "))
+        saved = self.auth.pop(start)
+        self.reject("dispatch", "T1", "fix", "--round", 1, "--action", "open", "--request", "fix",
+                    "--bug", "B1", message="本人决定")
+        self.auth[start] = saved
+        self.stage("fix", lambda: {**self.code(value="fixed"), "rootCause": "漏判", "fixedAt": AT},
                    more=("--bug", "B1"))
-        self.stage("pre", self.defect("B2"))
-        old = next(text for text in self.auth if text.startswith("确认调整修复上限"))
-        self.auth.pop(old)
-        self.reject(*args, message="本人决定")
-        self.reject("dispatch", "T1", "fix", "--round", 1, "--request", "new", "--action", "open",
-                    "--bug", "B2", message="无法核实本任务修复上限")
-        sentence, = self.cmd(*args, "--preview")["decisions"]
-        self.auth[sentence] = {"thread": "main", "turn": "after-question", "item": "again", "sha256": sha(sentence)}
-        renewed = self.cmd(*args)
-        self.assertNotEqual(first["receipt"]["id"], renewed["receipt"]["id"])
-        self.assertEqual(self.cmd(*args), renewed)
-        task = self.model()["tasks"][0]
-        self.assertEqual([change["used"] for change in task["budget"]], [0, 1])
-        self.assertEqual(task["budget"][0]["receipt"], first["receipt"]["id"])
-        self.assertEqual(renewed["receipt"]["decision"], self.auth[sentence])
-        self.assertEqual(self.cmd("resume", "T1")["status"]["remaining"], 1)
-        retry = self.dispatch("T1", "fix", request="new", more=("--bug", "B2"))
-        self.assertEqual((retry["effect"], retry["request"]["batch"]["index"]), ("create", 2))
-
-    def test_same_limit_uses_latest_explicit_host_message_and_rejects_withdrawal(self):
-        self.add(req=None)
-        args = ("budget", "T1", "--limit", 1)
-        native = run_path(str(SCRIPT.with_name("codex_host.py")))["require_decision"]
-
-        def message(key, text):
-            item = {"type": "userMessage", "clientId": "native", "id": key, "content": [{"type": "text", "text": text}]}
-            self.events.setdefault("main", []).insert(0, ("turn-" + key, item))
-
-        def read_main(method, params):
-            self.assertEqual(method, "thread/read")
-            self.assertEqual(params, {"threadId": "main", "includeTurns": False})
-            return {"thread": dict(id="main", originator=native.__globals__["DESKTOP"], cwd=str(self.root),
-                                   threadSource="user", source="vscode", sessionId="session",
-                                   parentThreadId=None, attachedToThreadId=None, forkedFromId=None)}
-
-        @contextmanager
-        def session(project):
-            self.assertEqual(project, self.root)
-            yield read_main
-
-        with patch.dict(native.__globals__, session=session, _main=lambda call, project: "main", _items=self.items), \
-                patch.dict(self.host, require_decision=native):
-            first, = self.cmd(*args, "--preview")["decisions"]
-            message("first", first)
-            original = self.cmd(*args)
-            message("question", "现在进度怎么样了？")
-            self.reject(*args)
-            second, = self.cmd(*args, "--preview")["decisions"]
-            self.assertNotEqual(first, second)
-            message("quote", "是要我说「" + second + "」吗？")
-            self.reject(*args)
-            message("renew", second)
-            renewed = self.cmd(*args)
-            self.assertEqual(renewed["receipt"]["decision"]["item"], "renew")
-            self.assertEqual(self.cmd(*args), renewed)
-            model = self.model()
-            self.assertIn(original["receipt"], model["receipts"])
-            flow = self.tools["life"]["Workflow"](model, self.root, self.host)
-            verify = self.tools["life"]["dispatcher"]()["check_budget"]
-            self.assertEqual(verify(flow, model["tasks"][0]), 1)
-            message("stop", "我撤销调整修复上限的决定")
-            self.reject(*args)
-            with self.assertRaisesRegex(ValueError, "无法核实"):
-                verify(flow, model["tasks"][0])
+        current = self.model()
+        self.assertEqual(current["tasks"][0]["budget"], task["budget"])
+        self.assertEqual(current["tasks"][0]["limit"], 0)
+        self.assertIn(old, current["receipts"])
+        self.assertIn("累计修复 1 批", (self.card / "handbook.html").read_text(encoding="utf8"))
+        self.assertNotIn("剩余", (self.card / "handbook.html").read_text(encoding="utf8"))
 
     def two_fixes_prefix(self):
         self.use_prefix(LifecycleTest.review_prefix)
-        budget = ("budget", "T1", "--limit", 3)
-        self.approved(*budget)
         for issue in ("B1", "B2"):
             self.stage("pre", self.defect(issue))
             self.stage("fix", lambda: {**self.code(value=issue), "rootCause": "漏判状态", "fixedAt": AT},
                        more=("--bug", issue))
-        return budget
 
-    def test_third_main_must_check_the_intermediate_main_before_spending_added_budget(self):
+    def test_third_main_requires_current_approval_for_third_batch(self):
         self.use_prefix(LifecycleTest.two_fixes_prefix)
         self.stage("pre", self.defect("B3"))
         for main in ("next-main", "third-main"):
             self.host["main_thread"] = lambda p, thread=main: thread
-            self.auth = {k: v for k, v in self.auth.items() if k.startswith("确认调整修复上限 ")}
-            self.approved("approve", "T1", "both", "--round", 1)
-
-        def interrupted(project, sentence, **options):
-            if options.get("history"):
-                self.assertEqual(options["successors"], ["next-main"])
-                raise ValueError("中间主会话撤销追加")
-            return self.decision(project, sentence, **options)
-
-        with patch.dict(self.host, require_decision=interrupted):
+            self.auth.clear()
             self.reject("dispatch", "T1", "fix", "--round", 1, "--action", "open", "--request", "third",
-                        "--bug", "B3", message="中间主会话撤销追加")
+                        "--bug", "B3", message="本人决定")
+            self.approved("approve", "T1", "both", "--round", 1)
         self.assertEqual(len(self.model()["tasks"][0]["batches"]), 2)
         request = self.dispatch("T1", "fix", request="third", more=("--bug", "B3"))
         self.assertEqual((request["effect"], request["request"]["batch"]["index"]), ("create", 3))
@@ -2339,7 +2880,7 @@ class LifecycleTest(LifecycleFixture):
         self.check_settlement_main("stopped")
 
     def check_settlement_main(self, action):
-        budget = self.use_prefix(LifecycleTest.two_fixes_prefix)
+        self.use_prefix(LifecycleTest.two_fixes_prefix)
         args = ("dispatch", "T1", "fix", "--round", 1)
         if action == "uncreated":
             self.stage("pre", PASS)
@@ -2366,33 +2907,20 @@ class LifecycleTest(LifecycleFixture):
                      "--progress", "progress.json")
             used = 3
         self.host["main_thread"] = lambda p: "next-main"
-        self.auth = {k: v for k, v in self.auth.items() if k.startswith("确认调整修复上限 ")}
+        self.auth.clear()
         self.assertEqual(self.cmd(*args, "--request", original["request"]["id"], "--action", action)["effect"],
                          "blocked")
         self.host["main_thread"] = lambda p: "third-main"
+        event = self.model()["tasks"][0]["dispatches"][original["request"]["id"]]["history"][-1]
+        self.assertEqual(event["main"], "next-main")
+        self.reject(*retry, message="本人决定")
+        self.assertEqual(len(self.model()["tasks"][0]["batches"]), used)
         self.approved("approve", "T1", "both", "--round", 1)
-        historical = self.model()
-        task = historical["tasks"][0]
-        event = task["dispatches"][original["request"]["id"]]["history"][-1]
-        self.assertEqual(event.pop("main"), "next-main")
-        life = self.tools["life"]
-        with self.assertRaisesRegex(ValueError, "缺少处理该事件的主会话"):
-            life["dispatcher"]()["check_budget"](life["Workflow"](historical, self.root, self.host), task)
-        for reason in ("中间主会话撤销追加", "中间主会话不可用"):
-            def withdrawn(project, sentence, **opts):
-                if "next-main" in opts.get("successors", []):
-                    raise ValueError(reason)
-                return self.decision(project, sentence, **opts)
-
-            with patch.dict(self.host, require_decision=withdrawn):
-                self.reject(*retry, message=reason)
-            self.assertEqual(len(self.model()["tasks"][0]["batches"]), used)
-        self.approved(*budget)
         self.assertEqual(self.cmd(*retry)["effect"], "create")
         self.assertEqual(self.cmd(*retry)["effect"], "lookup")
         task = self.model()["tasks"][0]
         self.assertEqual(len(task["batches"]), used)
-        self.assertEqual([b["used"] for b in task["budget"]], [0, used])
+        self.assertNotIn("budget", task)
 
     def test_successor_may_verify_fix_termination_but_cannot_resume_without_authorization(self):
         self.use_prefix(LifecycleTest.review_prefix)
@@ -2413,26 +2941,6 @@ class LifecycleTest(LifecycleFixture):
         self.reject("dispatch", "T1", "fix", "--round", 1, "--action", "retry", "--request", "new",
                     "--previous", row["id"], "--progress", "progress.json", message="本人决定")
         self.assertEqual(len(self.model()["tasks"][0]["batches"]), 1)
-
-    def test_unavailable_budget_stays_paused_until_same_limit_is_explicitly_reconfirmed(self):
-        self.use_prefix(LifecycleTest.review_prefix)
-        self.stage("pre", self.defect("B1"))
-        args = ("budget", "T1", "--limit", 1)
-        first = self.approved(*args)
-        self.host["main_thread"] = lambda p: "next-main"
-        self.auth.clear()
-        self.approved("approve", "T1", "both", "--round", 1)
-        with self.assertRaisesRegex(ValueError, "无法核实本任务修复上限 1 轮"):
-            self.dispatch("T1", "fix", request="repair", more=("--bug", "B1"))
-        self.reject(*args, message="本人决定")
-        renewed = self.approved(*args)
-        self.assertEqual(renewed, self.cmd(*args))
-        self.assertNotEqual(renewed["receipt"]["id"], first["receipt"]["id"])
-        self.assertEqual(self.dispatch("T1", "fix", request="repair", more=("--bug", "B1"))["effect"], "create")
-        task = self.model()["tasks"][0]
-        self.assertEqual([b["receipt"] for b in task["budget"]], [first["receipt"]["id"], renewed["receipt"]["id"]])
-        self.assertEqual(task["limit"], 1)
-        self.assertFalse(task.get("batches"))
 
     def test_retest_covers_pending_defects_across_batches_and_preserves_failed_candidate(self):
         self.use_prefix(LifecycleTest.review_prefix)
@@ -2484,6 +2992,685 @@ class LifecycleTest(LifecycleFixture):
             self.assertEqual(page.read_text(encoding="utf8"), old)
             self.cmd("repair", "--revision", current["projectRevision"])
             self.assertIn(current["status"]["next"], page.read_text(encoding="utf8"))
+
+    def source_fact(self):
+        self.file("fact.md", "禁止跨店撤回")
+        self.file("source.py", "rule='禁止跨店撤回'")
+        args = ("feature", "--title", "既有权限", "--source", "fact.md", "--role", "申请人",
+                "--environment", "本地隔离", "--baseline", "pc@123")
+        key = self.approved(*args, "--detail", "禁止跨店撤回", "--proof", "source.py:1",
+                            "--quote", "rule='禁止跨店撤回'")["id"]
+        return args, key
+
+    def proposed_fact(self, task):
+        args, key = self.source_fact()
+        change = dict(id=key, base=1, title="既有权限", detail="允许跨店撤回", source="spec.md", scope="PC",
+                      role="申请人", baseline="pc@123", environment="本地隔离", task=task)
+        self.target.update(detail="改为允许跨店撤回", changes=[change])
+        self.start()
+        return (*args, "--id", key, "--revision", 1)
+
+    def fact_receipt(self, source, detail, name="test.json"):
+        quote = json.dumps(dict(environment="本地隔离", version="pc@123", input="跨店", expected=detail, actual=detail))
+        subprocess.run([sys.executable, "-B", str(SCRIPT.with_name("evidence.py")), "run", "--project", str(self.root),
+                        "--output", name, "--input", source, "--", sys.executable, "-B", "-c",
+                        "print(" + repr(quote) + ")"], check=True, capture_output=True)
+        return ("--proof", name + ":1", "--quote", quote)
+
+    def test_unreleased_rules_and_candidates_cannot_be_recorded_as_existing_facts(self):
+        args = self.proposed_fact("T1")
+        proposed = "允许跨店撤回"
+        self.params["files"] = ["T1.py"]
+        self.plan_round()
+        fact = (*args, "--detail", proposed)
+        quote = "withdraw = '允许跨店撤回'"
+        self.file("draft.py", quote)
+        self.reject(*fact, "--proof", "draft.py:1", "--quote", quote, "--preview", message="未归档")
+        self.stage("develop", lambda: self.code("T1", proposed))
+        code = ("--proof", "T1.py:1", "--quote", quote)
+        assertion = self.fact_receipt("T1.py", proposed)
+        for proof in (code, assertion):
+            self.reject(*fact, *proof, "--preview", message="未归档")
+            self.reject(*fact, *proof, message="未归档")
+            self.reject("requirement", "--title", "另名条款", "--detail", proposed, "--source", "spec.md",
+                        *proof, "--preview", message="未归档")
+        self.assertEqual([len(f["versions"]) for f in self.model()["features"]], [1])
+        self.stage("pre", PASS)
+        self.stage("test", self.observations())
+        self.reject(*fact, *code, "--preview", message="未归档")
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 1)
+        self.assertEqual(self.model()["features"][0]["versions"][-1]["detail"], proposed)
+        self.approved("requirement", "--title", "另名条款", "--detail", proposed, "--source", "spec.md", *assertion)
+
+    def test_partial_release_cannot_publish_the_deferred_rule_as_a_fact(self):
+        args = self.proposed_fact("T2")
+        self.add("T2")
+        self.plan_round()
+        self.deliver()
+        self.cmd("prepare", "T2", "--round", 1, data=self.params)
+        self.approved("defer", "T2", "--round", 1, "--reason", "待设计", "--next", "核对详情")
+        quote = "rule='允许跨店撤回'"
+        self.file("draft.py", quote)
+        command = (*args, "--proof", "draft.py:1", "--quote", quote, "--detail")
+        self.reject(*command, "允许跨店撤回", "--preview", message="未归档")
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 1)
+        for detail in (quote, "允许跨店撤回"):
+            self.reject(*command, detail, "--preview", message="未归档")
+            self.reject(*command, detail, message="未归档")
+        self.assertEqual(len(self.model()["features"][0]["versions"]), 1)
+        self.approved("reopen", "T2", "--round", 1)
+        self.cmd("draft", "R17", "--revision", 1, data=dict(self.target, changes=[], detail="继续补交"))
+        self.reject(*command, quote, "--preview", message="未归档")
+
+    def test_unlisted_writer_cannot_publish_a_proposed_rule_as_a_literal_statement(self):
+        args = self.proposed_fact("T1")
+        self.plan_round()
+        self.create("T1", "develop", lambda: self.code("T1", "允许跨店撤回"))
+        quote = "withdraw = '允许跨店撤回'"
+        command = (*args, "--proof", "T1.py:1", "--quote", quote, "--detail", quote)
+        self.reject(*command, "--preview", message="未归档")
+        self.reject(*command, message="未归档")
+        unrelated = ("requirement", "--title", "另一条款", "--source", "spec.md", "--detail", quote,
+                     "--quote", quote, "--proof")
+        self.reject(*unrelated, "T1.py:1", "--preview", message="未归档")
+        self.file("unrelated.py", quote)
+        self.approved(*unrelated, "unrelated.py:1")
+
+    def test_followup_cannot_hide_an_uncollected_delivery_from_fact_checks(self):
+        self.use_prefix(LifecycleTest.approved_prefix)
+        row = self.create("T1", "develop", lambda: self.code("T1", "禁止跨店撤回"))["request"]
+        thread = "t" + str(self.n)
+        actor = self.threads[thread]
+        args = ("requirement", "--title", "当前撤回实现", "--source", "spec.md", "--detail", "禁止跨店撤回")
+        quote = ("--quote", "withdraw = '禁止跨店撤回'")
+        proof = ("--proof", "T1.py:1", *quote)
+        self.reject(*args, *proof, "--preview", message="未归档")
+        actor["status"] = "active"
+        self.reject(*args, *proof, "--preview", message="未归档")
+        original = {"type": "agentMessage", "phase": "final_answer", "id": "original",
+                    "text": self.tools["life"]["canonical"](actor.pop("answer"))}
+        self.events[thread] = [("out", original)]
+        self.events[thread].insert(0, ("followup", {"type": "userMessage", "id": "query",
+            "content": [{"type": "text", "text": "请解释变更"}]}))
+        self.file("independent.py", quote[1])
+        independent = ("--proof", "independent.py:1", *quote)
+        for origin in (proof, self.fact_receipt("T1.py", "禁止跨店撤回"), ("--source", "T1.py", *independent)):
+            self.reject(*args, *origin, "--preview", message="未归档")
+            self.reject(*args, *origin, message="未归档")
+        self.summaries[thread] = [self.events[thread].pop()]
+        self.reject(*args, *proof, "--preview", message="未归档")
+        self.approved(*args, *independent)
+        self.assertEqual(self.model()["tasks"][0]["dispatches"][row["id"]]["state"], "running")
+
+    def test_changing_unreleased_file_bytes_cannot_turn_draft_into_a_fact(self):
+        self.use_prefix(LifecycleTest.approved_prefix)
+        detail = "禁止跨店撤回"
+        quote = "withdraw = '禁止跨店撤回'"
+        args = ("requirement", "--title", "另名规则", "--detail", detail, "--source", "spec.md")
+        self.file("independent.py", quote)
+        independent = ("--proof", "independent.py:1", "--quote", quote)
+        opened = self.create("T1", "develop", lambda: self.code("T1", detail))
+        actor = self.threads["t" + str(self.n)]
+        initial = (self.root / "T1.py").read_bytes()
+
+        def check(state):
+            # An editor may replace the inode, leaving the cited line unchanged.
+            self.file("edit.py", quote + "\n# " + state + "\n")
+            os.replace(self.root / "edit.py", self.root / "T1.py")
+            proof = ("--proof", "./T1.py:1", "--quote", quote)
+            for material in (proof, self.fact_receipt("T1.py", detail, state + ".json"),
+                             ("--source", "T1.py", *independent)):
+                with self.subTest(state=state, proof=material[1]):
+                    self.reject(*args, *material, "--preview", message="未归档")
+                    self.reject(*args, *material, message="未归档")
+            (self.root / "T1.py").write_bytes(initial)
+            self.permit(*args, *independent)
+
+        check("已完成未核收")
+        with patch.dict(actor, status="active"):
+            check("追问中")
+        pending = self.dispatch("T1", "develop", action="receipt", data=actor["answer"]["report"])
+        check("已交稿待收讫")
+        self.receive(pending)
+        self.dispatch("T1", "develop", action="ack")
+        self.assertEqual(self.model()["tasks"][0]["dispatches"][opened["request"]["id"]]["state"], "done")
+        check("未归档")
+        self.approved(*args, *independent)
+
+    def test_later_released_change_supersedes_prior_draft_only_at_published_digest(self):
+        self.start()
+        for self.round in (1, 2):
+            self.plan_round()
+            self.deliver(candidate=self.code("T1", "旧规则" if self.round == 1 else "正式规则"))
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 1)
+        args = ("requirement", "--title", "另名规则", "--source", "spec.md", "--proof", "T1.py:1")
+        self.approved(*args, "--detail", "正式规则", "--quote", "withdraw = '正式规则'")
+        quote = "withdraw = '旧规则'"
+        self.file("T1.py", quote + "\n# 改了注释\n")
+        self.reject(*args, "--title", "复用旧稿", "--detail", "旧规则", "--quote", quote,
+                    "--preview", message="未归档")
+
+    def test_fact_must_match_the_latest_formal_replacement_after_a_revised_submission(self):
+        self.start()
+        self.params["files"] = ["T1.py"]
+        for self.round in (1, 2):
+            self.plan_round()
+            self.deliver(candidate=self.code("T1", "早期草稿" if self.round == 1 else "初版"))
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 1)
+        self.approved("open", "--key", "T2", "--title", "修订", "--source", "spec.md", "--requirement", "R17@1")
+        self.cmd("draft", "R17", "--revision", 1, data={**self.target, "detail": "正式修订"})
+        self.round = 1
+        self.stage("requirements", DUAL, "T2")
+        self.plan_round("T2")
+        self.deliver("T2", candidate=self.code("T1", "新版"))
+        args = ("requirement", "--title", "另行补录", "--source", "spec.md", "--proof", "T1.py:1")
+        latest = (*args, "--detail", "新版", "--quote", "withdraw = '新版'")
+        self.reject(*latest, "--preview", message="未归档")
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 2)
+        self.approved(*latest)
+        for detail in ("初版", "早期草稿"):
+            self.code("T1", detail)
+            self.reject(*args, "--title", "回退补录", "--detail", detail, "--quote", f"withdraw = '{detail}'",
+                        "--preview", message="未归档")
+
+    def stopped_proposal(self, stage, planned):
+        self.start()
+        if planned:
+            self.params["files"] = ["T1.py", "rule.py"]
+        self.plan_round()
+        if stage == "fix":
+            self.stage("develop", self.code())
+            self.stage("pre", self.defect("B1"))
+        self.create("T1", stage, {}, more=("--bug", "B1") if stage == "fix" else ())
+        actor = self.threads["t" + str(self.n)]
+        actor["status"] = "cancelled"
+        del actor["answer"]
+        self.code("rule", "允许跨店撤回")
+        args = ("requirement", "--title", "撤回权限", "--source", "spec.md", "--detail", "允许跨店撤回",
+                "--proof", "rule.py:1", "--quote", "withdraw = '允许跨店撤回'")
+        self.reject(*args, "--preview", message="未归档")
+        self.dispatch("T1", stage, action="stopped")
+        self.reject(*args, "--preview", message="未归档")
+        self.reject(*args, message="未归档")
+        self.file("other.py", "rule='独立事实'")
+        independent = ("requirement", "--title", "无关规则", "--source", "spec.md", "--detail", "独立事实",
+                       "--proof", "other.py:1", "--quote", "rule='独立事实'")
+        if planned:
+            self.approved(*independent)
+        else:
+            self.reject(*independent, "--preview", message="写入范围")
+
+    def test_stopped_development_needs_inventory_before_fact_registration(self):
+        self.stopped_proposal("develop", False)
+
+    def test_stopped_fix_needs_inventory_before_fact_registration(self):
+        self.stopped_proposal("fix", False)
+
+    def test_stopped_fix_blocks_its_planned_files_without_blocking_other_facts(self):
+        self.stopped_proposal("fix", True)
+
+    def test_standalone_archive_and_link_do_not_release_a_rule(self):
+        feature, key = self.source_fact()
+        self.file("spec.md", "允许跨店撤回")
+        self.target.update(title="既有权限", detail="允许跨店撤回", acceptance=["允许跨店撤回"])
+        self.design["cases"] = [{**CASE, "rule": "允许跨店撤回", "precondition": "他店待审"}]
+        self.start(req=None)
+        self.plan_round()
+        self.deliver(candidate=dict(self.code("T1", "允许跨店撤回"), before="禁止跨店撤回", after="允许跨店撤回"))
+        update = (*feature, "--id", key, "--revision", 1, "--detail", "允许跨店撤回",
+                  "--proof", "T1.py:1", "--quote", "withdraw = '允许跨店撤回'")
+        self.reject(*update, "--preview", message="未归档")
+        self.approved("archive", "T1", "task", "--round", 1)
+        self.reject(*update, "--preview", message="未归档")
+        self.register()
+        self.approved("link", "T1", "--requirement", "R17@0")
+        self.reject(*update, "--preview", message="未归档")
+        self.reject(*update, message="未归档")
+        self.assertEqual(len(self.model()["features"][0]["versions"]), 1)
+
+        self.round = 2
+        self.cmd("draft", "R17", "--revision", 0, data=self.target)
+        self.stage("requirements", DUAL)
+        self.plan_round()
+        self.deliver(candidate=dict(self.code("T1", "允许跨店撤回"), before="禁止跨店撤回", after="允许跨店撤回"))
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 1)
+        self.approved(*update)
+        self.assertEqual(len(self.model()["features"][0]["versions"]), 2)
+
+    def test_unknown_write_inventory_blocks_facts_before_the_first_development_reply(self):
+        self.use_prefix(LifecycleTest.approved_prefix)
+        self.n += 1
+        row = self.dispatch("T1", "develop")
+        thread = "t" + str(self.n)
+        self.threads[thread] = dict(thread=thread, parent=row["request"]["dispatcher"], status="active",
+                                    isolation="fork_turns=none", role=row["template"]["role"], created=self.creation(row))
+        report = self.code("T1", "在途实现")
+        self.events[thread] = [("now", {"type": "userMessage", "id": "question"})]
+        args = ("requirement", "--title", "另名补录", "--detail", "在途实现", "--source", "spec.md",
+                "--proof", "T1.py:1", "--quote", "withdraw = '在途实现'")
+        for state in ("pending", "running"):
+            if state == "running":
+                self.dispatch("T1", "develop", action="created", more=("--thread", thread))
+            self.reject(*args, "--preview", message="未归档")
+            self.reject(*args, message="未归档")
+        self.threads[thread].update(status="completed", answer={**row["template"], "report": report})
+        self.reject(*args, "--preview", message="未归档")
+        self.dispatch("T1", "develop", action="receipt", data=report)
+
+    def test_active_writer_needs_consistent_originals_and_cannot_invent_a_receipt(self):
+        self.use_prefix(LifecycleTest.approved_prefix)
+        row = self.create("T1", "develop", lambda: self.code("T1", "未发布"))["request"]
+        thread = "t" + str(self.n)
+        actor = self.threads[thread]
+        actor["status"] = "active"
+        answer = actor.pop("answer")
+        self.events[thread] = [("current", dict(type="userMessage", id="question"))]
+        self.file("independent.py", "rule='独立事实'")
+        args = ("requirement", "--title", "当前撤回实现", "--source", "spec.md", "--detail", "独立事实",
+                "--proof", "independent.py:1", "--quote", "rule='独立事实'")
+        self.reject(*args, "--preview", message="未归档")
+        self.reject("dispatch", "T1", "develop", "--round", 1, "--request", row["id"], "--action", "receipt",
+                    data=answer["report"], message="回执失效")
+        original = dict(type="agentMessage", phase="final_answer", id="original",
+                        text=self.tools["life"]["canonical"](answer))
+        self.summaries[thread] = [("out", original)]
+        self.events[thread].append(("out", {**original, "text": "{}"}))
+        self.reject(*args, message="原始交稿无法核对")
+
+    def test_stopped_progress_cannot_be_used_as_an_unrelated_literal_or_test_input(self):
+        self.use_prefix(LifecycleTest.approved_prefix)
+        row = self.create("T1", "develop", {})["request"]
+        writer = self.threads["t" + str(self.n)]
+        writer.update(status="failed")
+        writer.pop("answer")
+        progress = dict(task="T1", request=row["id"], version=row["version"], detail="已落盘",
+                        files=self.code("T1", "未发版")["files"])
+        self.file("progress.json", json.dumps(progress))
+        self.dispatch("T1", "develop", action="stopped", more=("--progress", "progress.json"))
+        args = ("requirement", "--title", "无关名称", "--source", "spec.md", "--detail", "未发版")
+        for proof in (("--proof", "./T1.py:1", "--quote", "withdraw = '未发版'"), self.fact_receipt("T1.py", "未发版")):
+            self.reject(*args, *proof, "--preview", message="未归档")
+            self.reject(*args, *proof, message="未归档")
+
+    def test_released_identical_submission_supersedes_only_earlier_unarchived_bytes(self):
+        self.start()
+        for self.round in (1, 2):
+            self.plan_round()
+            self.deliver(candidate=self.code("T1", "相同规则"))
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 1)
+        args = ("requirement", "--title", "核对现状", "--source", "spec.md", "--detail", "相同规则",
+                "--proof", "./T1.py:1", "--quote", "withdraw = '相同规则'")
+        self.approved(*args)
+        self.approved("link", "T1", "--requirement", "R17@1")
+        self.cmd("draft", "R17", "--revision", 1, data=dict(self.target, detail="重新核验"))
+        self.round = 3
+        self.stage("requirements", DUAL)
+        self.plan_round()
+        self.stage("develop", self.code("T1", "相同规则"))
+        self.reject(*args, "--new", "--title", "另一条款", "--preview", message="未归档")
+
+    def test_same_value_and_name_in_an_independent_feature_context(self):
+        self.proposed_fact("T1")
+        self.file("prod.py", "production='允许跨店撤回'")
+        self.file("prod.md", "正式管理端，区域经理")
+        command = ("feature", "--new", "--title", "既有权限", "--source", "prod.md",
+                   "--quote", "production='允许跨店撤回'", "--detail", "允许跨店撤回", "--proof", "prod.py:1")
+        self.reject(*command, "--environment", "本地隔离", "--role", "申请人", "--baseline", "pc@123",
+                    "--preview", message="未归档")
+        self.reject(*command, "--environment", "生产管理端", "--role", "区域经理", "--baseline", "admin@456",
+                    "--source", "./spec.md", "--preview", message="未归档")
+        self.approved(*command, "--environment", "生产管理端", "--role", "区域经理", "--baseline", "admin@456")
+        first, second = self.model()["features"]
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual(len(first["versions"]), 1)
+
+    def split_with_pin(self, part):
+        _, key = self.source_fact()
+        self.target.update(features=[key], scope=["PC", "服务端"])
+        self.start()
+        self.approved("link", "T1", "--feature", key + "@1")
+        split = deepcopy(SPLIT)
+        self.tools["by_id"](split["parts"], part)["files"] = ["source.py"]
+        self.params.update(scope=self.target["scope"], integration="required",
+                           files=[p["files"][0] for p in split["parts"]])
+        self.plan_round()
+        return self.dispatch("T1", "develop", request="front", data=dict(split, part="front"))
+
+    def test_issued_part_cannot_replace_a_peers_pinned_proof_or_the_original_source(self):
+        opened = self.split_with_pin("back")
+        actor = self.part_writer(opened, self.code("front"))
+        peer = ("dispatch", "T1", "develop", "--round", 1, "--request", "back", "--action", "open")
+        for path in ("source.py", "fact.md"):
+            original = (self.root / path).read_bytes()
+            self.file(path, "已经换版")
+            self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "paused")
+            self.reject(*peer, "--preview", data={"part": "back"}, message=path)
+            self.reject(*peer, data={"part": "back"}, message=path)
+            (self.root / path).write_bytes(original)
+        self.file("fact.md", "换版")
+        self.dispatch("T1", "develop", request="front", action="receipt", data=actor["answer"]["report"])
+        result = self.dispatch("T1", "develop", request="front", action="ack")
+        self.assertEqual(result["effect"], "blocked")
+        self.assertEqual(result["request"]["answer"], actor["answer"]["report"])
+
+    def test_issued_part_may_replace_its_own_pinned_proof(self):
+        self.part_writer(self.split_with_pin("front"), self.code("source", "新版规则"))
+        back = self.dispatch("T1", "develop", request="back", data={"part": "back"})
+        self.part_writer(back, self.code("back"))
+        self.part_ack("front")
+        self.part_summary(self.part_ack("back"))
+        self.stage("pre", PASS)
+        self.stage("integration", self.observations())
+        self.stage("post", PASS)
+        self.stage("test", self.observations())
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 1)
+
+    def test_prerequisite_rechecks_the_unwritten_inputs_of_a_pinned_test(self):
+        (self.root / "base").mkdir()
+        self.code("base/old")
+        self.code("base/other")
+        proof = self.fact_receipt("base", "禁止跨店撤回")
+        key = self.approved("feature", "--title", "既有权限", "--source", "spec.md", "--role", "申请人",
+                            "--detail", "禁止跨店撤回", "--environment", "本地隔离", "--baseline", "pc@123", *proof)["id"]
+        self.start()
+        self.approved("link", "T1", "--feature", key + "@1")
+        self.params["files"] = ["base/old.py"]
+        self.plan_round()
+        self.deliver(candidate=lambda: self.code("base/old", "新版"))
+        self.add("T2")
+        self.params.update(files=["T2.py"], dependencies=["T1"])
+        self.plan_round("T2")
+        self.code("base/other", "未授权改动")
+        self.assertEqual(self.cmd("resume", "T2")["gate"]["status"], "paused")
+        self.reject("dispatch", "T2", "develop", "--round", 1, "--request", "stale", "--action", "open",
+                    message="前置任务 T1.*实测依据已失效")
+        self.code("base/other")
+        self.create("T2", "develop", lambda: self.code("T2"))
+        self.file("new.py", "rule = '补充现行观察'")
+        self.approved("feature", "--id", key, "--revision", 1, "--title", "既有权限", "--source", "spec.md",
+                      "--role", "申请人", "--environment", "本地隔离", "--baseline", "pc@123",
+                      "--proof", "new.py:1", "--quote", "rule = '补充现行观察'", "--detail", "补充现行观察")
+        report = self.threads["t" + str(self.n)]["answer"]["report"]
+        self.dispatch("T2", "develop", action="receipt", data=report)
+        self.assertEqual(self.dispatch("T2", "develop", action="ack")["effect"], "blocked")
+
+    def test_pinned_product_and_proof_are_checked_before_dispatch_not_after_authorized_writes(self):
+        _, key = self.source_fact()
+        self.target["features"] = [key]
+        self.start()
+        self.approved("link", "T1", "--feature", key + "@1", "--baseline", "pc@123")
+        self.params["files"] = ["source.py"]
+        self.plan_round()
+        for path in ("fact.md", "source.py"):
+            original = (self.root / path).read_bytes()
+            for changed in (True, False):
+                if changed:
+                    self.file(path, "已变更")
+                else:
+                    (self.root / path).unlink()
+                self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "paused")
+                self.reject("dispatch", "T1", "develop", "--round", 1, "--request", "too-early",
+                            "--action", "open", message=path)
+            (self.root / path).write_bytes(original)
+        self.stage("develop", lambda: self.code("source", "改为核对门店"))
+        self.stage("pre", PASS)
+        self.stage("test", self.observations())
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+
+    def test_pinned_execution_receipt_must_still_match_its_inputs(self):
+        self.file("old.py", "current = True")
+        proof = self.fact_receipt("old.py", "禁止跨店撤回")
+        key = self.approved("feature", "--title", "既有权限", "--source", "spec.md", "--role", "申请人",
+                            "--detail", "禁止跨店撤回", "--environment", "本地隔离", "--baseline", "pc@123", *proof)["id"]
+        self.start()
+        self.approved("link", "T1", "--feature", key + "@1")
+        self.plan_round()
+        self.file("old.py", "current = False")
+        self.reject("dispatch", "T1", "develop", "--round", 1, "--request", "early", "--action", "open",
+                    message="实测依据已失效")
+        self.file("old.py", "current = True")
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+        self.file("test.json", "{}")
+        self.reject("dispatch", "T1", "develop", "--round", 1, "--request", "early", "--action", "open",
+                    message="test.json")
+
+    def released_pin_prefix(self):
+        _, key = self.source_fact()
+        self.target.update(features=[key])
+        self.start()
+        self.approved("link", "T1", "--feature", key + "@1", "--baseline", "pc@123")
+        self.params["files"] = ["T1.py"]
+        self.plan_round()
+        self.deliver()
+        self.add("T2")
+        self.params["files"] = ["T2.py"]
+
+    def test_release_and_prerequisite_recheck_pinned_source_and_proof_without_rewriting_history(self):
+        self.use_prefix(LifecycleTest.released_pin_prefix)
+        self.params["dependencies"] = ["T1"]
+        self.plan_round("T2")
+        self.deliver("T2")
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 1)
+        before = self.snapshot()
+        for path in ("source.py", "fact.md"):
+            original = (self.root / path).read_bytes()
+            for changed in (False, True):
+                if changed:
+                    self.file(path, "允许跨店撤回")
+                else:
+                    (self.root / path).unlink()
+                self.cmd("check")
+                for key in ("T1", "T2"):
+                    info = self.cmd("resume", key)
+                    self.assertEqual(info["status"]["testing"], "已通过")
+                    self.assertEqual(info["gate"]["status"], "paused")
+                    self.assertIn(path, info["gate"]["reason"])
+            (self.root / path).write_bytes(original)
+            for key in ("T1", "T2"):
+                self.assertEqual(self.cmd("resume", key)["gate"]["status"], "verified")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_later_release_of_adopted_feature_keeps_earlier_delivery_verifiable(self):
+        self.use_prefix(LifecycleTest.released_pin_prefix)
+        fid = self.target["features"][0]
+        self.target["changes"] = [dict(id=fid, base=1, title="既有权限", detail="同店待审可撤回",
+                                       source="spec.md", scope="PC", role="申请人", baseline="pc@2",
+                                       environment="本地隔离", task="T2")]
+        prior = self.reopen_deferred()
+        self.plan_round("T2")
+        self.deliver("T2")
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 2)
+        model = self.model()
+        original = prior["tasks"][0]
+        adopted = self.tools["life"]["adopted"]
+        self.assertEqual(adopted(model, original, released_requirement="R17"),
+                         original["rounds"][0]["adopted"])
+        with self.assertRaisesRegex(ValueError, "过期"):
+            adopted(model, original)
+        later = model["requirements"][0]["versions"][1]["delivery"]
+        for record, field in ((later, "target"), (later, "receipt"), (model["features"][0]["versions"][1], "detail")):
+            saved = record[field]
+            record[field] = "失配"
+            with self.assertRaises(ValueError):
+                adopted(model, original, released_requirement="R17")
+            record[field] = saved
+
+        self.approved("open", "--key", "T3", "--title", "新一期", "--source", "spec.md", "--requirement", "R17@2")
+        self.approved("link", "T3", "--feature", fid + "@2")
+        self.round = 1
+        self.target.pop("changes")
+        self.cmd("draft", "R17", "--revision", 2, data={**self.target, "detail": "第三期细则"})
+        self.stage("requirements", DUAL, "T3")
+        self.params["files"] = ["T3.py"]
+        self.plan_round("T3")
+        self.deliver("T3")
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 3)
+        final = self.model()
+        self.assertEqual(final["requirements"][0]["versions"][:2], model["requirements"][0]["versions"])
+        self.assertEqual(final["tasks"][0], original)
+
+    def test_reopened_start_and_archive_recheck_unreplaced_pins_after_preview(self):
+        self.use_prefix(LifecycleTest.released_pin_prefix)
+        prior = self.reopen_deferred()
+        self.plan_round("T2", authorize=False)
+        self.approved("approve", "T2", "cases", "--round", 2)
+        start = ("approve", "T2", "start", "--round", 2)
+        self.permit(*start)
+        proof = self.root / "source.py"
+        original = proof.read_bytes()
+        proof.unlink()
+        self.reject(*start, "--preview", message="source.py")
+        self.reject(*start, message="source.py")
+        proof.write_bytes(original)
+        self.cmd(*start)
+        self.deliver("T2")
+        review = ("dispatch", "R17", "archive-requirement", "--round", 2, "--request", "review", "--action", "open")
+        proof.unlink()
+        self.reject(*review, message="source.py")
+        proof.write_bytes(original)
+        self.stage("archive-requirement", DUAL, "R17")
+        archive = ("archive", "R17", "requirement", "--revision", 2)
+        self.permit(*archive)
+        self.file("fact.md", "允许跨店撤回")
+        self.reject(*archive, message="fact.md")
+        self.assertEqual(self.model()["requirements"][0]["versions"], prior["requirements"][0]["versions"])
+        self.file("fact.md", "禁止跨店撤回")
+        self.cmd(*archive)
+
+    def test_verified_later_writer_may_replace_a_pinned_test_input_only(self):
+        (self.root / "base").mkdir()
+        self.code("base/old")
+        self.code("base/other")
+        proof = self.fact_receipt("base", "禁止跨店撤回")
+        key = self.approved("feature", "--title", "既有权限", "--source", "spec.md", "--role", "申请人",
+                            "--detail", "禁止跨店撤回", "--environment", "本地隔离", "--baseline", "pc@123", *proof)["id"]
+        self.start()
+        self.approved("link", "T1", "--feature", key + "@1")
+        self.params["files"] = ["base/old.py"]
+        self.plan_round()
+        self.deliver(candidate=lambda: self.code("base/old", "本轮改写"))
+        self.add("T2")
+        self.params["files"] = ["./base/other.py"]
+        prior = self.reopen_deferred()
+        self.plan_round("T2")
+        self.deliver("T2", candidate=lambda: self.code("./base/other", "后续交付"))
+        archive = ("archive", "R17", "requirement", "--revision", 2)
+        self.stage("archive-requirement", DUAL, "R17")
+        self.permit(*archive)
+        self.code("base/extra")
+        self.reject(*archive, message="实测依据已失效")
+        (self.root / "base/extra.py").unlink()
+        self.code("base/other", "未经授权")
+        self.reject(*archive, message="原件已变化")
+        self.code("base/other", "后续交付")
+        self.cmd(*archive)
+        self.assertEqual(self.model()["tasks"][0], prior["tasks"][0])
+
+    def test_start_checks_only_the_writer_that_replaced_an_archived_proof(self):
+        self.use_prefix(LifecycleTest.released_pin_prefix)
+        self.reopen_deferred()
+        self.params["files"] = ["./source.py"]
+        self.plan_round("T2")
+        self.deliver("T2", candidate=lambda: self.code("./source", "已核实的接续交付"))
+        writer = self.model()["tasks"][1]["rounds"][-1]["reviews"][-1]
+        self.round = 1
+        for key in ("T3", "T4"):
+            self.approved("open", "--key", key, "--title", "独立调整", "--source", "spec.md",
+                          "--requirement", "R17@1")
+            self.params["files"] = [key + ".py"]
+            self.plan_round(key, authorize=key == "T3")
+            if key == "T3":
+                self.deliver(key)
+        start = ("approve", "T4", "both", "--round", 1)
+        self.code("T3", "独立路径尚待复核")
+        self.permit(*start)
+        with patch.dict(self.threads[writer["receipt"]["thread"]], status="active"):
+            self.reject(*start, message="回执失效")
+        self.cmd(*start)
+        self.code("T3", "1")
+        self.deliver("T4")
+        self.round = 2
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 2)
+        # The replacement remains binding when its writer moves on to a different file.
+        self.approved("link", "T2", "--requirement", "R17@2")
+        self.cmd("draft", "R17", "--revision", 2, data={**self.target, "detail": "继续调整"})
+        self.round = 3
+        self.stage("requirements", DUAL, "T2")
+        self.params["files"] = ["other.py"]
+        self.plan_round("T2", authorize=False)
+        start = ("approve", "T2", "both", "--round", 3)
+        self.permit(*start)
+        self.file("source.py", "rule='禁止跨店撤回'")
+        self.reject(*start, message="source.py")
+        self.code("source", "已核实的接续交付")
+        self.cmd(*start)
+        self.deliver("T2", candidate=lambda: self.code("other", "仅修改其他路径"))
+        self.stage("archive-requirement", DUAL, "R17")
+        archive = ("archive", "R17", "requirement", "--revision", 3)
+        self.permit(*archive)
+        self.file("source.py", "rule='禁止跨店撤回'")
+        self.reject(*archive, message="source.py")
+        self.code("source", "已核实的接续交付")
+        self.cmd(*archive)
+
+    def test_recurring_defect_keeps_each_releases_own_retest_and_repair(self):
+        self.start()
+        for self.round in (1, 2, 3):
+            if self.round > 1:
+                self.approved("link", "T1", "--requirement", f"R17@{self.round - 1}")
+                self.cmd("draft", "R17", "--revision", self.round - 1,
+                         data={**self.target, "detail": f"调整第{self.round}版的撤回条件"})
+                self.stage("requirements", DUAL)
+            self.plan_round(authorize=False)
+            self.approved("approve", "T1", "cases", "--round", self.round)
+            start = ("approve", "T1", "start", "--round", self.round)
+            self.permit(*start)
+            if self.round == 3:
+                model = self.model()
+                task = model["tasks"][0]
+                self.assertEqual([b["verification"] for b in task["batches"]],
+                                 [r["delivery"]["test"] for r in task["rounds"][:2]])
+                with patch.dict(task["batches"][0], verification="另一份复测"):
+                    flow = self.tools["life"]["Workflow"](model, self.root, self.host)
+                    with self.assertRaisesRegex(ValueError, "逐项复测"):
+                        flow.check_release_before_start(task, task["rounds"][-1])
+                original = task["rounds"][0]["reviews"][-1]
+                with patch.dict(self.threads[original["receipt"]["thread"]], status="active"):
+                    self.reject(*start, message="回执失效")
+                self.cmd(*start)
+                self.deliver()
+            else:
+                self.cmd(*start)
+                self.stage("develop", lambda: self.code(value="待修" + str(self.round)))
+                bugs = ["B1", "B2"] if self.round == 1 else ["B1"]
+                failure = self.defect("B1")
+                failure["bugs"] = [self.defect(b)["bugs"][0] for b in bugs]
+                self.stage("pre", failure)
+                self.stage("fix", lambda: {**self.code(value="已修" + str(self.round)),
+                                           "rootCause": "缺少校验", "fixedAt": AT},
+                           more=tuple(value for b in bugs for value in ("--bug", b)))
+                self.stage("pre", PASS)
+                test = {**self.observations(), "regression": "跨店复核", "retested": bugs}
+                self.create("T1", "test", test)
+                with self.assertRaisesRegex(ValueError, "逐项复测"):
+                    self.dispatch("T1", "test", action="receipt", data={**test, "retested": ["B2"]})
+                self.dispatch("T1", "test", action="receipt", data=test)
+                self.dispatch("T1", "test", action="ack")
+            self.stage("archive-requirement", DUAL, "R17")
+            self.approved("archive", "R17", "requirement", "--revision", self.round)
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["release"], 3)
 
     def test_fact_guard_and_single_card_collision(self):
         command = ("feature", "--title", "撤回", "--source", "spec.md", "--role", "本人",
@@ -3082,7 +4269,7 @@ class LifecycleTest(LifecycleFixture):
         task = self.model()["tasks"][1]
         self.assertEqual(task["rounds"][1]["candidate"], current)
         self.assertEqual(task["dispatches"]["late"], row)
-        self.assertEqual(self.cmd("resume", "T2")["status"]["remaining"], 2)
+        self.assertEqual(self.cmd("resume", "T2")["status"]["used"], 0)
 
     def test_late_developer_original_survives_replacement_and_removal_before_receipt(self):
         command, report = self.use_prefix(LifecycleTest.pending_developer_prefix)
@@ -3261,6 +4448,7 @@ class LifecycleTest(LifecycleFixture):
         candidate = self.use_prefix(LifecycleTest.downstream_prefix)
         pending = self.dispatch("T2", "pre", request="late")
         failure = self.defect("B1")
+        failure["bugs"][0]["foundAt"] = datetime.now(timezone.utc).isoformat()
         self.threads["late-child"] = dict(thread="late-child", role="lw-code-reviewer",
                                           parent=pending["request"]["dispatcher"], status="completed",
                                           isolation="fork_turns=none", created=self.creation(pending),
@@ -3287,7 +4475,7 @@ class LifecycleTest(LifecycleFixture):
         self.assertNotEqual(old["dependencyProof"], new["dependencyProof"])
         self.reject("dispatch", "T2", "fix", "--round", 2, "--request", "wrong", "--action", "open",
                     "--bug", "B1", message="不属本轮")
-        self.stage("pre", failure, "T2")
+        self.stage("pre", self.defect("B1"), "T2")
         self.stage("fix", lambda: {**self.code("T2", "fixed"), "rootCause": "缺读回", "fixedAt": AT},
                    "T2", more=("--bug", "B1"))
         self.stage("pre", PASS, "T2")
@@ -3682,48 +4870,109 @@ class LifecycleTest(LifecycleFixture):
         html = (self.card / "handbook.html").read_text(encoding="utf8")
         self.assertIn("联调后审核", html)
         self.assertIn("移动端回读", html)
-        self.assertIn("任务修复已用 0 轮", html)
+        self.assertIn("累计修复 0 批", html)
         self.assertNotIn("业务验收 已通过", html)
 
-    def test_two_repairs_share_one_budget_and_block_a_third(self):
+    def test_same_defect_can_be_reopened_after_two_repairs_without_a_new_decision(self):
         self.use_prefix(LifecycleTest.review_prefix)
-        failed = {"verdict": "fail", "kind": "code", "basis": "复核确认", "issues": ["缺二次确认"],
-                  "bugs": [{"id": "B1", "title": "缺二次确认", "scope": "PC", "foundAt": AT, **self.proof}]}
-        for value in ("pc-only", "partial"):
-            self.stage("pre", failed)
+        decisions = deepcopy(self.auth)
+        for value in ("pc-only", "partial", "fixed"):
+            self.stage("pre", self.defect("B1"))
             self.stage("fix", lambda: {**self.code(value=value), "rootCause": "局部缺失", "fixedAt": AT},
                        more=("--bug", "B1"))
-        self.stage("pre", failed)
-        with self.assertRaisesRegex(ValueError, "额度已用尽.*请本人决定/追加轮次"):
-            self.dispatch("T1", "fix", request="more", more=("--bug", "B1"))
-        self.assertEqual(len(self.model()["tasks"][0]["bugs"]), 1)
-        self.assertEqual(len(self.model()["tasks"][0]["bugs"][0]["findings"]), 3)
-        self.assertEqual(self.cmd("resume", "T1")["status"]["remaining"], 0)
+        self.assertEqual(self.auth, decisions)
+        task = self.model()["tasks"][0]
+        self.assertEqual(len(task["bugs"]), 1)
+        self.assertEqual(len(task["bugs"][0]["findings"]), 3)
+        self.assertEqual(self.cmd("resume", "T1")["status"]["used"], 3)
+        self.reject("archive", "T1", "task", "--round", 1)
+        self.stage("pre", PASS)
+        self.stage("test", {**self.observations(), "regression": "跨店仍拒绝", "retested": ["B1"]})
+        self.assertEqual(self.model()["tasks"][0]["bugs"][0]["status"], "closed")
         self.add("T2")
-        self.assertEqual(self.cmd("resume", "T2")["status"]["remaining"], 2)
-        self.reject("budget", "T1", "--limit", 3)
-        self.approved("budget", "T1", "--limit", 3)
-        self.assertEqual(self.cmd("resume", "T1")["status"]["remaining"], 1)
+        self.assertEqual(self.cmd("resume", "T2")["status"]["used"], 0)
 
-    def test_explicit_limit_four_dispatches_four_batches_without_resetting_usage(self):
+    def oscillating_failure(self, *, changed_evidence=False):
         self.use_prefix(LifecycleTest.review_prefix)
-        for issue in ("B1", "B2"):
+        for value in ("v2", "orig"):
+            self.stage("pre", self.defect("B1"))
+            self.stage("fix", lambda: {**self.code(value=value), "rootCause": "局部缺失", "fixedAt": AT},
+                       more=("--bug", "B1"))
+        failure = self.defect("B1")
+        if changed_evidence:
+            failure["bugs"][0].update(self.file("fresh.log", "补查了操作人的门店归属"))
+        return self.stage("pre", failure)["request"]
+
+    def test_oscillation_requires_new_evidence_and_never_charges_the_pause(self):
+        failed = self.oscillating_failure()
+        self.assertIn("同一候选", self.cmd("resume", "T1")["gate"]["reason"])
+        open_fix = ("dispatch", "T1", "fix", "--round", 1, "--action", "open", "--request", "cycle", "--bug", "B1")
+        for extra in (("--preview",), ()):
+            self.reject(*open_fix, *extra, message="同一候选")
+        proof = dict(task="T1", request="unrelated", version=failed["version"],
+                     detail="复现仅在跨店时失败，改查目标门店")
+        self.file("diagnosis.json", json.dumps(proof))
+        self.reject(*open_fix, "--progress", "diagnosis.json", message="原任务")
+        self.assertEqual(len(self.model()["tasks"][0]["batches"]), 2)
+        self.file("diagnosis.json", json.dumps(dict(proof, request=failed["id"])))
+        flags = ("--bug", "B1", "--progress", "diagnosis.json")
+        self.assertEqual(self.dispatch("T1", "fix", request="cycle", more=(*flags, "--preview"))["selected"]["effect"],
+                         "preview")
+        self.stage("fix", lambda: {**self.code(value="v3"), "rootCause": "门店归属", "fixedAt": AT}, more=flags)
+        self.assertEqual(len(self.model()["tasks"][0]["batches"]), 3)
+        self.stage("pre", PASS)
+        self.stage("test", {**self.observations(), "regression": "跨店仍拒绝", "retested": ["B1"]})
+        diagnosis = (self.root / "diagnosis.json").read_text()
+        self.file("diagnosis.json", "{}")
+        gate = self.cmd("resume", "T1")["gate"]
+        self.assertEqual(gate["status"], "paused")
+        self.assertIn("恢复记录时的版本", gate["reason"])
+        self.assertIn("diagnosis.json", gate["reason"])
+        self.assertNotIn("草案", gate["reason"])
+        self.reject("archive", "T1", "task", "--round", 1, message="原件已变化")
+        self.file("diagnosis.json", diagnosis)
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+
+    def test_recheck_new_diagnosis_before_reassigning_a_stopped_writer(self):
+        failure = self.oscillating_failure()
+        proof = dict(task="T1", request=failure["id"], version=failure["version"], detail="只在跨店时拒绝")
+        self.file("diagnosis.json", json.dumps(proof))
+        opened = self.create("T1", "fix", {}, more=("--bug", "B1", "--progress", "diagnosis.json"))
+        writer = opened["request"]
+        self.threads["t" + str(self.n)]["status"] = "failed"
+        progress = dict(task="T1", request=writer["id"], version=writer["version"], detail="已改权限判断",
+                        remaining="补读回", files=self.code(value="checks")["files"])
+        self.file("progress.json", json.dumps(progress))
+        self.dispatch("T1", "fix", action="stopped", more=("--progress", "progress.json"))
+        retry = ("dispatch", "T1", "fix", "--round", 1, "--action", "retry", "--previous", writer["id"],
+                 "--request", "again", "--progress", "progress.json")
+        self.file("diagnosis.json", "{}")
+        self.assertIn("原件已变化", self.cmd("resume", "T1")["gate"]["reason"])
+        self.reject(*retry, message="原件已变化")
+        self.file("diagnosis.json", json.dumps(proof))
+        self.assertEqual(self.cmd(*retry)["effect"], "create")
+
+    def test_revisited_code_with_distinct_failure_evidence_can_progress(self):
+        self.oscillating_failure(changed_evidence=True)
+        self.stage("fix", lambda: {**self.code(value="v3"), "rootCause": "跨店失败", "fixedAt": AT},
+                   more=("--bug", "B1"))
+        self.assertEqual(len(self.model()["tasks"][0]["batches"]), 3)
+
+    def test_many_repairs_keep_batch_numbers_and_recheck_each_actual_finding(self):
+        self.use_prefix(LifecycleTest.two_fixes_prefix)
+        for issue in ("B3", "B4", "B5"):
             self.stage("pre", self.defect(issue))
-            self.stage("fix", lambda issue=issue: {**self.code(value=issue),
-                                                    "rootCause": "局部缺失", "fixedAt": AT},
-                       more=("--bug", issue))
-        self.assertEqual(self.cmd("resume", "T1")["status"]["remaining"], 0)
-        self.approved("budget", "T1", "--limit", 4)
-        for issue in ("B3", "B4"):
-            self.stage("pre", self.defect(issue))
-            self.stage("fix", lambda issue=issue: {**self.code(value=issue),
-                                                    "rootCause": "局部缺失", "fixedAt": AT},
+            self.reject("dispatch", "T1", "fix", "--round", 1, "--action", "open", "--request", "other",
+                        "--bug", "missing")
+            self.stage("fix", lambda: {**self.code(value=issue), "rootCause": "局部缺失", "fixedAt": AT},
                        more=("--bug", issue))
         task = self.model()["tasks"][0]
-        self.assertEqual(len(task["batches"]), 4)
-        self.assertEqual([row["used"] for row in task["budget"]], [2])
-        self.assertEqual(task["limit"], 4)
-        self.assertEqual(self.cmd("resume", "T1")["status"]["remaining"], 0)
+        self.assertEqual([row["index"] for row in task["batches"]], list(range(1, 6)))
+        self.assertNotIn("budget", task)
+        self.assertNotIn("limit", task)
+        status = self.cmd("resume", "T1")["status"]
+        self.assertEqual(status["used"], 5)
+        self.assertNotIn("remaining", status)
 
     def test_bound_delegation_restriction_before_proxy_open(self):
         self.add(req=None)

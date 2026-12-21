@@ -18,43 +18,15 @@ afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true })
 })
 
-describe('shared development template', () => {
-  it.each(['matt', 'moluoxixi', 'trellis'])('provides shared skills and MCP to %s while keeping its workflow choices local', async (role) => {
-    const base = await loadVendorManifest(manifestPath)
-    const childPath = path.join(repoRoot, 'bundles', role, 'role.yaml')
-    const child = await loadVendorManifest(childPath)
-    const contract = parseDocument(fs.readFileSync(childPath, 'utf8')).toJS({ maxAliasCount: 0 })
-    const childVendorName = contract.installation.role_vendor.name
-
-    expect(contract.provides.capabilities).toEqual(role === 'matt' ? ['engineering'] : [])
-    await expect(roleOverlayOrder(repoRoot, role)).resolves.toEqual(['general', 'development', role])
-    for (const vendor of ['hindsight-memory', 'anthropic-skills'])
-      expect(child.vendors[vendor]).toEqual(base.vendors[vendor])
-    expect(child.vendors.mattpocock).toMatchObject({
-      repo: base.vendors.mattpocock?.repo,
-      revision: base.vendors.mattpocock?.revision,
-    })
-    expect(child.vendors.mattpocock?.links).toEqual([
-      ...base.vendors.mattpocock!.links,
-      ...(role === 'matt'
-        ? [{ kind: 'namespace-dir', source: 'skills/engineering', target: 'vendor/skills/engineering' }]
-        : []),
-    ])
-    expect(child.vendors[childVendorName]?.links.slice(1)).toEqual(base.vendors['development-role']?.links.slice(1))
-    expect(child.vendors['development-role']).toBeUndefined()
-    expect(child.vendors['general-role']).toBeUndefined()
-    expect(base.packages).toEqual([])
-    expect(base.vendors['development-role']?.setup).toBeUndefined()
-    if (role === 'moluoxixi') {
-      expect(child.packages?.map(entry => entry.name)).toEqual([
-        '@moluoxixi/airules-moluoxixi-core',
-        '@moluoxixi/airules-moluoxixi-cli',
-      ])
-    }
-    else {
-      expect(child.packages).toEqual([])
-    }
-    expect(child.vendors[childVendorName]?.setup).toBeUndefined()
+describe('independent development bundle', () => {
+  it('declares shared skills and MCP directly, without loading a peer bundle', async () => {
+    const manifest = await loadVendorManifest(manifestPath)
+    const contract = parseDocument(fs.readFileSync(manifestPath, 'utf8')).toJS({ maxAliasCount: 0 })
+    expect(contract.provides.capabilities).toEqual(['common', 'coding', 'productivity', 'frontend'])
+    await expect(roleOverlayOrder(repoRoot, 'development')).resolves.toEqual(['development'])
+    expect(Object.keys(manifest.vendors).sort()).toEqual(['anthropic-skills', 'development-role', 'hindsight-memory', 'mattpocock'])
+    expect(manifest.packages).toEqual([])
+    expect(manifest.vendors['development-role']?.setup).toBeUndefined()
   })
 
   it('stages shared development assets without the optional engineering workflow', async () => {

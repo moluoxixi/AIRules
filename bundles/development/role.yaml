@@ -4,9 +4,10 @@ role_version: 0.1.0
 status: stable
 canonical_root: bundles/development
 description: Shared development template for productivity, coding tools, and frontend work.
-extends_roles: [general]
+extends_roles: []
 provides:
   capabilities:
+    - common
     - coding
     - productivity
     - frontend

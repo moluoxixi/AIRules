@@ -21,7 +21,7 @@ PLUGIN_ID = "ponytail@ponytail"
 OFFICIAL_REPOSITORY = "https://github.com/DietrichGebert/ponytail"
 NATIVE_EVENTS = ("sessionStart", "userPromptSubmit", "subagentStart")
 MODES = ("off", "lite", "full", "ultra")
-RETRY = "检查现有官方插件后，运行 ponytail.py doctor --lw。基础研发和查阅仍可用。"
+RETRY = "检查官方插件和宿主设置。若项目资源缺失或损坏，请用完整包重装 LW，再运行 ponytail.py doctor --lw。基础研发和查阅仍可用。"
 
 
 def require(condition, message):
@@ -201,9 +201,14 @@ def lw(report, args, cwd, home, environment, plugin):
                               else {"kind": "native", "path": report["plugin"]["root"]})
     else:
         require(setting is None, "Codex lists Ponytail settings but no verifiable plugin. Check the native installation.")
-        require(not PROJECT_INSTALL, "本机没有可核验的 Ponytail 插件。LW 项目安装不会添加插件或用户缓存。")
-        path, commit, skills = source["private_resource"](home, args.operation == "auto", args.timeout)
-        report["resource"] = {"kind": "private", "path": str(path)}
+        if PROJECT_INSTALL:
+            path = SCRIPTS.parent / "assets/ponytail.json"
+            bundle = source["cached_bundle"](path)
+            require(bundle and bundle["commit"] == source["CURRENT"], "项目缺少当前版本的官方 Ponytail 文本。")
+            commit, skills = bundle["commit"], bundle["skills"]
+        else:
+            path, commit, skills = source["private_resource"](home, args.operation == "auto", args.timeout)
+        report["resource"] = {"kind": "bundled" if PROJECT_INSTALL else "private", "path": str(path)}
         report["hooks"] = {"status": "not_registered"}
     report["resource"].update(version=source["RELEASES"][commit][0], commit=commit)
     if commit not in source["CURRENT_NATIVE"]:

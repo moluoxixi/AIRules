@@ -6,7 +6,7 @@ AIRules distributes versioned capability bundles to AI hosts. A bundle combines 
 
 ## Project installation
 
-All seven bundles support **Codex and Claude Code**. A standalone distribution needs only Node.js. Get the complete directory from a trusted publisher. The digest detects corruption and cannot authenticate the publisher. For a first install, run these commands at the root of an existing project.
+All seven bundles support **Codex and Claude Code**. A standalone distribution needs only Node.js. Get the complete directory from a trusted publisher. Each distribution includes installation, upgrade, and removal instructions in `README.md`. The digest detects corruption and cannot authenticate the publisher. For a first install, run these commands at the root of an existing project.
 
 ```bash
 mkdir -p .agents
@@ -43,7 +43,7 @@ Use `$requirement-flow` to open a read-only business map in Codex. Follow a feat
 
 ### Install
 
-LW 0.24.0 is experimental.
+LW 0.25.0 is experimental.
 
 ```bash
 mkdir -p .agents
@@ -52,13 +52,13 @@ node .agents/lite-workflow/install.mjs
 node .agents/lite-workflow/install.mjs verify
 ```
 
-LW ships six core skills, 9 agents and two manual commands by default, with two optional extension skills. Use [compose-agents](capabilities/agent-orchestration/skills/compose-agents/SKILL.md) to add a project skill. Its YAML header selects roles and trigger conditions. The installed tool can preview, apply and verify changes offline for both hosts. Claude Code supports project skills, roles, the manual commands and read-only inspection. Formal onboarding, approvals and independent review receipts still require a Codex desktop session.
+LW ships 37 skills, 9 agents and two manual commands. Add `--extensions` to include `code-review` and `test-design`. Use the default LW selection alongside Matt because their `code-review` skills differ. Use [compose-agents](capabilities/agent-orchestration/skills/compose-agents/SKILL.md) to add a project skill. Its YAML header selects roles and trigger conditions. The installed tool can preview, apply and verify changes offline for both hosts. Claude Code supports project skills, roles, the manual commands and read-only inspection. Formal onboarding, approvals and independent review receipts still require a Codex desktop session.
 
 ### Features
 
 Explore the project, requirements, features, implementation and tasks. Open a requirement to check its state transitions, end-to-end frontend and backend behavior, and test evidence for each client. Development pauses when either review is missing or fails.
 
-Development tasks can read an existing, verified Ponytail plugin. LW leaves plugin installation, upgrades and shared preferences alone. Frontend, backend and UI checks load on demand. Selecting documents for reading leaves project settings alone. Explicitly request project setup to preview any changes. Invoke `lw-experience` to summarize lessons from selected tasks.
+LW includes four verified Ponytail skill texts. Codex development tasks reuse an existing verified plugin or read the bundled text on demand when no plugin is installed. LW respects opt-outs and leaves plugins and shared preferences unchanged. Frontend, backend and UI checks load on demand. Selecting documents for reading leaves project settings alone. Explicitly request project setup to preview any changes. Invoke `lw-experience` to summarize lessons from selected tasks.
 
 ### Usage
 
@@ -68,7 +68,7 @@ In the project folder, ask Codex “Use $requirement-flow to show what is blocke
 
 ## `general`
 
-For users who need to remember decisions across sessions, write skills, and organize documents. It also provides the shared base for development bundles.
+Use general to remember decisions across sessions, write skills and organize documents. Other bundles select the same shared capabilities directly and can be installed on their own.
 
 ### Install
 
@@ -92,7 +92,7 @@ node .agents/general/airules-install.mjs verify
 
 The default MCP endpoint is `http://localhost:8888/mcp/`. The official Hindsight console at `http://localhost:9999` shows facts, source documents, and entity relationships. Connect a standalone console to an existing API, or use the bundled Docker Compose assets for a new deployment. Model settings live in the user configuration directory and data persists in a named volume. See [memory visualization](capabilities/common/skills/hindsight-memory/references/visualization.md).
 
-The `development` template inherits these capabilities with `extends_roles: [general]`. `moluoxixi`, `trellis`, and `matt` all inherit `development`. Installing a development bundle includes its inherited capabilities. See [General](bundles/general/README.md) and [bundle inheritance](capabilities/README.md#套装继承).
+`development`, `moluoxixi`, `trellis` and `matt` each select `common` in their own manifest. They use the same [capability catalog](capabilities/README.md#套装组合) and can each be built and installed independently.
 
 ### Usage
 
@@ -109,7 +109,7 @@ Roles share the same Hindsight API and project bank. Start the service using the
 
 ## `development`
 
-The shared development template adds `coding`, `productivity`, and `frontend` to the memory and documentation capabilities inherited from `general`. `matt`, `moluoxixi`, and `trellis` all use `extends_roles: [development]` and receive the same base skills and MCP servers. `matt` selects `engineering` separately; Moluoxixi and Trellis use their own engineering workflows.
+`development` provides `common`, `coding`, `productivity` and `frontend`. Each development bundle selects these capabilities directly. `matt` also selects `engineering`. Moluoxixi and Trellis supply their own engineering workflows.
 
 ### Install
 
@@ -123,14 +123,14 @@ node .agents/development/airules-install.mjs verify
 ### Features
 
 ```text
-general
-└── development
-    ├── matt
-    ├── moluoxixi
-    └── trellis
+general       → common
+development   → common + coding + productivity + frontend
+matt          → common + coding + productivity + frontend + engineering
+moluoxixi     → common + coding + productivity + frontend
+trellis       → common + coding + productivity + frontend
 ```
 
-The template can be installed independently without project initialization. Concrete bundles retain their own CLI, workflow, and initialization entry. Add shared development capabilities in the template once. See [Development](bundles/development/README.md) for capabilities and inheritance rules.
+This bundle requires no project initialization. See [Development](bundles/development/README.md) for the capability list.
 
 ### Usage
 
@@ -139,11 +139,11 @@ Use grilling to question this development plan and establish validation criteria
 Use frontend-design to design this interface, then inspect it with Playwright.
 ```
 
-For a new development bundle, use `schema_version: 2` and declare `extends_roles: [development]` with `provides.capabilities: []` in its `role.yaml`. Add shared capabilities to its own declaration. v2 supports multiple parents, deduplicates shared ancestors and capabilities, and rejects conflicting configurations.
+Use `schema_version: 2` and `extends_roles: []` for a new bundle. List the capabilities in `provides.capabilities`. Building it requires only the selected source bundle, shared tooling and its declared capabilities.
 
 ## `moluoxixi`
 
-For users who want a complete AI development workflow with the native Moluoxixi CLI, project knowledge, multi-domain skills, and controlled multi-agent dispatch. It inherits all shared capabilities from `development` and adds its own project workflow.
+For users who want a complete AI development workflow with the native Moluoxixi CLI, project knowledge, multi-domain skills, and controlled multi-agent dispatch. It includes shared development capabilities and its own project workflow.
 
 ### Install
 
@@ -164,7 +164,7 @@ The installer places the bundle's package sources in `.airules/moluoxixi.package
 | Layer | Assets | Responsibility |
 | --- | --- | --- |
 | Project bundle | Moluoxixi core, `moluoxixi`/`ml`, `init-project` | Native initialization, update, task, memory, workflow, and channel commands |
-| Shared capabilities | Shared tools inherited from `development` | General skills, productivity skills, frontend skills, and MCP servers |
+| Shared capabilities | Directly selected shared tools | General skills, productivity skills, frontend skills, and MCP servers |
 | Native project | `.moluoxixi/workflow.md`, `tasks/`, `spec/`, `scripts/`, `agents/`, host configuration | Workflow state, task artifacts, project rules, and agent definitions |
 | AIRules project extension | `.moluoxixi/knowledge/`, knowledge runtime and hook, `moluoxixi-knowledge` | Source change detection and traceable project knowledge |
 
@@ -272,7 +272,7 @@ node .agents/matt/airules-install.mjs verify
 
 #### Installed assets
 
-`matt` inherits the base development capabilities from `development` and separately selects `engineering` to organize engineering work with Matt skills, without project initialization. The install includes shared skills and Hindsight, CodeGraph, Context7, Sequential Thinking, and Playwright MCP servers. Engineering and productivity skills use a pinned upstream revision. Hindsight uses the same project bank as other bundles; see [memory visualization](capabilities/common/skills/hindsight-memory/references/visualization.md) for console setup.
+`matt` selects the four shared development capabilities and `engineering` to organize engineering work with Matt skills, without project initialization. The install includes shared skills and Hindsight, CodeGraph, Context7, Sequential Thinking, and Playwright MCP servers. Engineering and productivity skills use a pinned upstream revision. Hindsight uses the same project bank as other bundles; see [memory visualization](capabilities/common/skills/hindsight-memory/references/visualization.md) for console setup.
 
 #### Skills
 
@@ -330,7 +330,7 @@ Bundle source: [`bundles/matt`](bundles/matt).
 
 ## `trellis`
 
-For users who want the native [Trellis](https://github.com/mindfold-ai/Trellis) task-and-specification workflow together with AIRules shared skills, MCP, project knowledge, and multi-agent dispatch. It inherits all shared capabilities from `development` and adds its own project workflow.
+For users who want the native [Trellis](https://github.com/mindfold-ai/Trellis) task-and-specification workflow together with AIRules shared skills, MCP, project knowledge, and multi-agent dispatch. It includes shared development capabilities and its own project workflow.
 
 ### Install
 
@@ -362,7 +362,7 @@ Existing projects need not re-run `trellis init` just to open the dashboard. Aft
 | Layer | Assets | Responsibility |
 | --- | --- | --- |
 | Project bundle | Trellis CLI and `init-project` | Native `init/update/upgrade/uninstall/mem/workflow/platforms/channel` commands |
-| Shared capabilities | Shared tools inherited from `development` | The same base skills and MCP servers as other development bundles |
+| Shared capabilities | Directly selected shared tools | The same base skills and MCP servers as other development bundles |
 | Native project | `.trellis/workflow.md`, `tasks/`, `spec/`, `scripts/`, `agents/`, host configuration | Plan/Execute/Finish state, task artifacts, specs, and agent definitions |
 | AIRules project extension | `.trellis/knowledge/`, knowledge runtime and hook, `trellis-knowledge` | Source change detection and bidirectionally traceable knowledge |
 
@@ -463,7 +463,7 @@ Initialize each target project with `memory-superpowers` after installing the bu
 
 ## Shared distribution
 
-The [capability catalog](capabilities/README.md) owns reusable skills, commands and MCP definitions. Each `bundles/<role>/role.yaml` selects capabilities and declares its own entry points. Inheritance composes capabilities. The selected bundle determines the installation scope.
+The [capability catalog](capabilities/README.md) owns reusable skills, commands and MCP definitions. Each `bundles/<role>/role.yaml` selects capabilities and declares its own entry points. Each of the seven bundles builds without reading a sibling manifest.
 
 Build from a clean checkout. The packer excludes `.env`, `.env.*`, `.npmrc`, `*.local`, `.sync` and common caches by name. It keeps `.env.example`, `.env.sample` and `.env.template`. Review templates and other retained files before distribution because the packer does not scan their contents.
 
@@ -474,11 +474,13 @@ pnpm pack:project lite-workflow
 pnpm pack:project --out-dir /path/to/dist
 ```
 
-The `lite-workflow` output also keeps the `software-engineering`, `commands` and `scripts` source directories. Its project installer remains `install.mjs`, while the generic project distribution installer is `airules-install.mjs`.
+Every distribution includes identical `install.mjs` and `airules-install.mjs` entry points, a portable runtime and pinned inputs. Copy the complete build output. Source directories still need external inputs. Installation and upgrades use a project lock. Each bundle records its distribution digest and managed assets in `.airules/<role>.json`. After replacing a package, run the installer before verifying.
+
+Identical assets remain until the last owner uninstalls. Conflicting content at the same path stops installation and leaves the original intact. Use separate projects for the Trellis and Moluoxixi `init-project` workflows. If you enabled the knowledge extension, follow the installed `init-project` instructions to uninstall it before removing the bundle.
 
 ### Remote CLI compatibility
 
-For the existing remote channel, use a matching installer with `--project` and required script support. The CLI defaults to both hosts on install. Pass the desired host explicitly.
+For the existing remote channel, use a matching installer with `--project` and required script support. The CLI defaults to both hosts on install. Pass the desired host explicitly. LW 0.25.0 requires support for `read_only_agents`. Use its standalone distribution if your CLI cannot read this field.
 
 ```bash
 npm install --global moluoxixi-ai-rules

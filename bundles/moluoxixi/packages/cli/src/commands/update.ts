@@ -23,6 +23,8 @@ import type {
 } from "../types/migration.js";
 import {
   loadHashes,
+  referencesMoved,
+  verifiedTemplateCopy,
   saveHashes,
   updateHashes,
   isTemplateModified,
@@ -333,6 +335,12 @@ function collectSafeFileDeletes(
       continue;
     }
 
+    if (item.to && (!currentTemplatePaths.has(item.to) ||
+        !verifiedTemplateCopy(cwd, item, loadHashes(cwd), true))) {
+      results.push({ item, action: "skip-modified" });
+      continue;
+    }
+
     // Check: hash matches allowed_hashes?
     if (!item.allowed_hashes || item.allowed_hashes.length === 0) {
       // No allowed hashes defined — skip for safety
@@ -388,7 +396,7 @@ function printSafeFileDeleteSummary(
 
   if (modified.length > 0) {
     for (const c of modified) {
-      console.log(chalk.yellow(`    ? ${c.item.from} (modified, skipped)`));
+      console.log(chalk.yellow(`    ? ${c.item.from} (modified or unverified, skipped)`));
     }
   }
 
@@ -414,6 +422,11 @@ function executeSafeFileDeletes(
   for (const c of toDelete) {
     const fullPath = path.join(cwd, c.item.from);
     try {
+      if (c.item.to && (!verifiedTemplateCopy(cwd, c.item, loadHashes(cwd)) ||
+          !referencesMoved(cwd, c.item))) {
+        console.warn(`Kept ${c.item.from}: verify both copies and update references before removal.`);
+        continue;
+      }
       fs.unlinkSync(fullPath);
       removeHash(cwd, c.item.from);
       cleanupEmptyDirs(cwd, path.dirname(c.item.from));
@@ -2528,17 +2541,6 @@ export async function update(options: UpdateOptions): Promise<void> {
     }
   }
 
-  // Execute safe-file-delete (after backup, before template writes)
-  let safeDeleted = 0;
-  if (hasSafeDeletes) {
-    safeDeleted = executeSafeFileDeletes(safeFileDeletes, cwd);
-    if (safeDeleted > 0) {
-      console.log(
-        chalk.cyan(`\nCleaned up ${safeDeleted} deprecated command file(s)`),
-      );
-    }
-  }
-
   // Track results
   let added = 0;
   let autoUpdated = 0;
@@ -2633,6 +2635,17 @@ export async function update(options: UpdateOptions): Promise<void> {
         templates,
       );
       configSectionsAppended = appended;
+    }
+  }
+
+  // Execute safe-file-delete (after updating both the replacement and its referring documents)
+  let safeDeleted = 0;
+  if (hasSafeDeletes) {
+    safeDeleted = executeSafeFileDeletes(safeFileDeletes, cwd);
+    if (safeDeleted > 0) {
+      console.log(
+        chalk.cyan(`\nCleaned up ${safeDeleted} deprecated template file(s)`),
+      );
     }
   }
 

@@ -774,9 +774,14 @@ class ReaderTest(unittest.TestCase):
         _, raw, _ = self.get('/api/document-texts?scope=all')
         row = next(r for r in json.loads(raw)['records'] if r['path'] == page['path'])
         self.assertIn('首次提交可撤回', row['text'])
-        old_page = html.decode().replace('。离线链接打开当前位置的文件，请核对登记摘要；项目阅读器会自动核对原件。', '')
-        self.write(page['path'], old_page.replace('\r\n', '\n').replace('\r', '\n'))
-        self.assertEqual(next(p for p in self.catalog()['task_pages'] if p['path'] == page['path'])['sync'], 'rendered')
+        self.assertIn('功能目录（当前名称）', html.decode())
+        # Earlier handbooks always used the old feature label, including the
+        # first version that printed the digest without an offline notice.
+        previous = html.decode().replace('功能目录（当前名称）', '涉及功能')
+        old_page = previous.replace('。离线链接打开当前位置的文件，请核对登记摘要；项目阅读器会自动核对原件。', '')
+        for published in (previous, old_page):
+            self.write(page['path'], published.replace('\r\n', '\n').replace('\r', '\n'))
+            self.assertEqual(next(p for p in self.catalog()['task_pages'] if p['path'] == page['path'])['sync'], 'rendered')
         self.write(page['path'], old_page.replace('首次提交可撤回', '失配文字'))
         self.assertEqual(next(p for p in self.catalog()['task_pages'] if p['path'] == page['path'])['sync'], 'mismatch')
         self.entry.unlink()

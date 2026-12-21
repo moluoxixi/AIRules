@@ -106,7 +106,7 @@ class DelegationTests(unittest.TestCase):
         self.assertEqual(self.event("ack", **dict(ACK, by="main"))["effect"], "advance")
         self.assertEqual(self.event("inspect")["effect"], "ignore")
 
-    def test_incomplete_fix_requires_original_batch_and_no_automatic_new_budget(self):
+    def test_incomplete_fix_requires_original_batch_and_no_duplicate_dispatch(self):
         self.scope["stage"] = "fix"
         setup = dict(OPEN, role="lw-bugfix", owner="main")
         self.event("open", **setup)
@@ -159,6 +159,24 @@ class DelegationTests(unittest.TestCase):
         self.scope["round_no"] = 1
         self.assertEqual(self.event("inspect")["effect"], "ignore")
         self.assertEqual(self.event("receipt", receipt=RECEIPT)["effect"], "ignore")
+
+    def test_only_a_loaded_fix_can_continue_again_with_new_progress(self):
+        self.scope["stage"] = "fix"
+        self.event("open", **dict(OPEN, role="lw-bugfix", owner="main"))
+        batch = self.records["q1"]["batch"] = {"index": 1, "round": 1, "bugs": ["B1"]}
+        self.event("uncreated", dispatcher="main", proof="failed")
+        self.event("retry", "q2", previous="q1", batch=batch, progress="available", proof="failed")
+        for old, new in (("q2", "q3"), ("q3", "q4"), ("q4", "q5")):
+            self.event("created", old, **dict(CREATED, parent="main", executor="worker-" + old))
+            self.event("stopped", old, executor="worker-" + old, status="failed", proof="terminal")
+            retry = dict(batch=batch, previous=old, progress="written-" + old)
+            self.assertRaises(ValueError, self.event, "retry", new, **dict(retry, progress=self.records[old]["progress"]))
+            self.assertRaises(ValueError, self.event, "retry", "q1", **retry)
+            self.assertEqual(self.event("retry", new, **retry)["effect"], "create")
+            self.assertEqual(self.event("retry", "duplicate", **retry)["request"]["id"], new)
+            self.assertRaises(ValueError, self.event, "retry", "q1", **retry)
+        self.event("stopped", "q5", executor="unloaded", unloaded=True, status="failed", proof="terminal")
+        self.assertRaises(ValueError, self.event, "retry", "q6", batch=batch, previous="q5", progress="available")
 
     def test_rejection_scope_and_isolation(self):
         self.event("open", **OPEN)

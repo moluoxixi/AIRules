@@ -30,8 +30,8 @@ describe('matt role', () => {
   it('projects the pinned engineering and productivity namespaces', async () => {
     const roleContract = parseDocument(fs.readFileSync(manifestPath, 'utf8')).toJS({ maxAliasCount: 0 }) as Record<string, unknown>
     const installation = roleContract.installation as Record<string, unknown>
-    expect(roleContract.extends_roles).toEqual(['development'])
-    expect(roleContract.provides).toEqual({ capabilities: ['engineering'] })
+    expect(roleContract.extends_roles).toEqual([])
+    expect(roleContract.provides).toEqual({ capabilities: ['common', 'coding', 'productivity', 'frontend', 'engineering'] })
     expect(installation.hosts).toBe('all')
     expect(installation.role_vendor).toEqual({
       name: 'matt-role',
@@ -77,7 +77,7 @@ describe('matt role', () => {
   })
 
   it('ships a canonical remote role contract', () => {
-    expect(fs.readdirSync(roleRoot).sort()).toEqual(['__test__', 'mcp', 'role.yaml', 'skills'])
+    expect(fs.readdirSync(roleRoot).sort()).toEqual(['README.md', '__test__', 'mcp', 'role.yaml', 'skills'])
     expect(JSON.parse(fs.readFileSync(path.join(roleRoot, 'mcp', 'mcp.json'), 'utf8'))).toEqual({ mcpServers: {} })
 
     const document = parseDocument(fs.readFileSync(path.join(roleRoot, 'role.yaml'), 'utf8'), {
@@ -94,9 +94,9 @@ describe('matt role', () => {
       status: 'experimental',
       canonical_root: 'bundles/matt',
       description: 'Development role using Matt Pocock\'s skills and shared coding and frontend tools.',
-      extends_roles: ['development'],
+      extends_roles: [],
       provides: {
-        capabilities: ['engineering'],
+        capabilities: ['common', 'coding', 'productivity', 'frontend', 'engineering'],
       },
       installation: {
         project: { agents: [], commands: [] },
@@ -172,4 +172,13 @@ describe('matt role', () => {
       'sequential-thinking',
     ])
   })
+})
+
+it('documents the matt workflow and its project boundaries', () => {
+  const guide = fs.readFileSync(path.join(roleRoot, '../../README.md'), 'utf8')
+  expect(guide).toContain('无需运行 `init-project`')
+  expect(guide).toContain('`matt` 没有项目级 agent scheduler')
+  expect(guide).toContain('CodeGraph、Context7、Sequential Thinking 和 Playwright MCP')
+  const english = fs.readFileSync(path.join(roleRoot, '../../README-en.md'), 'utf8')
+  expect(english).toContain('`matt` has no project agent scheduler')
 })

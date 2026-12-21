@@ -28,7 +28,8 @@ def check_report(stage, report):
                 "技术评审通过须无未决项，退回须列问题")
         return
     fields(report, ["version", "detail", "source", "sha256", "baseline", "options", "choice",
-                    "assumptions", "reconsider", "verification"], [])
+                    "assumptions", "reconsider", "verification"], ["blockers"])
+    life["string_list"](report.get("blockers", []))
     text_fields(report, "version", "detail", "source", "sha256", "choice", "reconsider", "verification")
     words(report["baseline"], "技术方案适用基线")
     life["string_list"](report["assumptions"])
@@ -41,6 +42,12 @@ def check_report(stage, report):
         require(option["id"] not in keys, "方案选项编号重复")
         keys.add(option["id"])
     require(report["choice"] in keys, "请指定本版候选中的推荐项")
+
+
+def blockers(item, sol):
+    previous = (row["reviews"][0]["report"] for row in item["solutions"][:sol["revision"] - 1]
+                if row["target"] == sol["target"])
+    return life["design_blockers"](sol["reviews"][0]["report"], previous)
 
 
 def check_source(project, item, report, number):
@@ -120,6 +127,7 @@ def validate(model, item, check_record):
         for slot, action in (("approval", "solution"), ("archive", "archive-solution")):
             if slot not in sol:
                 continue
+            require(not blockers(item, sol), "技术方案仍有阻塞项，不能采用或归档")
             require(len(records) == 2 and life["assessment"](records[1]["report"])
                     and "approval" in sol, "未通过独立技术评审或缺采用决定")
             saved = life["get"](model["receipts"], sol[slot])
@@ -135,6 +143,7 @@ def reviewed(flow, item, sol):
     author = sol["reviews"][0]
     report = flow.verify(author, version(sol["target"], n), "architecture", item)
     check_source(flow.project, item, report, n)
+    require(not blockers(item, sol), "技术方案仍有阻塞项，请核对依据、提交新版并重新独立评审")
     review = life["latest"](sol["reviews"], "architecture-review")
     verdict = flow.verify(review, version(sol["target"], n, author), "architecture-review", item)
     require(life["assessment"](verdict), "技术方案未独立通过，请修订后送审")
@@ -201,11 +210,16 @@ def started(task, rd):
                for row in task.get("dispatches", {}).values())
 
 
+def check_current(item, rd):
+    rows = item.get("solutions", [])
+    if rows and rows[-1]["target"] == rd["target"]:
+        require(rd.get("solution") == rows[-1]["revision"], "技术方案已更新，请按新版本重新准备本轮")
+
+
 def verify_plan(flow, task, rd, *, starting=False):
     item = life["owner"](flow.model, task)
-    rows = item.get("solutions", [])
-    if rows and rows[-1]["target"] == rd["target"] and (starting or not started(task, rd)):
-        require(rd.get("solution") == rows[-1]["revision"], "技术方案已更新，请按新版本重新准备本轮")
+    if starting or not started(task, rd):
+        check_current(item, rd)
     if "solution" not in rd:
         return None
     sol = pinned(item, rd)
@@ -234,8 +248,12 @@ def describe(item, sol):
     """Historical status for the offline handbook, read-only map and resumption."""
     author = sol["reviews"][0]
     report = author["report"]
+    issues = blockers(item, sol)
+    if issues and not report.get("blockers"):
+        report = dict(report, blockers=issues)
     review = life["latest"](sol["reviews"], "architecture-review")
-    status = ("已归档" if sol.get("archive") else "已采用" if sol.get("approval") else "待独立评审" if not review
+    status = ("已归档" if sol.get("archive") else "已采用" if sol.get("approval")
+              else "需修订" if report.get("blockers") else "待独立评审" if not review
               else "待本人选择" if life["assessment"](review["report"]) else "需修订")
     return {"revision": sol["revision"], "status": status,
             "current": sol is item["solutions"][-1] and sol["target"] == life["target_version"](item),

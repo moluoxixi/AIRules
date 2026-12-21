@@ -73,11 +73,13 @@ description: Initialize or extend a project with the Moluoxixi workflow and AIRu
 简体中文；中文标题显式配套 ASCII slug。该约定位于独立的
 `AIRULES:MOLUOXIXI-ZH-COMPAT` 标记内，上游提供正式汉化后只删除这个内层块。
 
+旧项目升级或重新初始化时，若提示保留 `platform-files/agents.md`，请核对用户改动和仍引用它的文档。确认内容已迁移到 `agent-files.md` 并更新引用后再清理旧副本。
+
 ## 边界
 
 - `bundles/moluoxixi/packages` 是外部基线，不承载 AIRules 扩展。源资产边界见
   [asset-layout.md](references/asset-layout.md)。
-- 扩展只使用 `.moluoxixi/airules-init-manifest.json`，不修改上游
+- 扩展使用 `.moluoxixi/airules-init-manifest.json` 记录归属，不修改上游
   `.moluoxixi/.template-hashes.json`。
 - `sources/`、`library/`、`index.md`、`relations.json` 是项目数据；重复初始化和
   `--force` 都保留。
@@ -85,3 +87,29 @@ description: Initialize or extend a project with the Moluoxixi workflow and AIRu
   本次首次初始化生成物。
 - 扩展安装失败时回滚扩展自己的全部写入；已完成的基线 CLI 初始化保持原状。
 - 首次初始化会在项目的 `.airules/moluoxixi/runtime/` 安装 CLI。失败时报告错误并停止。
+
+## 知识扩展维护与卸载
+
+脚本或依赖模块冲突时，安装器会跳过注册，并撤销所选宿主中可核验的受管钩子。
+手写命令和无法识别的设置保持原状。未选宿主的钩子可能仍指向冲突脚本，使用前请检查
+`uncheckedHooks` 列出的路径。
+
+私有清单记录文件摘要与归属。普通合并不备份整份设置。强制覆盖或从旧版升级时，
+必要的备份保存在 Git 忽略的私有目录 `.moluoxixi/.airules-init-backups/`。
+卸载前请将清单和备份保留在本地。恢复文件时取原权限和当前权限的交集。
+旧备份未记录权限时，在 POSIX 系统上最多允许所有者读写。升级无法清除已经提交到
+Git 历史中的旧清单。
+
+如果 1.0 版曾误删手写命令，升级时可能报告配置冲突。卸载时，只有当前配置与
+旧版安装结果逐字节相同，才会恢复原件。若配置后来改过，请保留备份并对比两份
+配置后再处理冲突。
+
+若要卸载全部已初始化宿主上的知识扩展，请在**卸载套装之前**运行以下命令。
+可附加 `--dry-run` 预览。
+
+```bash
+node "<skill-root>/scripts/install-extension.mjs" --project "<项目根目录>" --uninstall
+```
+
+此命令移除受管钩子、规则块、知识技能和脚本，保留项目知识数据与原生初始化内容。
+退出码 `2` 表示发现冲突，未执行卸载。套装卸载器不会自动执行此步骤。

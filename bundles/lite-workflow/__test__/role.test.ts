@@ -16,21 +16,15 @@ import * as vendorSync from '../../../scripts/lib/vendor-sync.js'
 import { loadVendorManifest } from '../../../scripts/lib/vendors.js'
 import { verifyGlobalAgentSkills, verifyHost, verifyInstalledRole } from '../../../scripts/lib/verify.js'
 import { python, pythonIdentity, regressionName, regressionTimeout, runRegression } from './role-regressions.js'
+import { external, stageShared } from './vendor-fixture.js'
 
 const bundle = 'lite-workflow'
 const flowSkill = 'requirement-flow'
 const localSkills = readdirSync(fileURLToPath(new URL('../skills/', import.meta.url)), { withFileTypes: true })
   .filter(entry => entry.isDirectory())
   .map(entry => entry.name)
-const checks = localSkills.filter(key => !['lite-workflow', flowSkill, 'requirement-task'].includes(key))
+const checks = localSkills.filter(key => !['lite-workflow', 'lw-glossary', 'lw-rephrase', flowSkill, 'requirement-task'].includes(key))
 const shared = ['split-tasks', 'create-verification-skill', 'review-architecture', 'retro']
-const external = {
-  'mattpocock': {
-    'skills/productivity': ['grilling', 'grill-me', 'handoff'],
-    'skills/engineering': ['tdd', 'codebase-design'],
-  },
-  'cursor-plugins': { 'pstack/skills': ['reframe', 'sharpen'] },
-}
 const skills = [...localSkills, ...shared, 'compose-agents', ...Object.values(external).flatMap(group => Object.values(group).flat())].sort()
 const tests = fileURLToPath(new URL('.', import.meta.url))
 const bundleDirectory = path.resolve(tests, '..')
@@ -103,30 +97,6 @@ it('keeps the Orca team aligned with the local LW roles and review steps', () =>
   for (const text of [...souls, ...templates, lead, flow])
     expect(text).not.toMatch(/\.(?:agents|codex|claude)\/skills\/|\.local\/share\/airules\//u)
 })
-
-async function stageShared(home: string, manifest: Awaited<ReturnType<typeof loadVendorManifest>>) {
-  const checkout = path.join(home, manifest.vendors['requirement-flow-role'].cloneDir)
-  for (const directory of ['capabilities/workflow-tools/skills', 'capabilities/agent-orchestration/skills'])
-    await cp(path.join(repo, directory), path.join(checkout, directory), { recursive: true })
-  for (const [id, groups] of Object.entries(external)) {
-    const vendor = manifest.vendors[id]
-    expect(vendor.revision).toMatch(/^[a-f0-9]{40}$/u)
-    for (const [source, names] of Object.entries(groups)) {
-      for (const name of [...names, 'unselected']) {
-        const root = path.join(home, vendor.cloneDir, source, name)
-        const manual = id === 'cursor-plugins'
-        mkdirSync(manual ? root : path.join(root, 'agents'), { recursive: true })
-        const header = { name, description: `Test ${name}`, ...(manual ? { 'disable-model-invocation': true } : {}) }
-        writeFileSync(path.join(root, 'SKILL.md'), `---\n${stringify(header)}---\n`)
-        if (!manual)
-          writeFileSync(path.join(root, 'agents', 'openai.yaml'), 'interface: {}\n')
-        const files = name === 'tdd' ? ['tests.md', 'mocking.md'] : name === 'codebase-design' ? ['DEEPENING.md', 'DESIGN-IT-TWICE.md'] : []
-        for (const file of files)
-          writeFileSync(path.join(root, file), file)
-      }
-    }
-  }
-}
 
 function mockVendorCheckout(upstream: string) {
   return vi.spyOn(vendorSync, 'ensureVendorRepo').mockImplementation((scratch, vendor) => {
@@ -374,6 +344,7 @@ it.concurrent('checks compatibility of legacy projections for the LW entry and C
       path.join('scripts', 'panorama.py'),
       path.join('scripts', 'panorama.html'),
       path.join('scripts', 'ponytail.py'),
+      path.join('assets', 'ponytail.json'),
       path.join('scripts', 'reader.py'),
       path.join('scripts', 'workflow_conflicts.py'),
       path.join('reader', 'index.html'),
@@ -678,6 +649,38 @@ it('installs all LW assets per project and binds each role to that installation'
     expect(claudeRun('connect.py', 'apply', '--root', first).status).toBe(2)
     const roleMd = readFileSync(path.join(first, '.claude/agents/lw-pm.md'), 'utf8')
     expect(JSON.parse(claudeRun('role.py', 'lw-pm').stdout).role_markdown).toBe(roleMd)
+    const child = path.join(first, 'src', 'subdirectory')
+    mkdirSync(child, { recursive: true })
+    for (const [dir, agents, ext] of [['.agents', '.codex', '.toml'], ['.claude', '.claude', '.md']] as const) {
+      const load = (cwd: string, name: string) => spawnSync(py.command, [
+        ...py.prefix,
+        '-B',
+        path.join(first, dir, 'skills/lite-workflow/scripts/role.py'),
+        '--project',
+        '.',
+        '--request',
+        'Q-1',
+        '--version',
+        'P0-1a',
+        name,
+      ], { cwd, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } })
+      for (const name of manifest.project!.agents) {
+        const nested = load(child, name)
+        expect(nested.status, nested.stderr).toBe(0)
+        expect(JSON.parse(nested.stdout)).toMatchObject({
+          project_file_matches: true,
+          source: path.join(first, agents, 'agents', name + ext),
+          request: 'Q-1',
+          version: 'P0-1a',
+        })
+      }
+      expect(load(second, 'lw-pm').status).toBe(2)
+      const marker = path.join(first, 'src', '.git')
+      writeFileSync(marker, 'gitdir: elsewhere')
+      expect(load(child, 'lw-pm').status).toBe(2)
+      rmSync(marker)
+    }
+    rmSync(path.join(first, 'src'), { recursive: true })
     expect(roleMd).toContain('你是 LW 产品经理')
     expect(manifest.project!.agents).toHaveLength(9)
     expect(manifest.project!.agents).not.toContain('lw-lead')

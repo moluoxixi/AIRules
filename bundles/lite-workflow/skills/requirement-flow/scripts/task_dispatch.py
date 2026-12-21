@@ -12,7 +12,7 @@ transition = run_path(str(HERE / "dispatch.py"))["transition"]
 assertions = run_path(str(HERE / "atlas_assertion.py"))
 life = run_path(str(HERE / "lifecycle.py"))
 require, fields, text_fields, words = (life[k] for k in ("require", "fields", "text_fields", "words"))
-digest, latest, now, evidence = (life[k] for k in ("digest", "latest", "now", "evidence"))
+digest, latest, evidence = (life[k] for k in ("digest", "latest", "evidence"))
 assessment, scope_key, identifier = (life[k] for k in ("assessment", "scope_key", "identifier"))
 ROLES = life["ROLES"]
 AUTHORS = {"architecture-review": ("lw-architect",), "requirements": ("lw-pm", "lw-ui"), "cases": ("lw-test-designer",),
@@ -24,6 +24,34 @@ def timestamp(value):
     at = datetime.fromisoformat(value.replace("Z", "+00:00"))
     require(at.utcoffset() is not None, "请记录真实时间及时区")
     return at
+
+
+def started_at(row):
+    """The executor can finish before the main thread records its creation."""
+    opened = next((h["at"] for h in reversed(row["history"]) if h["action"] in ("open", "proxy", "retry")), None)
+    require(opened, "缺少原单启动时间")
+    start = timestamp(opened)
+    if "createdAtMs" in row:
+        start = max(start, datetime.fromtimestamp(row["createdAtMs"] / 1000, timezone.utc))
+    return start
+
+
+def event_time(row, value, label):
+    at = timestamp(value)
+    received = next((timestamp(h["at"]) for h in row["history"] if h["action"] == "receipt"), None)
+    require(started_at(row) <= at <= datetime.now(timezone.utc) and (not received or at <= received),
+            label + "时间须在本次派单执行期间，不能早于启动、晚于收讫或在未来")
+    return at
+
+
+def finding_time(row, report, bug):
+    found = event_time(row, bug["foundAt"], "缺陷发现")
+    if row["stage"] in ("integration", "test"):
+        failures = [o for o in report["observations"] if o["mode"] == "actual"
+                    and o["verdict"] == "fail" and o["scope"] == bug["scope"]]
+        require(not failures or any(timestamp(o["at"]) <= found for o in failures),
+                "缺陷发现时间早于对应端的实测失败")
+    return found
 
 
 def tdd_entries(report, rd, assigned=None):
@@ -202,6 +230,31 @@ def pending_retests(task, rd):
     delivery = rd.get("delivery", {}).get("test")
     return [bug for bug in task.get("bugs", []) if bug["status"] == "recheck"
             or (delivery and bug.get("verification") == delivery)]
+
+
+def released_bugs(task, rd):
+    """Replay the findings and repairs since the preceding delivery, even after a recurrence."""
+    number = rd["round"]
+    previous = next((r["round"] for r in reversed(task["rounds"][:number - 1]) if r.get("delivery")), 0)
+    for bug in task.get("bugs", []):
+        if bug["round"] <= number:
+            yield bug
+            continue
+        findings = [f for f in bug["findings"] if task["dispatches"][f["request"]]["round"] <= number]
+        if not findings:
+            continue
+        last = task["dispatches"][findings[-1]["request"]]["round"]
+        if last <= previous:
+            continue
+        # Reopening replaces the per-bug closure. Its original batch and signed test
+        # remain independent records, including a failed batch retested alongside a later fix.
+        batch = next((b for b in reversed(task["batches"]) if b["round"] == last and bug["id"] in b["bugs"]), None)
+        test = latest(rd["reviews"], "test")
+        require(batch and test and test["request"] == rd["delivery"]["test"]
+                and (batch["status"] == "failed" or (batch["status"] == "verified"
+                     and batch["verification"] == test["request"])), "历史缺陷缺少对应修复批次或逐项复测")
+        yield dict(bug, findings=findings, round=last, status="closed", verification=test["request"],
+                   verifiedAt=retest_at(test["report"], bug), verificationReceivedAt=test["recordedAt"])
 
 
 def original_findings(task, rd, bug):
@@ -401,7 +454,9 @@ def check_report(flow, row, report, rd, task):
     elif stage in ("pm", "ui", "plan", "design"):
         text_fields(report, "version", "detail")
         evidence(project, report)
-        if stage == "design":
+        if stage == "plan":
+            life["string_list"](report.get("blockers", []))
+        elif stage == "design":
             checks(report, rd)
     elif stage in ("develop", "fix"):
         # A resumed repair can have an older code baseline than the round approving this request.
@@ -417,14 +472,19 @@ def check_report(flow, row, report, rd, task):
                     "规则补正后须先对原候选独立复审，缺陷交修复工程师")
         if stage == "fix":
             text_fields(report, "rootCause", "fixedAt")
-            timestamp(report["fixedAt"])
+            fixed = event_time(row, report["fixedAt"], "修复")
+            batch = task["batches"][-1]
+            require(fixed >= timestamp(batch["startedAt"]) and all(
+                    fixed >= timestamp(life["get"](task["bugs"], key)["findings"][-1]["at"])
+                    for key in row["batch"]["bugs"]), "修复时间早于发现或批次启动")
             old = {f["source"]: f["sha256"] for f in rd["candidate"]["files"]}
             require(old.keys() <= fingerprint.keys() and fingerprint != old,
                     "修复未改变当前实现或遗漏原文件，请查明无进展原因")
+            check_repair_scope(task, rd, row["batch"], old, fingerprint)
             if "previous" in row:
                 prior = task["dispatches"][row["previous"]]
                 require(row["progress"] == digest(row["progressSource"]), "接手进展原件与原单不符")
-                fix_progress(project, task, prior, row["progressSource"], submitted=fingerprint)
+                fix_progress(flow, task, prior, row["progressSource"], submitted=fingerprint)
     else:
         passed = assessment(report)
         if stage in ("integration", "test"):
@@ -435,7 +495,7 @@ def check_report(flow, row, report, rd, task):
         for bug in bugs:
             text_fields(bug, "id", "title", "foundAt", "scope")
             identifier(bug["id"])
-            timestamp(bug["foundAt"])
+            finding_time(row, report, bug)
             if "owner" in bug:
                 life["string"](bug["owner"])
             require(bug["scope"] in rd["scope"], "缺陷范围不在本次授权内")
@@ -603,16 +663,90 @@ def verify_candidate_receipt(flow, task, rd):
     """Authenticate the exact implementation as recorded, including its original dependency digest."""
     require(rd.get("candidate"), "尚未交付本轮实现")
     stage = "fix" if rd.get("batch") else "develop"
-    if "split" in rd:
-        original = verify_summary(flow, task, rd)
-        if stage == "develop":
-            require(original == rd["candidate"], "候选实现与分端汇总不一致")
-            return
     row = latest(rd["reviews"], stage)
     require(not row or not task["dispatches"][row["request"]].get("stale"),
             "该候选的原依据已失效，请按新轮次重新核验")
-    version = digest(rd["batch"]) if stage == "fix" else development_key(task, rd)
-    require(flow.verify(row, version, stage, task) == rd["candidate"], "候选实现与原件不一致")
+    if stage == "fix":
+        verify_repairs(flow, task, rd)
+    elif "split" in rd:
+        require(verify_summary(flow, task, rd) == rd["candidate"], "候选实现与分端汇总不一致")
+    else:
+        require(flow.verify(row, development_key(task, rd), stage, task) == rd["candidate"], "候选实现与原件不一致")
+
+
+def verify_repairs(flow, task, rd):
+    """Replay each signed change against the actual predecessor, without opening old code paths."""
+    if "priorFix" in rd:
+        before = repair_baseline(task, rd)
+        verify_candidate_receipt(flow, task, before)
+    else:
+        original = (verify_summary(flow, task, rd) if "split" in rd else
+                    flow.verify(latest(rd["reviews"], "develop"), development_key(task, rd), "develop", task))
+        before = {**rd, "candidate": original, "batch": None}
+    origin = development_origin(task, rd)
+    files = code_files(flow.project, before["candidate"], origin, historical=True)
+    for index, record in enumerate(rd["reviews"]):
+        if record["stage"] != "fix":
+            continue
+        row = task["dispatches"][record["request"]]
+        batch = row["batch"]
+        require(type(batch["index"]) is int and 1 <= batch["index"] <= len(task["batches"]), "修复批次序号无效")
+        charged = task["batches"][batch["index"] - 1]
+        first = task["dispatches"][charged["request"]]
+        require(all(charged[k] == v for k, v in batch.items())
+                and charged.get("resumedBy", first["id"]) == row["id"] and charged["executor"] == row["executor"]
+                and first["batch"] == batch and batch["round"] == before["round"]
+                and batch["candidate"] == candidate_key(task, before), "修复批次与原候选或交稿不符")
+        report = flow.verify(record, digest(batch), "fix", task)
+        for writer in life["repair_chain"](task, row):
+            verify_attempts(flow, task, writer, originals=False)
+        updated = code_files(flow.project, report, origin, historical=True)
+        require(files.keys() <= updated.keys() and files != updated, "修复未改变当前实现或遗漏原文件")
+        check_repair_scope(task, before, batch, files, updated)
+        if "previous" in row:
+            prior = task["dispatches"][row["previous"]]
+            fix_progress(flow, task, prior, row["progressSource"], submitted=updated, baseline=before)
+        history = rd["reviews"][:index] if before["round"] == rd["round"] else before["reviews"]
+        verify_repair_events(flow, task, before, history, first, row, charged, report)
+        before = {**rd, "candidate": report, "batch": batch}
+        files = updated
+    require(before["round"] == rd["round"] and before["batch"] == rd["batch"]
+            and before["candidate"] == rd["candidate"], "修复交稿与最终候选不符")
+
+
+def verify_repair_events(flow, task, before, history, first, row, charged, report):
+    batch = row["batch"]
+    require(history and history[-1]["stage"] in check_order(before), "修复批次缺少对应的原始发现")
+    failure = history[-1]
+    if "diagnosis" in batch:
+        recovery_record(flow, task["dispatches"][failure["request"]], batch["diagnosis"])
+    key = candidate_key(task, before)
+    for stage in check_order(before):
+        if stage == failure["stage"]:
+            break
+        prior = latest(history, stage)
+        require(assessment(flow.verify(prior, key, stage, task)), "缺陷发现前的审核未通过")
+        key = digest([key, prior])
+    verdict = flow.verify(failure, key, failure["stage"], task)
+    require(verdict.get("kind") == "code" and not assessment(verdict), "修复批次缺少代码缺陷")
+    start = started_at(first)
+    # Older writers saved the time of recording creation, truncated to the second.
+    created = next((timestamp(h["at"]) for h in first["history"] if h["action"] == "created"), None)
+    logged = timestamp(charged["startedAt"])
+    require(created and logged in (start, created.replace(microsecond=0)), "修复批次启动时间与原单不符")
+    scopes = set()
+    for key in batch["bugs"]:
+        issue = life["get"](verdict["bugs"], key)
+        bug = life["get"](task["bugs"], key)
+        found = finding_time(task["dispatches"][failure["request"]], verdict, issue)
+        require(found <= start and bug["foundAt"] == bug["findings"][0]["at"]
+                and any(f["request"] == failure["request"] and f["at"] == issue["foundAt"]
+                        for f in bug["findings"]), "缺陷发现时间与原件或修复启动顺序不符")
+        require(issue["scope"] == bug["scope"] and issue["scope"] in before["scope"], "修复缺陷范围与原件不符")
+        scopes.add(issue["scope"])
+    require(scopes and sorted(scopes) == batch["scope"], "修复批次与缺陷对应端不符")
+    fixed = event_time(row, report["fixedAt"], "修复")
+    require(fixed >= start and report["fixedAt"] == charged["fixedAt"], "修复时间与原件或启动顺序不符")
 
 
 def verified_candidate(flow, task, rd):
@@ -630,6 +764,7 @@ def checked_candidate(flow, task, rd, *, newer_files=None):
 
 def verify_carried_repairs(flow, task, rd):
     """Re-read the old receipts, without requiring obsolete source files to be current."""
+    checked = {rd["round"]}
     for bug in pending_retests(task, rd):
         for previous, origin, finding in original_findings(task, rd, bug):
             issue = life["get"](flow.verify(finding, finding["version"], origin["stage"], task)["bugs"], bug["id"])
@@ -651,7 +786,43 @@ def verify_carried_repairs(flow, task, rd):
         require(row and repair and row.get("batch") and all(batch.get(k) == v for k, v in row["batch"].items())
                 and bug["id"] in row["batch"]["bugs"]
                 and row["executor"] == batch["executor"], "跨轮修复批次不符")
-        flow.verify(repair, digest(row["batch"]), "fix", task)
+        if row["round"] not in checked:
+            verify_repairs(flow, task, task["rounds"][row["round"] - 1])
+            checked.add(row["round"])
+
+
+def retest_at(report, bug):
+    times = [o["at"] for o in report["observations"] if o["scope"] == bug["scope"]]
+    require(times, "原缺陷的受影响端尚未实测")
+    return max(times, key=timestamp)
+
+
+def retest_times(task, record, *, historical=False):
+    """Legacy verifiedAt stored the acknowledgement. The signed observations date the retest."""
+    report = record["report"]
+    times = {}
+
+    def check(stored, at):
+        received = record["recordedAt"]
+        require(stored["verification"] == record["request"]
+                and stored.get("verificationReceivedAt", received) == received
+                and stored["verifiedAt"] == (at if "verificationReceivedAt" in stored else received),
+                "复测时间或收讫与原件不符")
+
+    for key in report.get("retested", []):
+        bug = life["get"](task["bugs"], key)
+        at = retest_at(report, bug)
+        require(event_time(task["dispatches"][record["request"]], at, "复测") >= timestamp(bug["findings"][-1]["at"]),
+                "复测时间早于缺陷发现")
+        if historical:
+            check(bug, at)
+        times[key] = at
+    for batch in task.get("batches", []):
+        if historical and batch.get("verification") == record["request"] and batch["status"] == "verified":
+            require(all(key in times and timestamp(times[key]) >= timestamp(batch["fixedAt"]) for key in batch["bugs"]),
+                    "复测时间早于修复或缺少对应缺陷")
+            check(batch, max((times[key] for key in batch["bugs"]), key=timestamp))
+    return times
 
 
 def check_order(rd):
@@ -678,9 +849,13 @@ def verified_step(flow, task, rd, stage, key, *, repair_files=()):
     record = latest(rd["reviews"], stage)
     try:
         report = flow.verify(record, key, stage, task)
+        for bug in report.get("bugs", []):
+            finding_time(task["dispatches"][record["request"]], report, bug)
         verify_bug_sources(flow.project, report, repair_files=repair_files)
         if stage in ("integration", "test"):
             execution_checks(flow, task, rd, record)
+            if stage == "test" and rd.get("delivery") and report.get("retested"):
+                retest_times(task, record, historical=True)
     except (ValueError, OSError) as exc:
         raise ValueError(f'{life["CHECKS"][stage]}依据待核对。{exc}') from exc
     return record, assessment(report)
@@ -712,36 +887,26 @@ def verify_delivery(flow, task, rd, *, newer_files=None):
             "交付摘要不符，请按当前成果复验")
 
 
-def check_budget(flow, task):
-    limit = 2
-    changes = task.get("budget", [])
-    decisions = []
-    used = 0
-    for index, change in enumerate(changes):
-        binding = {k: v for k, v in change.items() if k != "receipt"}
-        require(binding["from"] == limit and binding["index"] == index + 1, "修复额度调整历史不连续")
-        require(used <= life["natural"](binding["used"], "已用批次") <= len(task.get("batches", [])),
-                "修复额度调整与已用批次不符")
-        used = binding["used"]
-        if "history" in binding:
-            require(binding["history"] == digest(changes[:index]), "此前修复额度记录已变化")
-            decisions.clear()  # The new human decision covers this exact history and the total already used.
-        limit = binding["to"]
-        decisions.append((binding, change["receipt"]))
-    for binding, receipt in decisions:
-        value = str(binding["to"])
-        try:
-            flow.decision("budget", task, value, 0, binding, "上限" + value + "轮", binding, previous=receipt)
-        except (ValueError, OSError) as exc:
-            raise ValueError(f"无法核实本任务修复上限 {value} 轮的本人决定，请核实原件或在当前主会话重新确认同一上限。{exc}") from exc
-    require(task.get("limit", 2) == limit, "缺少调整修复上限的本人决定")
-    return limit
+def repair_files(origin, scopes):
+    """The candidate must remain complete, but only affected parts can change."""
+    return sorted(name for part in origin["split"]["parts"] if scopes.intersection(part["scope"])
+                  for name in part["files"])
+
+
+def check_repair_scope(task, rd, batch, before, after):
+    origin = development_origin(task, rd)
+    if "split" in origin:
+        allowed = repair_files(origin, set(batch["scope"]))
+        # Older requests list the full inventory in files. Derive their
+        # write boundary from the original split too, never from that list.
+        inventory = batch.get("candidateFiles", batch["files"])
+        require(sorted(inventory) == sorted(before) and ("candidateFiles" not in batch or batch["files"] == allowed)
+                and all(path in allowed or before.get(path) == sha for path, sha in after.items()),
+                "修复超出本批缺陷对应端的文件范围，请先补齐跨端缺陷登记")
 
 
 def fix_batch(flow, task, rd, args, previous=None):
     used = len(task.get("batches", []))
-    limit = check_budget(flow, task)
-    require(used < limit, "本任务自动修复额度已用尽，请保留现场并提示“请本人决定/追加轮次”；不得自动继续")
     require(not any(b["status"] == "fixing" for b in task.get("bugs", [])), "请先核对原修复批次及已写范围")
     checked_candidate(flow, task, rd)
     bugs = words(args.bug or (previous or {}).get("bugs"), "待修缺陷")
@@ -758,12 +923,26 @@ def fix_batch(flow, task, rd, args, previous=None):
         if review["stage"] in ("test", "integration"):
             execution_checks(flow, task, rd, review)
         finding = life["get"](report["bugs"], key)
+        finding_time(task["dispatches"][review["request"]], report, finding)
         require(finding["scope"] == bug["scope"] and finding["title"] == bug["title"]
                 and all(finding[k] == origin[k] for k in ("source", "sha256")), "缺陷与原始发现不符")
         evidence(flow.project, finding)
         selected.append(bug["scope"])
-    return {"index": used + 1, "round": rd["round"], "bugs": sorted(bugs), "scope": sorted(set(selected)),
-            "files": rd.get("files", []), "candidate": candidate_key(task, rd)}
+    batch = {"index": used + 1, "round": rd["round"], "bugs": sorted(bugs), "scope": sorted(set(selected)),
+             "files": rd.get("files", []), "candidate": candidate_key(task, rd)}
+    pause = life["repeated_failure"](rd, bugs)
+    if pause:
+        material = (previous or {}).get("diagnosis")
+        if not material:
+            require(args.progress, pause)
+            material = life["source"](flow.project, args.progress)
+        recovery_record(flow, task["dispatches"][rd["reviews"][-1]["request"]], material)
+        batch["diagnosis"] = material
+    origin = development_origin(task, rd)
+    if "split" in origin:
+        batch.update(files=repair_files(origin, set(selected)),
+                     candidateFiles=sorted(f["source"] for f in rd["candidate"]["files"]))
+    return batch
 
 
 def development_progress(project, row, rd, path):
@@ -797,17 +976,35 @@ def development_progress(project, row, rd, path):
     return result
 
 
-def interrupted_fix(task):
-    """Only the actual executor of the last charged batch can supply its progress."""
+def interrupted_fix(task, *, flow=None):
+    """Only the latest loaded writer of the open batch can supply its progress."""
     if not task.get("batches"):
         return None
     batch = task["batches"][-1]
     row = task.get("dispatches", {}).get(batch.get("resumedBy", batch["request"]))
     if (batch["status"] == "fixing" and row and row["stage"] == "fix" and row["state"] == "failed"
-            and "next" not in row and row.get("terminal") and row.get("executor") == batch["executor"]
+            and row.get("terminal") and row.get("executor") == batch["executor"]
             and row["terminal"]["executor"] == row["executor"]):
+        if "next" in row:
+            # An unstarted successor pins the attempt, not a new file inventory.
+            if flow is None:
+                return None
+            tail = life["repair_tail"](task, row)
+            if not (tail["state"] == "uncreated" or
+                    (tail["state"] == "failed" and tail.get("terminal", {}).get("unloaded"))):
+                return None
+            verify_handoff(flow, task, tail)
+            verify_closed_request(flow, task, tail)
         return row
     return None
+
+
+def repair_baseline(task, rd):
+    """An intermediate handoff may have approvals and progress but no submitted candidate."""
+    prior = task["dispatches"][rd["priorFix"]["request"]]
+    number = prior["batch"]["round"]
+    require(1 <= number <= prior["round"] < rd["round"], "请核对原修复批次及交付轮次")
+    return task["rounds"][number - 1]
 
 
 def check_planned_retests(task, rd):
@@ -819,15 +1016,28 @@ def check_planned_retests(task, rd):
     check_carry(task, rd)
 
 
-def fix_inventory(project, task, row, progress):
+def before_repair(task, batch):
+    """Find the input to a specific batch even after another repair replaced it."""
+    rd = task["rounds"][batch["round"] - 1]
+    for review in reversed(rd["reviews"]):
+        if review["stage"] == "fix":
+            prior = task["dispatches"][review["request"]]["batch"]
+            if prior["index"] < batch["index"]:
+                return {**rd, "candidate": review["report"], "batch": prior}
+        elif review["stage"] == "develop":
+            return {**rd, "candidate": rd.get("summary", review)["report"], "batch": None}
+    raise ValueError("请核对修复前的交稿原件")
+
+
+def fix_inventory(flow, task, row, progress, *, baseline, current):
     """Authenticate the recorded inventory even after the next writer has changed the files."""
     original = row["batch"]
-    rd = task["rounds"][original["round"] - 1]
+    rd = baseline if baseline is not None else task["rounds"][original["round"] - 1]
     require(row["task"] == task["id"] and digest(original) == row["version"]
             and original["candidate"] == candidate_key(task, rd)
-            and row.get("written", progress) == progress, "修复进展与原单或候选不符")
-    life["fresh"](project, progress)
-    snapshot = original_record(project, {"source": progress["source"], "sha256": progress["sourceBinding"]["sha256"]})
+            and row.get("written", progress) == progress and progress["sourceBinding"]["status"] == "bound",
+            "修复进展与原单或候选不符")
+    snapshot = flow.progress_record(progress)
     fields(snapshot, ["task", "request", "version", "files", "detail", "remaining"], [])
     text_fields(snapshot, "detail", "remaining")
     require((snapshot["task"], snapshot["request"], snapshot["version"]) ==
@@ -835,65 +1045,83 @@ def fix_inventory(project, task, row, progress):
     files = life["common"]["object_list"](snapshot, "files")
     before = {f["source"]: f["sha256"] for f in rd["candidate"]["files"]}
     after = {f["source"]: f["sha256"] for f in files}
-    require(len(after) == len(files) and before.keys() <= after.keys() <= set(original["files"] or before)
+    require(all(historical_source(f) for f in files) and len(after) == len(files)
+            and before.keys() <= after.keys() <= before.keys() | set(original["files"])
             and before != after, "进展未覆盖原件、越界或尚无可核实的写入")
-    return files
-
-
-def fix_progress(project, task, row, progress, *, submitted=None):
-    """Pin the initial bytes before takeover and the full file inventory through receipt."""
-    files = fix_inventory(project, task, row, progress)
-    paths = {f["source"] for f in files}
-    if "previous" in row:
-        prior = task["dispatches"][row["previous"]]
-        previous = fix_inventory(project, task, prior, row["progressSource"])
-        require({f["source"] for f in previous} <= paths, "接手中断遗漏原修复进展文件，请核对全部改动")
-    if submitted is None:
-        origin = development_origin(task, request_round(task, row))
+    check_repair_scope(task, rd, original, before, after)
+    if current:
+        origin = development_origin(task, rd)
         if "split" in origin:
-            split_paths(project, origin)
+            split_paths(flow.project, origin)
         for f in files:
-            evidence(project, f)
-    else:
-        # The new writer can edit any authorized file. code_files already checked the current bytes.
-        require(paths <= submitted.keys(), "接手交稿遗漏已核实的修复进展文件，请核对全部改动")
-    life["fresh"](project, progress)
+            evidence(flow.project, f)
+    return after
+
+
+def fix_progress(flow, task, row, progress, *, submitted=None, baseline=None, live=True):
+    """Check all stopped writers by the paths and digests of their work."""
+    # A later writer may edit any authorized path. Preserve every earlier path
+    # and forbid returning to an already recorded snapshot of this batch.
+    seen = set()
+    prior_source = progress
+    current = live and submitted is None
+    paths = submitted.keys() if submitted is not None else None
+    for writer in life["repair_chain"](task, row):
+        snapshot = fix_inventory(flow, task, writer, prior_source, baseline=baseline, current=current and writer is row)
+        require(paths is None or snapshot.keys() <= paths,
+                "接手交稿或中断遗漏已核实的修复进展文件，请核对全部改动")
+        key = frozenset(snapshot.items())
+        require(key not in seen, "本批修复没有新的可核实进展，请核对已写范围，不能重复派发")
+        seen.add(key)
+        paths = snapshot.keys()
+        prior_source = writer.get("progressSource")
+    if current:
+        life["fresh"](flow.project, progress)
     return progress
 
 
-def verify_fix_failure(flow, task, rd):
+def verify_fix_failure(flow, task, rd, batch):
     """Authenticate the failure without requiring the old implementation to remain on disk."""
     require(life["failed_check"](rd), "请核对原修复批次对应的失败审核")
+    if "diagnosis" in batch:
+        recovery_record(flow, task["dispatches"][rd["reviews"][-1]["request"]], batch["diagnosis"])
     stage = rd["reviews"][-1]["stage"]
     verified_step(flow, task, rd, stage, review_chain(flow, task, rd, stage), repair_files=rd["candidate"]["files"])
 
 
 def continued_batch(flow, task, rd, old, progress, *, loaded=None):
-    """Resume a single debit, including after independent review of a corrected target."""
+    """Keep the original candidate and batch under the current round's approval."""
     batch = task["batches"][-1]
     original = old["batch"]
     previous = task["rounds"][old["round"] - 1]
+    baseline = report_round(task, old, previous)
     # While issuing, validate once more before the new writer can touch the files.
     proof, answers = terminal_snapshot(flow, old, previous, task, issuing=loaded is None)
     require(proof == old["terminal"], "原请求状态已变化")
-    require(batch["status"] == "fixing" and batch["request"] == old["id"] and old["state"] == "failed"
-            and batch["index"] == len(task["batches"]) <= check_budget(flow, task)
-            and old["executor"] == batch["executor"] and original["round"] == previous["round"]
-            and all(batch[k] == v for k, v in original.items()), "修复批次、授权或已用额度不符")
+    fixing = [b for b in task["bugs"] if b["status"] == "fixing"]
+    require(batch["status"] == "fixing" and batch.get("resumedBy", batch["request"]) == old["id"]
+            and old["state"] == "failed" and batch["index"] == len(task["batches"])
+            and sorted(b["id"] for b in fixing) == original["bugs"]
+            and sorted({b["scope"] for b in fixing}) == original["scope"]
+            and all(b["round"] == original["round"] for b in fixing)
+            and old["executor"] == batch["executor"] and original["round"] == baseline["round"]
+            and all(batch[k] == v for k, v in original.items()), "修复批次或授权不符")
     if previous is not rd:
         require(rd.get("priorFix") == {"round": old["round"], "request": old["id"]}
                 and old.get("written") == progress, "跨轮接手须核对补正后的目标、原范围和已写进展")
         life["verify_carry_scope"](previous, rd)
-    verify_candidate_receipt(flow, task, previous)
+    verify_candidate_receipt(flow, task, baseline)
     if loaded is None or not loaded.get("stale"):
         verify_dependencies(flow.model, rd)
     if loaded is not None:
         # The verified child can write before created is recorded, even on a
         # current prerequisite. Its receipt or stopped progress pins the new bytes.
-        fix_inventory(flow.project, task, old, progress)
+        fix_progress(flow, task, old, progress, live=False)
     else:
-        fix_progress(flow.project, task, old, progress)
-        verify_fix_failure(flow, task, previous)
+        if "previous" in old or "replaces" in old:
+            verify_handoff(flow, task, old)
+        fix_progress(flow, task, old, progress)
+        verify_fix_failure(flow, task, baseline, original)
         if "next" in old:
             require(task["dispatches"][old["next"]]["priorAnswerHashes"] == answers, "交接中的原回执已变化")
     return original
@@ -902,19 +1130,51 @@ def continued_batch(flow, task, rd, old, progress, *, loaded=None):
 def verify_takeover(flow, task, rd):
     """Read the same inputs as retry without persisting a new binding or request."""
     old = task["dispatches"][rd["priorFix"]["request"]]
-    require(interrupted_fix(task) is old, "请先核对已登记的修复续单：" + old.get("next", old["id"]))
+    require(interrupted_fix(task, flow=flow) is old, "请先核对已登记的修复续单：" + old.get("next", old["id"]))
     verify_author(flow.model, task, old)
     verify_owner(flow, old)
-    if rd["dependencies"] and "dependencyProof" not in rd:
-        rd = {**rd, "dependencyProof": dependency_proof(flow.model, rd)}
     continued_batch(flow, task, rd, old, old["written"])
+
+
+def recovery_record(flow, old, material):
+    """Bind an updated diagnosis or restored environment to the exact prior request."""
+    record = flow.progress_record(material)
+    fields(record, ["task", "request", "version", "detail"], [])
+    text_fields(record, "detail")
+    require(all(record[key] == value for key, value in
+                (("task", old["task"]), ("request", old["id"]), ("version", old["version"]))),
+            "请以原任务、请求号和版本登记实际恢复依据")
+
+
+def verify_attempts(flow, task, row, *, originals=True):
+    for attempt in life["repair_attempts"](task, row):
+        if "recovery" in attempt:
+            recovery_record(flow, task["dispatches"][attempt["replaces"]], attempt["recoverySource"])
+        if originals and ("previous" in attempt or "replaces" in attempt):
+            verify_predecessor(flow, task, attempt)
 
 
 def verify_handoff(flow, task, row):
     """Recheck the closed request and its inventory independently of the current writer's files."""
+    if row["stage"] != "fix":
+        verify_predecessor(flow, task, row)
+        return
+    chain = life["repair_chain"](task, row) if "previous" in row else [row]
+    if len(chain) > 1 and row["state"] != "done":
+        fix_progress(flow, task, chain[1], row["progressSource"], live=False)
+    for successor in chain:
+        verify_attempts(flow, task, successor)
+
+
+def verify_predecessor(flow, task, row):
     old = task["dispatches"][row.get("replaces") or row["previous"]]
     require(old.get("next") == row["id"] and row["progress"] == digest(row["progressSource"])
             and all(row[k] == old[k] for k in ("task", "stage", "version", "role")), "接手与原请求不符")
+    verify_closed_request(flow, task, old)
+    life["fresh"](flow.project, row["progressSource"])
+
+
+def verify_closed_request(flow, task, old):
     if old["via"] == "proxy":
         # The original owner's failed direct attempt is separate from the proxy's terminal proof.
         verify_owner(flow, old, historical=True)
@@ -922,39 +1182,32 @@ def verify_handoff(flow, task, row):
         require(failure_proof(flow, old) == old["history"][-1]["proof"], "未创建原件发生变化")
     else:
         require(terminal(flow, old, request_round(task, old), task) == old["terminal"], "原请求状态已变化")
-    # A completed repair has replaced the failed candidate in its round.
-    # Keep the progress original pinned, without comparing it to the new code.
-    if row["stage"] == "fix" and "previous" in row and row["state"] != "done":
-        fix_inventory(flow.project, task, old, row["progressSource"])
-    else:
-        life["fresh"](flow.project, row["progressSource"])
 
 
 def inspect_charged_fix(flow, task, rd):
     """Read-only diagnosis while a charged writer can be changing the failed candidate."""
     batch = task["batches"][-1]
-    old = task["dispatches"][batch["request"]]
-    row = task["dispatches"][old.get("next", old["id"])]
-    original = request_round(task, old)
-    if original is not rd:
-        require(rd.get("priorFix") == {"round": original["round"], "request": old["id"]}
-                and row.get("previous") == old["id"] and row["round"] == rd["round"],
-                "修复续单与新轮次不符")
-        life["verify_carry_scope"](original, rd)
+    old = task["dispatches"][batch.get("resumedBy", batch["request"])]
+    row = life["repair_tail"](task, old)
+    if request_round(task, row) is not rd:
+        require(row is not old and rd.get("priorFix", {}).get("request") == old["id"], "修复续单与新轮次不符")
+        verify_takeover(flow, task, rd)
+        return row
+    original = report_round(task, row, rd)
     verify_candidate_receipt(flow, task, original)
     verify_dependencies(flow.model, rd)
-    require(batch["index"] == len(task["batches"]) <= check_budget(flow, task)
+    require(batch["index"] == len(task["batches"])
             and batch["candidate"] == candidate_key(task, original),
-            "修复批次、原候选或已用额度不符")
-    verify_fix_failure(flow, task, original)
-    if "previous" in row:
+            "修复批次或原候选不符")
+    verify_fix_failure(flow, task, original, row["batch"])
+    if "previous" in row or "replaces" in row:
         verify_handoff(flow, task, row)
     if row["state"] == "delivering":
         life["verify_receipt"](flow, row, row["pendingReport"], previous=row["receipt"])
         check_report(flow, row, row["pendingReport"], original, task)
     elif row.get("written"):
         require(interrupted_fix(task) is row and terminal(flow, row, rd, task) == row["terminal"], "修复终态已变化")
-        fix_progress(flow.project, task, row, row["written"])
+        fix_progress(flow, task, row, row["written"])
     return row
 
 
@@ -984,6 +1237,81 @@ def report_round(task, row, rd):
     return rd
 
 
+def written_files(project, row):
+    """Development stores its inventory inline. A stopped repair pins the progress document."""
+    written = row.get("written", {})
+    if "files" in written:
+        return [{"source": name, "sha256": binding["sha256"]} for name, binding in written["files"].items()
+                if binding["status"] == "bound"]
+    if written and row["stage"] == "fix":
+        return original_record(project, {"source": written["source"],
+                                         "sha256": written["sourceBinding"]["sha256"]})["files"]
+    return []
+
+
+def uncollected_files(flow, row):
+    """A follow-up can still be active after an unlisted writer returned the original."""
+    actor = child(flow, row, row["executor"], history=True)
+    if actor["status"] in ("completed", "failed", "cancelled"):
+        answers = child(flow, row, row["executor"], history=True, check="require_terminal")["answers"]
+    else:
+        reason = "执行者的原始交稿无法核对，请先核实原单再补录现状"
+        answers = (item["text"] for _, item in host_items(flow, row["executor"], reason=reason))
+    for text in answers:
+        value = flow.host["_answer_payload"](text)
+        report = value.get("report") if isinstance(value, dict) else None
+        if isinstance(report, dict) and value == life["envelope"](row, report):
+            for file in life["common"]["object_list"](report, "files"):
+                if historical_source(file):
+                    yield file
+
+
+def pin_writes(flow, task, rd):
+    """Limit replacement of a pinned input to this generation's actual writers."""
+    writes = {}
+
+    def submitted(files):
+        writes.update((f["source"], f["sha256"]) for f in files)
+
+    carried = rd.get("priorFix") or rd.get("priorDefects")
+    if carried and not rd.get("candidate"):
+        original = repair_baseline(task, rd) if "priorFix" in rd else task["rounds"][carried["round"] - 1]
+        submitted(original["candidate"]["files"])
+        if "priorFix" in rd:
+            submitted(written_files(flow.project, task["dispatches"][carried["request"]]))
+    if rd.get("candidate"):
+        submitted(rd["candidate"]["files"])
+    for row in task.get("dispatches", {}).values():
+        if (row["round"] != rd["round"] or row["stage"] not in ("develop", "fix")
+                or "next" in row or row.get("stale") or row["state"] == "uncreated"):
+            continue
+        if row["stage"] == "develop":
+            if (rd.get("candidate") or "plan" not in rd or "cases" not in rd
+                    or row["version"] != development_key(task, rd, row.get("part"))):
+                continue
+            if row["state"] == "done":
+                submitted(part_report(task, rd, row, flow)["files"])
+                continue
+        elif row["state"] == "done":
+            continue
+        if row["state"] == "failed":
+            submitted(written_files(flow.project, row))
+        elif "pendingReport" in row:
+            submitted(row["pendingReport"]["files"])
+        elif flow.receiving and flow.receiving[0] is row and flow.receiving[1].action == "receipt":
+            # check_report and require_receipt authenticate this exact list before publication.
+            submitted(flow.receiving[1].data["files"])
+        else:
+            plan = life["get"](rd["split"]["parts"], row["part"]) if "part" in row else row.get("batch", rd)
+            files = plan.get("files", [])
+            if row["stage"] == "fix":
+                origin = development_origin(task, rd)
+                if "split" in origin:
+                    files = repair_files(origin, set(plan["scope"]))
+            writes.update(dict.fromkeys(files))
+    return writes
+
+
 def stale_result(flow, task, row, main):
     """A stale result still needs both acknowledgements. It cannot certify current work."""
     if row.get("stale"):
@@ -1005,6 +1333,10 @@ def stale_result(flow, task, row, main):
         return True
     try:
         flow.verify_target(item)
+        if rd:
+            if rd["adopted"] != life["adopted"](flow.model, task):
+                return True
+            flow.verify_pins(task, rd)
         if row["stage"] == "architecture-review":
             author = life["solutions"]()["author_for"](task, row["round"])
             life["solutions"]()["check_source"](flow.project, task, author["report"], row["round"])
@@ -1012,7 +1344,10 @@ def stale_result(flow, task, row, main):
             # A same-target disagreement pauses both tasks, but does not replace
             # their evidence. Only a changed prerequisite invalidates its old binding.
             for parent, dep in life["dependencies"](flow.model, task, rd):
+                if flow.released_dependency(rd, parent, dep):
+                    continue
                 basis = life["owner"](flow.model, parent)
+                flow.verify_pins(parent, dep)
                 if (dep["target"] != life["target_version"](basis) or dep["object"] != basis["id"]
                         or dep["adopted"] != life["adopted"](flow.model, parent)):
                     return True
@@ -1074,8 +1409,9 @@ def binding(flow, task, args, row, *, part=None):
     # host result and both acks without demanding approval to resume a paused target.
     if stage == "fix" and row:
         original = report_round(task, row, rd)
-        if original is not rd:
-            require(rd.get("priorFix") == {"round": original["round"], "request": row.get("previous", row["id"])},
+        if row["round"] != rd["round"]:
+            writer = row if row.get("executor") else task["dispatches"].get(row.get("previous"))
+            require(writer and rd.get("priorFix") == {"round": writer["round"], "request": writer["id"]},
                     "请先核实新轮次与原修复批次的关系")
         require(digest(row["batch"]) == row["version"] and row["batch"]["candidate"] == candidate_key(task, original),
                 "请核对原修复批次与候选版本")
@@ -1094,20 +1430,15 @@ def binding(flow, task, args, row, *, part=None):
             prior = rd["priorDefects"]
             old = task["rounds"][prior["round"] - 1]
             require(prior["candidate"] == candidate_key(task, old), "原候选已变化，请核对未修复缺陷")
-            # Only the original files are carried. The new round is authorized
-            # independently above and pins its own current dependency proof below.
+            # Only the original files are carried. The new approvals pin their own dependencies.
             verify_candidate_receipt(flow, task, old)
             code_files(flow.project, old["candidate"], development_origin(task, old))
-        if rd["dependencies"] and not row and not rd.get("candidate"):
-            rd.setdefault("dependencyProof", dependency_proof(flow.model, rd))
         verify_dependencies(flow.model, rd)
         if "split" in rd and args.action in ("open", "retry"):
             split_paths(flow.project, rd)
         return development_key(task, rd, row.get("part") if row else part), rd
     if stage == "fix":
         if row:
-            if args.action == "retry" and rd.get("priorFix") and rd["dependencies"]:
-                rd.setdefault("dependencyProof", dependency_proof(flow.model, rd))
             return row["version"], rd
         batch = fix_batch(flow, task, rd, args)
         return digest(batch), rd
@@ -1182,27 +1513,30 @@ def advance(flow, task, row, rd):
         findings(task, rd, record)
         if rd.get("batch") and not assessment(report):
             task["batches"][-1].update(status="failed", verification=record["request"],
-                                      verifiedAt=record["recordedAt"])
+                                      verificationReceivedAt=record["recordedAt"])
         if stage == "test" and assessment(report) and not row.get("held"):
             finalized = previous_steps(flow, task, rd, "delivery")
             rd["delivery"] = {"sha256": finalized, "candidate": rd["candidate"]["candidate"],
                               "at": record["recordedAt"], "test": record["request"]}
             if report.get("retested"):
+                verified = retest_times(task, record)
+                receipt = dict(verification=record["request"], verificationReceivedAt=record["recordedAt"])
+                for key, at in verified.items():
+                    bug = life["get"](task["bugs"], key)
+                    bug.update(status="closed", verifiedAt=at, **receipt)
                 for batch in task["batches"]:
                     require(row["executor"] != batch["executor"], "不能自行复测")
-                    if batch["status"] == "recheck" and set(batch["bugs"]) <= set(report["retested"]):
-                        batch.update(status="verified", verifiedAt=record["recordedAt"], verification=record["request"])
-                for key in report["retested"]:
-                    life["get"](task["bugs"], key).update(status="closed", verifiedAt=record["recordedAt"],
-                                                          verification=record["request"])
+                    if batch["status"] == "recheck" and set(batch["bugs"]) <= verified.keys():
+                        require(all(timestamp(verified[k]) >= timestamp(batch["fixedAt"]) for k in batch["bugs"]),
+                                "复测时间早于修复")
+                        at = max((verified[k] for k in batch["bugs"]), key=timestamp)
+                        batch.update(status="verified", verifiedAt=at, **receipt)
 
 
-def host_items(flow, thread):
-    reason = "发起人收讫的终态或两处原件不一致，请查原单，暂不补传"
+def host_items(flow, thread, *, reason="发起人收讫的终态或两处原件不一致，请查原单，暂不补传"):
     with flow.host["session"](flow.project) as call:
         latest = flow.host["_latest_turn"](call, thread, reason)
-        # The owner may still be working while waiting for delivery. Only
-        # final answers on confirmed terminal turns can attest receipt.
+        # Only final answers on confirmed terminal turns can attest delivery or receipt.
         answers = flow.host["_final_answers"](call, thread, latest, reason, allow_active=True)
     for turn, (_, item) in answers.items():
         if item:
@@ -1242,9 +1576,10 @@ def failure_proof(flow, row, *, restricted=False, since=None):
 
 
 def child(flow, row, thread, *, history, check="require_child"):
-    started = next(h["at"] for h in reversed(row["history"]) if h["action"] in ("open", "retry", "proxy"))
+    started = life["request_issued_at"](row)
+    options = {"settling": True} if check == "require_child" else {}
     return flow.host[check](flow.project, thread, parent=row["dispatcher"], role=row["role"], request=row["id"],
-                            version=row["version"], since=started, history=history or "ownerParent" in row)
+                            version=row["version"], since=started, history=history or "ownerParent" in row, **options)
 
 
 def terminal(flow, row, rd, task, thread=None):
@@ -1353,13 +1688,13 @@ def author_record(model, task, row):
     if stage not in ("cases", "pre", "post", "fix"):
         return None
     rd = request_round(task, row)
+    if stage == "fix" and "previous" in row:
+        rd = report_round(task, row, rd)
     reviews = rd["reviews"]
     # Historical review ownership must follow the draft at that time.
     index = next((i for i, r in enumerate(reviews) if r["request"] == row["id"]), len(reviews))
     previous = reviews[:index]
     if stage == "fix":
-        if row.get("previous") and rd.get("priorFix", {}).get("request") == row["previous"]:
-            return author_record(model, task, task["dispatches"][row["previous"]])
         source = previous[-1]
         return source if source["stage"] == "test" else None
     if stage == "pre" and rd.get("priorFix"):
@@ -1441,6 +1776,8 @@ def repair_start(flow, task, rd, args, row, *, issuing):
     require(not any(r["id"] != row["id"] and r["stage"] == "fix"
                     and r["state"] in ("pending", "running", "delivering")
                     for r in task["dispatches"].values()), "有在途修复，请回查原单及已写范围")
+    if "replaces" in row:
+        verify_attempts(flow, task, row)
     if "previous" in row:
         prior = task["dispatches"][row["previous"]]
         batch = continued_batch(flow, task, rd, prior, row["progressSource"], loaded=None if issuing else row)
@@ -1450,16 +1787,16 @@ def repair_start(flow, task, rd, args, row, *, issuing):
         # The new writer may already have changed files by the time its start is reported.
         batch = row["batch"]
         require(batch["index"] == len(task.get("batches", [])) + 1
-                and batch["index"] <= check_budget(flow, task)
                 and not any(b["status"] == "fixing" for b in task.get("batches", []))
                 and all(life["get"](task["bugs"], k)["status"] == "open" for k in batch["bugs"]),
-                "修复批次冲突或余额不足")
+                "修复批次或缺陷状态冲突")
     require(digest(batch) == row["version"] and row.get("batch", batch) == batch,
             "修复登记范围与实现不一致，请查原批次")
     if settle_only:
         # Keep both decisions, the charged scope and the original implementation
-        # pinned. Only the superseded prerequisite is not required to be live.
-        flow.authorized(task, rd["round"])
+        # pinned. A superseded input cannot erase an already loaded writer.
+        for key in ("cases", "start"):
+            flow.approve(task, rd, key, recheck=True)
         original = report_round(task, row, rd)
         require(batch["candidate"] == candidate_key(task, original), "请核对原修复批次与候选版本")
         verify_candidate_receipt(flow, task, original)
@@ -1514,6 +1851,8 @@ def dispatch(flow, task, args):
                        or (row["state"] in ("running", "delivering") and action in ("receipt", "ack"))
                        or (row["state"] == "delivering" and (action == "inspect"
                                                              or (stage == "develop" and action == "unknown"))))
+    if closing and stage in ("develop", "fix") and action in ("created", "receipt"):
+        flow.receiving = row, args
     stale = closing and stale_result(flow, task, row, main)
     old_terminal = bool(row and row["state"] == "failed" and action not in ("retry", "open", "proxy-open")
                         and not (action == "stopped" and stage in ("develop", "fix") and args.progress))
@@ -1580,8 +1919,13 @@ def dispatch(flow, task, args):
                         "分端原开发单已写范围或进展原件已变化")
         if stage == "fix":
             require(not args.bug or sorted(args.bug) == old["batch"]["bugs"], "接手不得变更原批次缺陷")
+            if not old.get("executor") and ("previous" in old or "replaces" in old):
+                recovery_record(flow, old, progress)
+                extra["recovery"] = digest(progress)
             if "next" in old:
-                require(records[old["next"]]["progressSource"] == progress, "接手进展原件已变化")
+                successor = records[old["next"]]
+                require(successor.get("recoverySource", successor["progressSource"]) == progress,
+                        "接手进展原件已变化")
             extra.update(batch=old["batch"], priorFix=(rd or request_round(task, row)).get("priorFix"))
     elif not row:
         raise ValueError("找不到原委派，请先核对请求号")
@@ -1638,7 +1982,7 @@ def dispatch(flow, task, args):
                                            "main": main, **row["terminal"]})
         if stage == "fix" and args.progress:
             require(interrupted_fix(task) is updated, "请核对当前中断的修复批次")
-            updated["written"] = fix_progress(flow.project, task, updated, life["source"](flow.project, args.progress))
+            updated["written"] = fix_progress(flow, task, updated, life["source"](flow.project, args.progress))
         if stage == "develop" and (row["state"] != "failed" or args.progress):
             written = development_progress(flow.project, updated, rd, args.progress)
             if written:
@@ -1647,6 +1991,10 @@ def dispatch(flow, task, args):
                 updated["written"] = written
     if action == "retry" and out["effect"] == "create":
         updated["progressSource"] = progress
+        if "recovery" in updated:
+            updated["recoverySource"] = progress
+            if "previous" in updated:
+                updated["progressSource"] = old["progressSource"]
         if old["state"] == "failed":
             updated["priorAnswerHashes"] = prior_answers
         if old["owner"] != old["main"]:
@@ -1666,6 +2014,11 @@ def dispatch(flow, task, args):
         require(not any(r is not updated and r["stage"] == "ui" and r["state"] in ("pending", "running", "delivering")
                         for r in life["related_dispatches"](flow.model, item)),
                 "同一目标已有设计在途，请先结清原单")
+    if out["effect"] == "create" and stage == "develop":
+        # An existing writer can still settle an older decision. Every new
+        # instruction, including a peer or a retry, needs today's edition.
+        require(not rd.get("delivery"), "本轮已交付，请另开新轮")
+        life["solutions"]()["check_current"](life["owner"](flow.model, task), rd)
     if out["effect"] == "create" and stage == "fix":
         repair_start(flow, task, rd, args, updated, issuing=True)
     if action == "created" and stage == "fix" and row["state"] == "pending":
@@ -1675,7 +2028,8 @@ def dispatch(flow, task, args):
             task["batches"][-1].update(resumedBy=updated["id"], executor=updated["executor"])
         else:
             task.setdefault("batches", []).append({**batch, "request": updated["id"], "status": "fixing",
-                                                  "startedAt": now(), "executor": updated["executor"]})
+                                                  "startedAt": started_at(updated).isoformat(),
+                                                  "executor": updated["executor"]})
             for key in batch["bugs"]:
                 life["get"](task["bugs"], key)["status"] = "fixing"
     if action == "receipt" and out["effect"] == "relay":

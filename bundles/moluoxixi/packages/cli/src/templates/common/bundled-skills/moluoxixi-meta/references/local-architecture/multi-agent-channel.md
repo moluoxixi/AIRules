@@ -62,7 +62,7 @@ Precedence for the worker guard is: CLI flag > environment variable > `.moluoxix
 - **Task layer**: channel workers do not own task state. The supervising main session passes the active task path through the worker inbox; the worker resolves task artifacts from disk.
 - **Spec layer**: workers read `.moluoxixi/spec/` the same way the main session does. Channel runtime does not bypass spec context loading.
 - **Platform integration layer**: channel runtime is platform-neutral. It does not depend on `.claude/`, `.codex/`, or any other platform directory. The adapters that normalize provider output (Claude `stream-json`, Codex `app-server`) live inside the Moluoxixi CLI binary, not in the project.
-- **Platform sub-agent files vs. channel workers**: editing `.claude/agents/moluoxixi-implement.md` (and its peers in other platform `.X/agents/` directories) does NOT change channel-runtime worker behavior — channel workers load `.moluoxixi/agents/<name>.md`. The platform-specific agent files are for direct sub-agent dispatch from the main AI session, not for channel-spawned workers. See `platform-files/agents.md` for the per-platform agent surface, and the `moluoxixi-meta/SKILL.md` rule that codifies this split.
+- **Platform sub-agent files vs. channel workers**: editing `.claude/agents/moluoxixi-implement.md` (and its peers in other platform `.X/agents/` directories) does NOT change channel-runtime worker behavior — channel workers load `.moluoxixi/agents/<name>.md`. The platform-specific agent files are for direct sub-agent dispatch from the main AI session, not for channel-spawned workers. See `platform-files/agent-files.md` for the per-platform agent surface, and the `moluoxixi-meta/SKILL.md` rule that codifies this split.
 
 ## Runtime Usage
 

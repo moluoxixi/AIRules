@@ -10,6 +10,7 @@ import path from 'node:path'
 import { isPathInside } from './canonical-path.js'
 import { composeFiles, compositionBase, compositionDiff, stageComposition, validateLocalOwnership } from './project-composition.js'
 import { declaredAssets, projectParents as parents, projectHost, projectSources, projectTargets, stageHost, stagePackages } from './project-hosts.js'
+import { normalizeStandalone } from './project-legacy.js'
 import { planMcp, projectServers, readConfig, verifyMcp } from './project-mcp.js'
 import { checkScriptOutputs, runRequiredScripts, runtimePath } from './project-scripts.js'
 import { requireRoleName } from './role-assets.js'
@@ -19,7 +20,11 @@ import { ensureVendorRepo } from './vendor-sync.js'
 
 type Action = 'install' | 'verify' | 'uninstall'
 type Files = Record<string, string>
+const legacyEntries = Symbol('legacyEntries')
 interface Receipt {
+  [legacyEntries]?: string[]
+  distribution?: string
+  retiredAgents?: Record<string, Record<string, number>>
   format: 1
   role: string
   version: string
@@ -124,11 +129,25 @@ function targets(role: string, hosts: string[], assets: ProjectAssets) {
 }
 
 function entries(state?: Receipt) {
-  return state ? targets(state.role, state.hosts, state.assets) : []
+  return state ? [...targets(state.role, state.hosts, state.assets), ...(state[legacyEntries] ?? [])] : []
 }
 
 function subset(files: Files, entry: string) {
   return Object.fromEntries(Object.entries(files).filter(([file]) => file === entry || file.startsWith(`${entry}/`)))
+}
+
+function withOptionalSkills(manifest: ProjectManifest, optional: string[]): ProjectManifest {
+  if (!optional.length)
+    return manifest
+  return {
+    ...manifest,
+    requiredSkillFiles: { ...manifest.requiredSkillFiles, ...Object.fromEntries(optional.map(skill => [skill, ['SKILL.md']])) },
+  }
+}
+
+function installedOptions(manifest: ProjectManifest, state?: Receipt) {
+  const optional = manifest.scope?.optionalSkills ?? []
+  return optional.some(name => state?.assets.skills.includes(name)) ? optional : []
 }
 
 function validateAssets(state: Receipt, manifest: ProjectManifest, action: Action) {
@@ -176,6 +195,28 @@ function validateAssets(state: Receipt, manifest: ProjectManifest, action: Actio
       }
     }
   }
+}
+
+function agentPaths(hosts: string[], assets: ProjectAssets) {
+  return hosts.flatMap(id => assets.agents.map(name => projectHost(id).agent(name)))
+}
+
+// A retired digest identifies earlier host events. It never grants ownership
+// of files, and is discarded when that host or agent is removed.
+function agentHistory(previous: Receipt | undefined, paths: string[], files: Files) {
+  if (!previous)
+    return {}
+  const retiredAgents: NonNullable<Receipt['retiredAgents']> = {}
+  const until = Date.now()
+  for (const name of paths) {
+    const prior = previous.files[name]
+    const entries = { ...previous.retiredAgents?.[name] }
+    if (prior && files[name] && prior !== files[name])
+      entries[prior] = until
+    if (Object.keys(entries).length)
+      retiredAgents[name] = entries
+  }
+  return Object.keys(retiredAgents).length ? { retiredAgents } : {}
 }
 
 function inspect(root: string, role: string, manifest?: ProjectManifest, action: Action = 'install'): Receipt | undefined {
@@ -231,10 +272,28 @@ function inspect(root: string, role: string, manifest?: ProjectManifest, action:
     || Object.keys(state.configs).some(id => !state.hosts.includes(id))) {
     throw new Error(`Invalid project targets in receipt: ${receipt}`)
   }
+  if (state.distribution !== undefined && (typeof state.distribution !== 'string' || !/^[a-f0-9]{64}$/u.test(state.distribution)))
+    throw new Error(`Invalid distribution identity: ${receipt}`)
+  if (state.assets.resources === undefined)
+    state[legacyEntries] = normalizeStandalone(state, manifest)
   const owned = entries(state)
+  if (state.retiredAgents !== undefined) {
+    const agents = new Set(agentPaths(state.hosts, state.assets))
+    if (!state.retiredAgents || typeof state.retiredAgents !== 'object' || Array.isArray(state.retiredAgents)
+      || Object.entries(state.retiredAgents).some(([key, records]) =>
+        !agents.has(key) || !records || typeof records !== 'object' || Array.isArray(records)
+        || Object.entries(records).some(([digest, until]) =>
+          !/^[a-f0-9]{64}$/u.test(digest) || !Number.isSafeInteger(until) || until <= 0 || until > Date.now()))) {
+      throw new Error(`Invalid agent history: ${receipt}`)
+    }
+  }
+  // A peer contributes ownership claims. Only intersecting files and MCP
+  // servers are checked on disk, under the lock, before we rely on them.
+  if (!manifest && action === 'install')
+    return state
   checkParents(root, [...owned, ...Object.keys(state.configs).map(id => projectHost(id).mcp.path)])
   if (manifest)
-    validateAssets(state, manifest, action)
+    validateAssets(state, withOptionalSkills(manifest, installedOptions(manifest, state)), action)
   checkFiles(state.files, inventory(root, owned))
   validateLocalOwnership(role, state.assets, state.hosts, state.files)
   for (const [id, config] of Object.entries(state.configs))
@@ -255,6 +314,27 @@ function otherReceipts(root: string, role: string): Receipt[] {
       others.push(receipt)
   }
   return others
+}
+
+function verifyShared(root: string, peers: Receipt[], touched: Set<string>) {
+  for (const peer of peers) {
+    const declared = new Set(entries(peer))
+    const shared: string[] = []
+    for (const entry of touched) {
+      const recorded = Object.keys(peer.files).some(file => file === entry || file.startsWith(`${entry}/`))
+      if (declared.has(entry) !== recorded)
+        throw new Error(`Inconsistent ownership in ${receiptPath(peer.role)}, preserved: ${entry}`)
+      if (recorded)
+        shared.push(entry)
+    }
+    if (!shared.length)
+      continue
+    checkParents(root, shared)
+    const actual = inventory(root, shared)
+    for (const entry of shared)
+      checkFiles(subset(peer.files, entry), subset(actual, entry))
+    validateLocalOwnership(peer.role, peer.assets, peer.hosts, peer.files)
+  }
 }
 
 function checkDestinations(root: string, paths: string[], known: Receipt[], staged?: Files) {
@@ -286,7 +366,7 @@ function prune(root: string, created: string[], undo?: (() => void)[]) {
 
 // Stage on the destination filesystem. Serialise the short commit window across
 // bundles, and keep backups if a second writer prevents safe rollback.
-function commit(root: string, role: string, manifest: ProjectManifest, previous: Receipt | undefined, hosts: string[], plan?: VendorStagingPlan, installed = manifest, refresh?: Composition) {
+function commit(root: string, role: string, manifest: ProjectManifest, previous: Receipt | undefined, hosts: string[], plan?: VendorStagingPlan, installed = manifest, refresh?: Composition, distribution = plan ? undefined : previous?.distribution) {
   const work = path.join(root, lockName)
   const next = path.join(work, 'next')
   const backup = path.join(work, 'previous')
@@ -321,6 +401,12 @@ function commit(root: string, role: string, manifest: ProjectManifest, previous:
         continue
       checkParents(root, [host.mcp.path])
       const others = peers.flatMap(p => p.configs[id] ? [p.configs[id]] : [])
+      for (const peer of others) {
+        const shared = Object.entries(peer.servers).filter(([name]) =>
+          Object.hasOwn(servers, name) || Object.hasOwn(prior?.servers ?? {}, name))
+        if (shared.length)
+          verifyMcp(root, host, { ...peer, servers: Object.fromEntries(shared) })
+      }
       const { state, edit } = planMcp(root, host, servers, prior, others)
       if (state)
         configs[id] = state
@@ -357,6 +443,7 @@ function commit(root: string, role: string, manifest: ProjectManifest, previous:
     const files = refresh
       ? Object.assign({}, ...staged.map(entry => refreshed.has(entry) ? inventory(next, [entry]) : subset(previous!.files, entry))) as Files
       : inventory(sources ? next : root, staged)
+    verifyShared(root, peers, new Set([...old, ...staged]))
     checkDestinations(root, staged.filter(entry => !old.includes(entry) || shared.has(entry)), peers, files)
     const needed = directories([receipt, ...staged, ...Object.keys(configs).map(id => projectHost(id).mcp.path)])
     for (const name of needed) {
@@ -371,6 +458,8 @@ function commit(root: string, role: string, manifest: ProjectManifest, previous:
         format: 1,
         role,
         version: plan ? manifest.project.version : previous!.version,
+        ...(distribution ? { distribution } : {}),
+        ...agentHistory(previous, agentPaths(hosts, assets), files),
         hosts,
         assets,
         configs,
@@ -479,6 +568,8 @@ interface ProjectOptions {
   // Never infer permission to remove retired assets from a receipt alone.
   previous?: Pick<ProjectManifest, 'project' | 'requiredSkillFiles'>
   explicitHosts?: boolean
+  distribution?: string
+  extensions?: boolean
 }
 
 interface ProjectPaths { role: string, userHome: string, moluoHome: string }
@@ -517,14 +608,14 @@ export function runPreparedProject(
   targetsForHost: string[],
   directory: string | undefined,
   all: boolean,
-  withPlan: (apply: (plan: VendorStagingPlan) => void) => void,
+  withPlan: (apply: (plan: VendorStagingPlan) => void, optional: string[]) => void,
   options: ProjectOptions = {},
 ): string {
   const { role, userHome, moluoHome } = paths
   requireRoleName(role)
   if (!manifest.project)
     throw new Error(`${role} does not support --project or project uninstall`)
-  const selected = { ...manifest, project: manifest.project }
+  const selected: ProjectManifest = { ...manifest, project: manifest.project }
   const root = projectRoot(directory, role, userHome, moluoHome)
   if (exists(path.join(root, lockName)))
     throw new Error(`Project installation in progress or interrupted. Check ${path.join(root, lockName)}`)
@@ -532,6 +623,13 @@ export function runPreparedProject(
     ? { ...selected, project: options.previous.project, requiredSkillFiles: options.previous.requiredSkillFiles }
     : selected
   const previous = inspect(root, role, installed, installed === selected ? action : 'verify')
+  const active = installedOptions(selected, previous)
+  const optional = options.extensions ? selected.scope?.optionalSkills ?? [] : active
+  const effective = withOptionalSkills(selected, optional)
+  if (action === 'verify' && options.extensions && !active.length)
+    throw new Error('Optional skills not installed. Run install --extensions.')
+  if (action === 'verify' && previous?.distribution && options.distribution && previous.distribution !== options.distribution)
+    throw new Error(`Installed ${role} differs from this distribution. Run install to update or restore the previous package.`)
   if (action !== 'install' && !all && targetsForHost.some(id => !previous!.hosts.includes(id)))
     throw new Error(`Missing project installation for ${targetsForHost.join(', ')}: ${role}`)
   if (action === 'install') {
@@ -544,14 +642,17 @@ export function runPreparedProject(
     if (allowed && hosts.some(id => !allowed.includes(id)))
       throw new Error(`Unsupported host for ${role}: ${hosts.join(', ')}`)
     const existing = [...otherReceipts(root, role), ...(previous ? [previous] : [])]
-    checkDestinations(root, targets(role, hosts, declaredAssets(selected)), existing)
-    withPlan(plan => commit(root, role, selected, previous, hosts, plan, installed))
+    checkDestinations(root, targets(role, hosts, declaredAssets(effective)), existing)
+    withPlan(plan => commit(root, role, effective, previous, hosts, plan, installed, undefined, options.distribution), optional)
   }
   else if (action === 'uninstall') {
-    commit(root, role, selected, previous, all ? [] : previous!.hosts.filter(id => !targetsForHost.includes(id)))
+    const remaining = all ? [] : previous!.hosts.filter(id => !targetsForHost.includes(id))
+    if (previous?.[legacyEntries] && remaining.length)
+      throw new Error('Run install to migrate the legacy distribution before removing one host.')
+    commit(root, role, effective, previous, remaining)
   }
   else if (selected.project.orchestration) {
-    const composed = composeFiles(root, compositionBase(root, role, selected), previous!.hosts)
+    const composed = composeFiles(root, compositionBase(root, role, effective), previous!.hosts)
     checkComposition(compositionDiff(root, composed, previous!))
   }
   return root

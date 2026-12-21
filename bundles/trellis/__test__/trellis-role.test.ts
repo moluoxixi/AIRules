@@ -29,8 +29,8 @@ describe('native Trellis role', () => {
   it('installs the official CLI and projects the AIRules-owned initialization entry', async () => {
     const roleContract = parseDocument(fs.readFileSync(manifestPath, 'utf8')).toJS({ maxAliasCount: 0 }) as Record<string, unknown>
     const installation = roleContract.installation as Record<string, unknown>
-    expect(roleContract.extends_roles).toEqual(['development'])
-    expect(roleContract.provides).toEqual({ capabilities: [] })
+    expect(roleContract.extends_roles).toEqual([])
+    expect(roleContract.provides).toEqual({ capabilities: ['common', 'coding', 'productivity', 'frontend'] })
     expect(installation.hosts).toBe('all')
     expect(installation.role_vendor).toEqual({
       name: 'trellis',
@@ -105,7 +105,7 @@ describe('native Trellis role', () => {
   })
 
   it('ships the native initialization entry and declares shared coding MCP servers', () => {
-    expect(fs.readdirSync(roleRoot).sort()).toEqual(['.gitattributes', '__test__', 'mcp', 'role.yaml', 'skills'])
+    expect(fs.readdirSync(roleRoot).sort()).toEqual(['.gitattributes', 'README.md', '__test__', 'mcp', 'role.yaml', 'skills'])
     expect(fs.readdirSync(path.join(roleRoot, 'skills')).sort()).toEqual(['init-project'])
     expect(fs.statSync(path.join(roleRoot, 'skills', 'init-project', 'scripts', 'inject-readme.mjs')).isFile()).toBe(true)
     expect(fs.statSync(path.join(roleRoot, 'skills', 'init-project', 'scripts', 'install-extension.mjs')).isFile()).toBe(true)
@@ -113,8 +113,9 @@ describe('native Trellis role', () => {
     expect(fs.statSync(path.join(roleRoot, 'skills', 'init-project', 'scripts', 'run-role-cli.mjs')).isFile()).toBe(true)
     expect(fs.statSync(path.join(roleRoot, 'skills', 'init-project', 'scripts', 'core', 'extension-transaction.mjs')).isFile()).toBe(true)
     expect(fs.statSync(path.join(roleRoot, 'skills', 'init-project', 'assets', 'readme-usage.md')).isFile()).toBe(true)
-    expect(fs.statSync(path.join(roleRoot, 'skills', 'init-project', 'assets', 'project-extension', 'AGENTS.md')).isFile()).toBe(true)
-    expect(fs.statSync(path.join(roleRoot, 'skills', 'init-project', 'assets', 'project-extension', 'skill', 'SKILL.md')).isFile()).toBe(true)
+    expect(fs.statSync(path.join(roleRoot, 'skills', 'init-project', 'assets', 'project-extension', 'AGENTS.md.tmpl')).isFile()).toBe(true)
+    expect(fs.existsSync(path.join(roleRoot, 'skills', 'init-project', 'assets', 'project-extension', 'AGENTS.md'))).toBe(false)
+    expect(fs.statSync(path.join(roleRoot, 'skills', 'init-project', 'assets', 'project-extension', 'skill', 'SKILL.md.tmpl')).isFile()).toBe(true)
 
     const skill = fs.readFileSync(path.join(roleRoot, 'skills', 'init-project', 'SKILL.md'), 'utf8')
     expect(skill).toContain('.airules/trellis/runtime/')
@@ -153,10 +154,10 @@ describe('native Trellis role', () => {
     expect(document.toJS({ maxAliasCount: 0 })).toMatchObject({
       schema_version: 2,
       role_id: 'trellis',
-      role_version: '0.6.0',
+      role_version: '0.6.1',
       status: 'stable',
       canonical_root: 'bundles/trellis',
-      provides: { capabilities: [] },
+      provides: { capabilities: ['common', 'coding', 'productivity', 'frontend'] },
       installation: {
         assets: {
           skills: 'skills',
@@ -244,7 +245,7 @@ describe('native Trellis role', () => {
     expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'SKILL.md'))).toBe(true)
     expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'agents', 'openai.yaml'))).toBe(true)
     expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'assets', 'readme-usage.md'))).toBe(true)
-    expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'assets', 'project-extension', 'AGENTS.md'))).toBe(true)
+    expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'assets', 'project-extension', 'AGENTS.md.tmpl'))).toBe(true)
     expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'scripts', 'inject-readme.mjs'))).toBe(true)
     expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'scripts', 'install-extension.mjs'))).toBe(true)
     expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'scripts', 'localize-bootstrap.mjs'))).toBe(true)
@@ -252,4 +253,14 @@ describe('native Trellis role', () => {
     expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'scripts', 'core', 'extension-transaction.mjs'))).toBe(true)
     expect(fs.existsSync(path.join(inventory.project, '.airules/trellis.json'))).toBe(true)
   })
+})
+
+it('documents the trellis workflow and its project boundaries', () => {
+  const guide = fs.readFileSync(path.join(roleRoot, '../../README.md'), 'utf8')
+  expect(guide).toContain('请使用 init-project 初始化当前项目的 Trellis 工作流')
+  expect(guide).toContain('规划（Plan）→ 执行（Execute）→ 完成（Finish）')
+  expect(guide).toContain('`trellis-implement -> trellis-check`')
+  const english = fs.readFileSync(path.join(roleRoot, '../../README-en.md'), 'utf8')
+  expect(english).toContain('Plan → Execute → Finish')
+  expect(english).toContain('`trellis-implement -> trellis-check`')
 })

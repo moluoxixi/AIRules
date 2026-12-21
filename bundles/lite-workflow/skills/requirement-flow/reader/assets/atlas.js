@@ -117,7 +117,10 @@
   const tip = (label, why) =>
     `<span class="tooltip" tabindex="0" aria-label="${esc(`${label}。${why}`)}"><button type="button" disabled>${icon('lock', 14)}${esc(label)}</button><span role="tooltip">${esc(why)}</span></span>`
   const byId = rows => new Map(rows.map(r => [r.id, r]))
-  let data, files, sources, features, demands, tasks, flows, snapshot, searchItems
+  const hiddenReference = '〔引用超出所选范围或已失效〕'
+  const readableText = text => text && !text.includes(hiddenReference)
+  const shown = (value, gap = '') => value === hiddenReference ? gap : value?.replaceAll(hiddenReference, '（资料待核对）')
+  let data, files, sources, features, demands, tasks, citations, flows, snapshot, searchItems
   let parts = []
   let params
   let current = ''
@@ -136,7 +139,24 @@
   const forFeature = id =>
     data.requirements.filter(r => r.features.includes(id) || r.clauses.some(c => c.feature === id))
   const forTask = (t, id) => t.features.includes(id) || t.rounds.some(r => r.features?.some(f => f.id === id))
-  const checked = r => !r.conflict && r.state === 'pass' && r.logic === 'pass'
+  // A citation can open the selected record, but cannot assign it to a
+  // requirement. An unverified mention never supplies a link or progress.
+  const clauseRefs = (r, c) => data.taskReferences[r.id][c.id]
+  const refsFor = (r, feature) => r.clauses.filter(c => !feature || c.feature === feature).map(c => clauseRefs(r, c))
+  function taskScope(refs) {
+    const ids = [...new Set(refs.flatMap(ref => ref.ids))]
+    return {
+      available: idsOf(tasks, ids),
+      missing: ids.filter(id => !tasks.has(id)),
+      pending: [...new Set(refs.flatMap(ref => ref.pending))],
+    }
+  }
+  const scopeFor = (req, feature) => taskScope(data.requirements
+    .filter(r => !req || r.id === req)
+    .flatMap(r => refsFor(r, feature)))
+  const citationNote = '条款引用 · 任务归属待核对'
+  const disputed = r => Boolean(r.conflict) || r.clauses.some(c => c.conflict)
+  const checked = r => !disputed(r) && r.state === 'pass' && r.logic === 'pass'
   const inProgress = r => data.requirementProgress[r.id] === '进行中'
   const front = (title) => {
     document.title = `${title} · ${data.title}`
@@ -207,7 +227,10 @@
       + refView(row.proof, '补录证明') + refView(row.proofReceipt, '执行回执')
   }
   const sourceRefs = row => [row.source, row.proof, row.proofReceipt]
-  const disputeView = r => r.conflict ? `<p class="issue">业务规则待确认 · ${esc(r.conflict)}。核对原件、补正需求并独立复审前暂停执行。</p>` : ''
+  const disputeView = (r, context = '') => disputed(r)
+    ? `<p class="issue">${esc(context)}业务规则待确认 · ${esc(shown(r.conflict, '请核对所选资料') || '验收条款存在争议')}。${context ? '整项需求' : ''}暂停执行。请先核对原件、补正需求并独立复审。</p>`
+    : ''
+  const requirementHold = r => disputeView(r, `需求 ${r.id} 的`)
   const historyRow = (r, x) =>
     item(
       `record/${r.id}/${x.id}`,
@@ -218,6 +241,9 @@
     )
   const clauseRow = (r, c) =>
     item(`clause/${r.id}/${c.id}`, c.title, c.targets.join(' · '), badge(c.status), 'target')
+  const clauseParents = rows => [...new Set(rows.map(([r]) => r))]
+  const relatedClauses = (rows, parents = clauseParents(rows)) =>
+    parents.map(requirementHold).join('') + group(rows.map(([r, c]) => clauseRow(r, c)))
   const failedClauses = () =>
     data.requirements
       .flatMap(r => r.clauses.map(c => ({ r, c })))
@@ -240,8 +266,6 @@
       'failures',
     )
   }
-  const hiddenReference = '〔引用超出所选范围或已失效〕'
-  const readableText = text => text && !text.includes(hiddenReference)
   // A role listed by the project need not participate in the selected flow.
   function assignments(flow) {
     const roles = new Map()
@@ -277,10 +301,10 @@
   function nextActions(compact) {
     const decisions = []
     const reviews = []
+    const revisions = []
     const optional = []
     function classify(r, route) {
-      const disputed = r.conflict || r.clauses.some(c => c.conflict)
-      if (disputed) {
+      if (disputed(r)) {
         decisions.push([route, `${r.id} · 确认业务规则`, r.title])
       }
       else if (!r.legacy && !checked(r)) {
@@ -291,14 +315,21 @@
         if (!design)
           return
         const title = `${r.id} · 技术方案第 ${design.revision} 版`
-        if (design.source?.note)
-          optional.push([route, title, design.source.note])
-        else if (design.status === '待本人选择')
+        if (design.source?.note) {
+          const group = design.status === '需修订' ? revisions : optional
+          group.push([route, title, design.source.note])
+        }
+        else if (design.status === '待本人选择') {
           decisions.push([route, title, '确认是否采用，此决定不开工'])
-        else if (design.status === '待独立评审')
+        }
+        else if (design.status === '待独立评审') {
           reviews.push([route, title, '由另一架构师会话独立评审'])
-        else if (design.status === '需修订')
-          optional.push([route, title, '核对评审问题，修订后重新送审'])
+        }
+        else if (design.status === '需修订') {
+          revisions.push([route, title, design.blockers?.length
+            ? `采用前须解决 · ${design.blockers.join('、')}`
+            : '核对评审问题，修订后重新送审'])
+        }
       }
     }
     for (const r of data.requirements)
@@ -308,15 +339,21 @@
       const next = t.stages.next || ''
       if (t.goal)
         classify(t.goal, route)
+      const plan = t.rounds.at(-1)
+      if (t.status === 'blocked' && plan?.planBlocked) {
+        revisions.push([route, `${t.id} · 实施方案`, plan.blockers?.length
+          ? `开工前须解决 · ${plan.blockers.join('、')}`
+          : '开工前须核对实施方案原件'])
+      }
       if (t.status === 'delivered' && !t.release)
         optional.push([route, `${t.id} · 继续迭代或选择归档范围`, t.title])
-      else if (next.startsWith('等待本人确认 ') || next === '修复额度已用尽，保留现场并请本人决定')
+      else if (next.startsWith('等待本人确认 '))
         decisions.push([route, `${t.id} · ${next}`, t.title])
     }
-    const rows = [['待本人决定', decisions], ['待独立审核', reviews], ['可选下一步', optional]]
+    const rows = [['待本人决定', decisions], ['待独立审核', reviews], ['待修订', revisions], ['可选下一步', optional]]
     if (!compact && rows.every(([, items]) => !items.length))
       return ''
-    const ongoing = compact ? ongoingRequirements([decisions[0]?.[0], reviews[0]?.[0]]) : ''
+    const ongoing = compact ? ongoingRequirements([decisions[0]?.[0], reviews[0]?.[0], revisions[0]?.[0]]) : ''
     return `<div class="next-actions${compact ? ' compact' : ''}">${ongoing}${rows
       .filter(([, items], i) => items.length || (compact && !i))
       .map(([label, items]) => {
@@ -364,10 +401,16 @@
       )
       .join('')
     const alerts = failedClauses()
+    const { missing, pending } = scopeFor()
+    const warning = [
+      missing.length && `缺少 ${missing.length} 项任务原件`,
+      pending.length && `${pending.length} 项任务引用待核对`,
+    ].filter(Boolean).join(' · ')
+    const taskNote = warning || (p.total ? '已交付 / 总任务' : p.history ? `${p.history} 条历史记录` : '还未拆分任务')
     const metrics = `<div class="metrics">
       ${stat('features', 'layers', '业务功能', features.size, `${data.modules.length} 个模块`)}
       ${stat('requirements', 'doc', '需求记录', demands.size, '查看需求清单')}
-      ${stat('tasks', 'chart', '任务进度', p.total ? `${p.done}<em> / ${p.total}</em>` : '—', p.total ? '已交付 / 总任务' : p.history ? `${p.history} 条历史记录` : '还未拆分任务')}
+      ${stat('tasks', 'chart', '任务进度', p.total ? `${p.done}<em> / ${p.total}</em>` : missing.length ? '待补' : pending.length ? '待查' : '—', taskNote, warning ? 'attention' : '')}
       ${stat('progress', 'flag', '待核对', data.risks.length, alerts.length ? `含 ${alerts.length} 条实测失败` : '查看原因与依据', alerts.length ? 'failure' : data.risks.length ? 'attention' : '')}
       ${stat('sources', 'folder', '资料来源', `${sourceCount}<em> / ${data.sources.length}</em>`, '可读 / 已列出')}
     </div>`
@@ -555,17 +598,31 @@
     if (next === '补充目标和验收条件')
       return `请产品经理先${next}。`
     const r = t.goal || demands.get(requirement)
-    if (t.status === 'blocked' && !t.rounds.length && r?.draft && !r.reviews.length && !r.prototypePending && !r.conflict)
+    if (t.status === 'blocked' && !t.rounds.length && r?.draft && !r.reviews.length && !r.prototypePending && !disputed(r))
       return `暂停执行。${prepareReview}`
     return next
   }
-  function taskPanel(items, none = '此范围还没有关联任务。') {
-    return group(
-      items.map(t =>
-        item(`task/${t.id}`, t.title, taskNext(t) || t.detail, badge(stageLabels[t.status]), 'list'),
-      ),
-      none,
+  function taskGap({ missing, pending }) {
+    const lines = [
+      missing.length && `<strong>缺少任务原件 · ${esc(missing.join('、'))}</strong><br>请核对所选资料。获准后可补选项目模型 <code>.requirements/panorama/model.json</code>。`,
+      pending.length && `<strong>任务引用待核对 · ${esc(pending.join('、'))}</strong><br>请复验执行原件，再核对任务编号和归属。`,
+    ].filter(Boolean)
+    return lines.length ? `<p class="issue task-gap">${lines.join('<br>')}${link('sources', '查看资料', 'blue')}</p>` : ''
+  }
+  function citedTasks(scope, linked) {
+    const assigned = new Set(linked.map(t => t.id))
+    return scope.available.filter(t => !assigned.has(t.id))
+  }
+  function citationRow(t) {
+    return item(`task/${t.id}`, `${t.id} · ${shown(t.title, '任务名称待核对')}`, citationNote, badge(stageLabels[t.status]), 'list')
+  }
+  function taskPanel(items, scope, none = '此范围还没有关联任务。') {
+    const rows = items.map(t =>
+      item(`task/${t.id}`, t.title, taskNext(t) || t.detail, badge(stageLabels[t.status]), 'list'),
     )
+    rows.push(...citedTasks(scope, items).map(citationRow))
+    const gap = taskGap(scope)
+    return (rows.length || !gap ? group(rows, none) : '') + gap
   }
   function progressPage() {
     const p = data.progress
@@ -576,6 +633,7 @@
       `<p class="major">${percent === null ? '暂无可核对的交付进度' : `${percent}%`}</p>
       ${percent === null ? '' : `<progress value="${p.done}" max="${p.total}"></progress>`}<p>${p.total ? `共 ${p.total} 项任务，已交付 ${p.done} 项。` : '还没有可计入进度的任务。'}
       ${p.history ? `另有 ${p.history} 条旧记录，保留当时的结果。` : ''}上线与业务验收见各任务证据。</p>
+      ${taskGap(scopeFor())}
       <div class="task-counts">${Object.entries(stageLabels)
     .flatMap(([key, label]) => {
       const count = data.tasks.filter(t => t.status === key).length
@@ -604,7 +662,6 @@
   // Work only with the selected snapshot. A prior name or a flow participant
   // cannot fill a gap in the current feature's name or role.
   const featureLabel = (f, id) => readableText(f.title) ? f.title : `功能名称待核对 · ${id}`
-  const shown = (value, gap = '') => value === hiddenReference ? gap : value?.replaceAll(hiddenReference, '（资料待核对）')
   function featureFields(f) {
     return {
       ...f,
@@ -628,7 +685,7 @@
     const { demandsHere, clauses, hint } = featureChecks(f.id)
     const directlyLinked = data.tasks.filter(t => forTask(t, f.id))
       .map(t => ({ ...t, title: shown(t.title, `任务 ${t.id} 名称待核对`), detail: shown(t.detail) }))
-    const noTasks = demandsHere.some(r => r.tasks.length)
+    const noTasks = demandsHere.some(r => r.tasks.length || refsFor(r).some(ref => ref.ids.length || ref.pending.length))
       ? '已有相关需求。请打开需求查看任务，尚未核实哪些任务直接涉及此功能。'
       : '此范围还没有关联任务。'
     const flowsHere = data.flows.filter(x => x.feature === f.id).map(flow => item(
@@ -655,7 +712,7 @@
       + featureHeading(f, f.id, f.legacy ? badge(f.retired ? '已退出范围' : '历史功能') : '')
       }<div class="split"><div>
         ${flowsHere.length ? section('业务流程', group(flowsHere)) : ''}
-        ${section('逐条核对', group(clauses.map(([r, c]) => clauseRow(r, {
+        ${section('逐条核对', demandsHere.map(requirementHold).join('') + group(clauses.map(([r, c]) => clauseRow(r, {
         ...c,
         title: shown(c.title, '条款待核对'),
         targets: c.targets.map(t => shown(t, '适用范围待核对')),
@@ -675,7 +732,7 @@
           '缺少产品依据。',
         ),
       )}
-        ${section('研发任务', taskPanel(directlyLinked, noTasks))}
+        ${section('研发任务', taskPanel(directlyLinked, scopeFor('', f.id), noTasks))}
         ${history.length ? section('历史记录', group(history)) : ''}
         ${original ? section('历次记录', original) : ''}</div></div>`
     )
@@ -714,17 +771,10 @@
   function stepPage(flow, index) {
     const step = flow.steps[index]
     const f = features.get(flow.feature)
-    const related = !step.source?.file
-      ? []
-      : forFeature(f.id).flatMap(r =>
-          r.clauses
-            .filter(
-              c =>
-                c.feature === f.id
-                && (c.refs.some(x => x.file === step.source?.file) || c.source?.file === step.source?.file),
-            )
-            .map(c => clauseRow(r, c)),
-        )
+    const file = step.source?.file
+    const related = file
+      ? featureChecks(f.id).clauses.filter(([, c]) => c.refs.some(x => x.file === file) || c.source?.file === file)
+      : []
     return (
       `${crumb(`feature/${f.id}`, f.title, flow.title)
       + header(step.title, badge('代码观察'), step.detail)
@@ -734,14 +784,14 @@
         <dl>${pair('执行者', step.actor)}${pair('触发动作', step.title)}${pair('处理方法', step.method)}${pair('异常与恢复', step.exception || '缺少例外处理依据')}</dl>`,
       )}
         ${section('定位原件', refView(step.source) || empty('尚未定位实现。'))}
-        ${related.length ? section('相关验收条款', group(related)) : ''}</div>
+        ${related.length ? section('相关验收条款', relatedClauses(related)) : ''}</div>
         <div>${section(flow.title, group(flow.steps.map((s, i) => item(`step/${flow.id}/${i}`, `${i + 1} · ${s.title}`, s.actor, i === index ? badge('当前') : '', 'branch'))), link(`flow/${flow.id}`, '查看全图', 'subtle'))}</div></div>`
     )
   }
   function flowPage(flow) {
     const mode = graphTabs.some(([k]) => k === parts[2]) ? parts[2] : 'flow'
     const f = features.get(flow.feature)
-    const { clauses, choices, hint } = featureChecks(f.id)
+    const { demandsHere, clauses, choices, hint } = featureChecks(f.id)
     const links = clauses.length
       ? clauses.map(([r, c]) => link(`clause/${r.id}/${c.id}`, `${r.id} · ${c.title}`))
       : choices.map(r => link(`req/${r.id}`, `${r.id} · ${r.title}`))
@@ -755,7 +805,7 @@
         graphTabs.map(([key, title]) => [`flow/${flow.id}/${key}`, title]),
         `flow/${flow.id}/${mode}`,
       )
-      }<section class="panel board">${checks}${diagram(mode, flow, f)}</section>`
+      }<section class="panel board">${demandsHere.map(requirementHold).join('')}${checks}${diagram(mode, flow, f)}</section>`
     )
   }
   function auditSummary(r) {
@@ -765,17 +815,17 @@
   }
   function taskAudit(r) {
     const pending = Object.keys(auditNames).filter(key => r[key] !== 'pass')
-    const key = pending.length === 1 && !r.conflict ? pending[0] : null
+    const key = pending.length === 1 && !disputed(r) ? pending[0] : null
     const target = key ? `review/${r.id}/${key}` : `req/${r.id}`
     let summary = '两项需处理'
-    if (r.conflict)
+    if (disputed(r))
       summary = '规则待确认'
     else if (key)
       summary = auditNames[key] + auditStatus[r[key]]
     else if (r.state === r.logic)
       summary = `两项${auditStatus[r.state]}`
     const label = checked(r) ? '两项通过' : `暂停 · ${summary}`
-    const detail = `${r.title} · ${r.conflict ? '规则待确认 · ' : ''}${auditSummary(r)}`
+    const detail = `${r.title} · ${disputed(r) ? '规则待确认 · ' : ''}${auditSummary(r)}`
     const color = checked(r) ? 'good' : pending.some(k => r[k] === 'fail') ? 'bad' : 'warn'
     return `<small class="${color}"><a class="audit-brief" href="#${esc(target)}" title="${esc(detail)}" aria-label="${esc(`${label} · ${detail}`)}">${icon(checked(r) ? 'check' : 'lock', 12)}${esc(label)}${icon('right', 12)}</a></small>`
   }
@@ -800,7 +850,7 @@
     const match = r =>
       active === 'all'
       || (active === 'pending' && r.reviews.some(a => a.pending))
-      || (active === 'disputed' && Boolean(r.conflict))
+      || (active === 'disputed' && disputed(r))
       || (active === 'pass'
         ? checked(r)
         : ['logic', 'state'].includes(active)
@@ -820,10 +870,18 @@
         ? `<div class="req-list">${rows
           .map((r) => {
             const labels = r.clauses.map(c => c.status)
+            const scope = taskScope(refsFor(r))
+            const cited = citedTasks(scope, idsOf(tasks, r.tasks)).length
+            const count = [
+              r.tasks.length && `${r.tasks.length} 项任务${scope.missing.length ? '可查' : ''}`,
+              cited && `条款引用 ${cited} 项任务可查`,
+              scope.missing.length && `${scope.missing.length} 项任务缺少原件`,
+              scope.pending.length && `${scope.pending.length} 项任务引用待核对`,
+            ].filter(Boolean).join(' · ') || '0 项任务'
             return `<article class="panel req-row"><a href="#req/${esc(r.id)}"><small>${esc(r.id)} · ${r.legacy ? '历史需求' : r.draft ? '目标草案' : '版本'} ${esc(r.version)}</small>
           <h2>${esc(r.title)}${icon('right', 17)}</h2><p>${esc(r.detail)}</p></a>
-          <div class="req-meta">${badge(data.requirementProgress[r.id])}<small>${r.clauses.length} 条要求 · ${r.tasks.length} 项任务</small>${labels.includes('存在缺口') ? badge('存在缺口') : ''}
-          ${r.reviews.some(a => a.pending) ? badge('待收讫') : ''}${r.conflict ? badge('待确认') : ''}${!checked(r) ? badge('暂停执行') : ''}</div>
+          <div class="req-meta">${badge(data.requirementProgress[r.id])}<small>${r.clauses.length} 条要求 · ${count}</small>${labels.includes('存在缺口') ? badge('存在缺口') : ''}
+          ${r.reviews.some(a => a.pending) ? badge('待收讫') : ''}${disputed(r) ? badge('待确认') : ''}${!checked(r) ? badge('暂停执行') : ''}</div>
           <div class="audit-grid">${auditLink(r, 'state')}${auditLink(r, 'logic')}</div></article>`
           })
           .join('')}</div>`
@@ -919,16 +977,21 @@
         return `<details><summary>${heading}</summary>${source}</details>`
       const review = s.review
       const chosen = ['已归档', '已采用'].includes(s.status)
+      const blocked = s.blockers?.length
+      const warning = s.current ? '，原稿仍有阻塞项' : '，当时有阻塞项'
+      const retry = s.current ? '<p>解决后请提交新版并重新独立评审。</p>' : ''
       const options = s.options.map(o => `<article class="proof"><h3>${esc(o.id)} · ${esc(o.title)}
         ${o.id === s.choice ? badge(chosen ? '采用' : '推荐') : ''}</h3>
         <dl>${pair('收益', o.benefit)}${pair('代价', o.cost)}${pair('风险', o.risk)}
         ${pair(o.id === s.choice ? '选择理由' : '未选理由', o.reason)}</dl></article>`).join('')
       return `<details${s.current ? ' open' : ''}><summary>${heading}</summary>
-        <p>${esc(s.detail)}</p>${source}${options}
+        <p>${esc(s.detail)}</p>${source}
+        ${blocked ? `<p class="issue"><strong>${s.current ? '采用前须解决' : '历史阻塞'}</strong> ${esc(s.blockers.join('、'))}</p>${retry}` : ''}
+        ${options}
         <dl>${pair('适用基线', s.baseline.join('、'))}${pair('前提假设', s.assumptions.join('、'))}
         ${pair('何时重评', s.reconsider)}${pair('如何验证', s.verification)}</dl>
         ${review
-    ? `<h3>独立技术评审 · ${review.verdict === 'pass' ? '通过' : '退回'}</h3>
+    ? `<h3>独立技术评审 · ${review.verdict === 'pass' ? '通过' : '退回'}${review.verdict === 'pass' && blocked ? warning : ''}</h3>
           <dl>${pair('依据', review.basis)}${pair('反例', review.counterexample)}
           ${pair('核验方法', review.verification)}${pair('未决问题', review.issues.join('、'))}</dl>`
     : ''}
@@ -939,7 +1002,7 @@
 
   function reqPage(r) {
     const pending = r.reviews.some(a => a.pending)
-    const holdReason = r.conflict
+    const holdReason = disputed(r)
       ? '业务规则有冲突。请先确认口径，补正需求、独立复审并核对开工决定后再继续。'
       : '补齐状态机和前后端逻辑闭环的独立审核，复核版本和开工决定后才能继续。'
     const approvals = `<div class="audit-grid">${auditLink(r, 'state')}${auditLink(r, 'logic')}</div>
@@ -975,7 +1038,7 @@
         group(
           idsOf(features, r.features).map(f => item(`feature/${f.id}`, f.title, f.role, '', 'layers')),
           '暂未关联功能。',
-        ) + taskPanel(taskList),
+        ) + taskPanel(taskList, taskScope(refsFor(r))),
       )}</div>
        <div>${section(
         '采用依据',
@@ -1105,13 +1168,15 @@
             .join('、')}实测失败。这条要求还没有全部达成。`,
         }[c.status]
     const feature = features.get(c.feature)
-    const linked = idsOf(tasks, c.tasks)
-    const related = !linked.length && r.tasks.length
+    const refs = clauseRefs(r, c)
+    const scope = taskScope([refs])
+    const related = !refs.ids.length && !refs.pending.length && r.tasks.length
       ? item(`req/${r.id}`, `${r.id} · 查看需求的 ${r.tasks.length} 项任务`, '本条款未单独关联任务。', '', 'list')
-      : taskPanel(linked)
+      : taskPanel(scope.available.filter(t => r.tasks.includes(t.id)), scope)
     return (
       `${crumb(`req/${r.id}`, r.title, `${r.id} · ${r.version}`)
       + header(c.title, badge(c.status), c.detail || reason)
+      + requirementHold(r)
       + (c.conflict && proofs.some(isFailure) ? '<p class="issue">已发现实测失败，业务规则仍待确认。请核对原文和失败记录。</p>' : '')
       }<div class="split"><div>${section(
         '按范围核对',
@@ -1183,15 +1248,15 @@
     ],
     sort,
   )}</div>`
-    const filtered = data.tasks.filter(
-      t => (!req || t.requirements.includes(req)) && (!feature || forTask(t, feature)),
-    )
+    const assigned = t => (!req || t.requirements.includes(req)) && (!feature || forTask(t, feature))
+    const citation = t => citations.get(t.id)?.find(([r, c]) => (!req || r.id === req) && (!feature || c.feature === feature))
+    const filtered = data.tasks.filter(t => assigned(t) || citation(t))
     const isDone = t => ['archived', 'delivered'].includes(t.status)
     const match = (t, key) =>
       key === 'all'
       || (key === 'open' && !isDone(t) && t.status !== 'history')
       || (key === 'done' && isDone(t))
-      || (key === 'independent' && !t.requirements.length)
+      || (key === 'independent' && !t.requirements.length && (t.status !== 'history' || !citations.has(t.id)))
       || t.status === key
     const scopes = {
       all: '全部',
@@ -1207,6 +1272,7 @@
         : []
     })
     const rows = filtered.filter(t => match(t, stage))
+    const gap = stage === 'all' ? taskGap(scopeFor(req, feature)) : ''
     rows.sort((a, b) =>
       sort === 'title'
         ? a.title.localeCompare(b.title, 'zh')
@@ -1218,13 +1284,16 @@
         const r = demands.get(t.requirements.includes(req) ? req : t.requirements[0])
         const ref = r && currentRef(t, 'requirements', r.id)
         const fixed = ref && adopted('requirements', ref)
+        const cited = (!r || !assigned(t)) && citation(t)?.[0]
         return `<article class="workrow"><a href="#task/${esc(t.id)}"><small>${esc(t.id)}</small><b>${esc(t.title)}</b></a>
        <div>${
-  fixed
-    ? `<a href="#${esc(fixed.route)}">${esc(fixed.title)}</a><small>采用记录</small>`
-    : r
-      ? `<a href="#req/${esc(r.id)}">${esc(r.title)}</a>${taskAudit(r)}`
-      : `<span>独立任务</span><small>${esc(taskNext(t) || '旧记录，需补核')}</small>`
+  cited
+    ? `<a href="#req/${esc(cited.id)}">${esc(cited.title)}</a><small>${citationNote}</small>`
+    : fixed
+      ? `<a href="#${esc(fixed.route)}">${esc(fixed.title)}</a><small>采用记录</small>`
+      : r
+        ? `<a href="#req/${esc(r.id)}">${esc(r.title)}</a>${taskAudit(r)}`
+        : `<span>独立任务</span><small>${esc(taskNext(t) || '旧记录，需补核')}</small>`
   }</div>
        <span>${badge(stageLabels[t.status])}</span><a class="test" href="#task/${esc(t.id)}">${esc(t.stages.testing || '未核实')}${icon('right', 13)}</a>
        <time>${date(t.recordedAt)}</time></article>`
@@ -1233,20 +1302,35 @@
     return (
       header('任务中心', controls)
       + tabs(nav, withParam('stage', stage))
+      + (gap ? section('待补充的任务资料', gap) : '')
       + (rows.length
         ? `<div class="worktable ${grid ? 'cards' : ''}">
       <div class="workhead"><span>任务名称</span><span>需求与审核</span><span>任务阶段</span><span>测试记录</span><span>记录日期</span></div>${taskRows}</div>`
-        : `<div class="notice">没有符合条件的任务。${filtered.length !== data.tasks.length || stage !== 'all' ? link('tasks', '清除筛选', 'blue') : ''}</div>`)
+        : gap ? '' : `<div class="notice">没有符合条件的任务。${filtered.length !== data.tasks.length || stage !== 'all' ? link('tasks', '清除筛选', 'blue') : ''}</div>`)
     )
   }
 
-  function taskClauses(t) {
-    return idsOf(demands, t.requirements).flatMap(r =>
-      r.clauses.filter(c => c.tasks.includes(t.id)).map(c => [r, c]),
-    )
+  function taskHandoffs(t) {
+    return Object.hasOwn(data.repairProgress || {}, t.id) ? data.repairProgress[t.id] : []
   }
+
+  function taskProof(ref, label) {
+    if (!ref?.note)
+      return refView(ref, label)
+    const title = files.get(ref.file)?.title
+    return `<p class="issue">${esc([label, title, ref.note, ref.previous && `原摘要 ${ref.previous.slice(0, 10)}`].filter(Boolean).join(' · '))}</p>`
+  }
+
   function taskPage(t, context, round) {
     const s = t.stages
+    const handoffs = taskHandoffs(t).map((step) => {
+      const source = step.source
+      const hint = !source
+        ? '尚未登记进展，请核实写入范围。'
+        : source.note ? '进展原件未核实，请核对来源后重新选择。' : ''
+      return `<article class="proof"><h3>${esc(step.label)}</h3>
+        ${hint ? `<p class="issue">${esc(hint)}</p>` : ''}${taskProof(source, '修复进展原件')}</article>`
+    }).join('')
     const matches = x => round ? x.round === round.round : !context || x.context === context.revision
     const labels = { development: '开发进度', testing: '测试结果', deployment: '上线状态', acceptance: '业务验收' }
     const log = t.results
@@ -1267,7 +1351,7 @@
       ${r.release ? link(fixedRoute('requirements', r.release.id, r.release.revision), '查看本轮正式版', 'blue') : ''}
       ${(r.features || []).map(f => link(fixedRoute('features', f.id, f.revision), `本轮交付功能 · ${adopted('features', f)?.title || f.id}`, 'blue')).join('')}
       ${!context && r.context ? link(`task/${t.id}/context/${r.context}`, '查看本轮采用记录', 'blue') : ''}
-      <dl>${pair('范围', r.scope.join('、'))}${pair('技术方案', r.solution && `第 ${r.solution} 版`)}${pair('开发方案', r.plan)}${pair('验收用例', r.cases)}
+      <dl>${pair('范围', r.scope.join('、'))}${pair('技术方案', r.solution && `第 ${r.solution} 版`)}${pair('开发方案', r.plan)}${pair(r.planBlocked ? '开工前须解决' : '历史阻塞', r.blockers?.join('、'))}${pair('验收用例', r.cases)}
       ${pair('各仓版本', r.baseline.join('、'))}${pair('实现版本', r.implementation.candidate)}
       ${pair('处理方法', r.implementation.methods)}${pair('接口约定', r.implementation.interface)}
       ${pair('数据变化', r.implementation.data)}${pair('选择原因', r.implementation.choices)}</dl>
@@ -1312,6 +1396,10 @@
         + (log ? section('本次采用的补充记录', log) : !rounds ? empty('未关联交付轮次或补充记录。') : '')
       )
     }
+    const clauses = citations.get(t.id) || []
+    const parents = clauseParents(clauses)
+    const citedReqs = parents.filter(r => !t.requirements.includes(r.id))
+    const citedFeatures = idsOf(features, [...new Set(clauses.map(([, c]) => c.feature))]).filter(f => !t.features.includes(f.id))
     return (
       `${crumb('tasks', '任务中心', t.id)
       + header(t.title, badge(stageLabels[t.status]), t.detail)
@@ -1321,9 +1409,10 @@
       <dl>${Object.entries(labels)
         .map(([k, title]) => pair(title, s[k] || '未记录'))
         .join('')}
-      ${s.remaining == null ? '' : pair('自动修复', `已用 ${s.used} 轮，剩余 ${s.remaining} 轮`)}</dl>`,
+      ${s.used == null ? '' : pair('修复批次', `累计 ${s.used} 批`)}</dl>`,
       )}
-      ${taskClauses(t).length ? section('逐条核对', group(taskClauses(t).map(([r, c]) => clauseRow(r, c)))) : ''}
+      ${handoffs ? section('修复接手', handoffs) : ''}
+      ${clauses.length ? section('逐条核对', relatedClauses(clauses, parents)) : ''}
       ${t.goal
         ? section('独立任务核验', `<p>${esc(auditSummary(t.goal))}</p>${disputeView(t.goal)}${sourceView(t.goal)}${refView(t.goal.document, '产品文档')}${refView(t.goal.design, '原型')}
       ${t.goal.clauses.map(c => `<p>${esc(c.title)} · ${badge(c.status)}</p>`).join('')}`)
@@ -1331,18 +1420,20 @@
       ${solutionView(t.goal)}
       ${rounds ? section('交付轮次', rounds) : ''}
       ${log ? section('历史与补充记录', log) : t.status === 'history' ? section('历史记录', empty('这条旧任务未登记结果。')) : ''}
-      ${t.issues.length ? section('缺陷记录', t.issues.map(i => `<p>${esc(i.title || i.problem)} · ${esc(i.status)}</p><dl>${pair('负责人', i.owner)}${pair('原因', i.cause)}</dl>${i.refs.map(x => refView(x)).join('')}`).join('')) : ''}
+      ${t.issues.length ? section('缺陷记录', t.issues.map(i => `<p>${esc(i.title || i.problem)} · ${esc(i.status)}</p><dl>${pair('负责人', i.owner)}${pair('原因', i.cause)}</dl>${i.refs.map(x => taskProof(x, '缺陷依据')).join('')}`).join('')) : ''}
       </div><div>${section(
         '需求与审核',
         group(
-          idsOf(demands, t.requirements).map(r => taskLink(t, 'requirements', r)),
+          idsOf(demands, t.requirements).map(r => taskLink(t, 'requirements', r))
+            .concat(citedReqs.map(r => item(`req/${r.id}`, r.title, citationNote))),
           '独立任务，尚未关联需求。',
         ),
       )}
       ${section(
         '关联功能',
         group(
-          idsOf(features, t.features).map(f => taskLink(t, 'features', f)),
+          idsOf(features, t.features).map(f => taskLink(t, 'features', f))
+            .concat(citedFeatures.map(f => item(`feature/${f.id}`, featureLabel(f, f.id), citationNote, '', 'layers'))),
           '尚未关联功能。',
         ),
       )}
@@ -1416,6 +1507,7 @@
     const targets = data.riskLinks?.[index] || []
     const cards = new Set()
     const work = new Set()
+    const cited = []
     const clauses = new Set()
     const sourcesHere = new Set()
     const refs = new Set()
@@ -1435,7 +1527,8 @@
         const c = r.clauses.find(row => row.id === target.clause)
         if (c)
           clauses.add(clauseRow(r, c))
-        idsOf(tasks, (c || r).tasks).forEach(t => work.add(t))
+        cited.push(...(c ? [clauseRefs(r, c)] : refsFor(r)))
+        idsOf(tasks, c ? r.tasks.filter(id => clauseRefs(r, c).ids.includes(id)) : r.tasks).forEach(t => work.add(t))
       }
       else {
         sourcesHere.add(target.kind)
@@ -1446,6 +1539,9 @@
         <div class="audit-grid">${auditLink(r, 'state')}${auditLink(r, 'logic')}</div></div>`)
     const workLinks = [...work].map(t =>
       item(`task/${t.id}`, `${t.id} · ${t.title}`, t.goal ? auditSummary(t.goal) : '', badge(stageLabels[t.status]), 'list'))
+    const scope = taskScope(cited)
+    workLinks.push(...citedTasks(scope, [...work]).map(citationRow))
+    const gap = taskGap(scope)
     for (const r of [...cards, ...[...work].map(t => t.goal).filter(Boolean)]) {
       for (const ref of [r.document || r.source, r.design, ...adoptedChanges(r)]) {
         if (ref)
@@ -1477,7 +1573,7 @@
       + header(`待核对事项 ${index + 1}`, '', data.risks[index])
       + (reviews.length ? section('关联需求与独立审核', reviews.join('')) : '')
       + (clauses.size ? section('验收条款', group([...clauses])) : '')
-      + (workLinks.length ? section('关联任务', group(workLinks)) : '')
+      + (workLinks.length || gap ? section('关联任务', workLinks.join('') + gap) : '')
       + section('核对依据', [...refs].join('') || empty(targets.length
         ? '请在关联记录中核对原件。'
         : '这条记录未指定关联对象。请从所选资料核对出处。'), link('sources', '全部来源', 'subtle'))
@@ -1528,7 +1624,15 @@
       }
     }
     for (const t of data.tasks) {
-      add(`task/${t.id}`, t.title, [t.source, t.goal?.source, t.goal?.design, t.goal?.document, ...(t.goal?.solutions || []).map(s => s.source)])
+      const proofs = [...taskHandoffs(t).map(step => step.source), ...t.issues.flatMap(issue => issue.refs)]
+      add(`task/${t.id}`, t.title, [
+        t.source,
+        t.goal?.source,
+        t.goal?.design,
+        t.goal?.document,
+        ...(t.goal?.solutions || []).map(s => s.source),
+        ...proofs.filter(ref => !ref?.note),
+      ])
       for (const row of [...t.results, ...t.rounds]) {
         const refs = row.checks
           ? [...row.refs, ...row.materials, ...row.checks.map(c => c.source), ...(row.milestones || []).map(m => m.source)]
@@ -1911,7 +2015,7 @@
   function clearSnapshot() {
     resetView()
     window.RequirementSearch?.search([], '')
-    searchItems = data = files = sources = features = demands = tasks = flows = null
+    searchItems = data = files = sources = features = demands = tasks = citations = flows = null
     bookmarks.clear()
     topbar.replaceChildren()
     document.title = '资料已暂停显示'
@@ -1964,6 +2068,16 @@
     demands = byId(data.requirements)
     files = byId(data.files)
     tasks = byId(data.tasks)
+    citations = new Map()
+    for (const r of data.requirements) {
+      for (const c of r.clauses) {
+        for (const id of clauseRefs(r, c).ids) {
+          if (!citations.has(id))
+            citations.set(id, [])
+          citations.get(id).push([r, c])
+        }
+      }
+    }
     sources = byId(data.sources)
     flows = byId(data.flows)
     if (hiddenPins.length) {
