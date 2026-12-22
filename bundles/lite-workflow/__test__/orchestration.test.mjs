@@ -470,7 +470,14 @@ it('ships the same lead and workflow references in profiles without a new agent 
 it('keeps the human decisions and the integration defect handoff in the distributed workflow', () => {
   const standard = build('default')
   const entry = read(path.join(root, 'skills/lite-workflow/SKILL.md'))
-  expect(entry).toContain('要改动源码')
+  const scenarios = standard.outputs.get('skills/lw-scenarios/SKILL.md')
+  const changes = standard.outputs.get('skills/lw-changes/SKILL.md')
+  for (const guide of [entry, scenarios, changes]) {
+    expect(guide).toContain('](../requirement-flow/references/project.md#小修与登记)')
+    expect(guide).not.toMatch(/源码[里中]的文字.*(?:须获准开工|走正式流程)/u)
+  }
+  expect(scenarios).toMatch(/源码字符串勘误.*局部实现调整.*自检/u)
+  expect(entry).toContain('要改动源码且超出小修范围')
   expect(entry).toContain('Claude Code 在这些步骤前停下')
   const workflow = read(path.join(root, 'skills/lite-workflow/references/flow.md'))
   for (const step of ['人工①', '人工②', '人工③', '人工④'])

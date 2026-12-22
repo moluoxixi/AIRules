@@ -1,5 +1,5 @@
 {
-  "fingerprint": "6a7357a22fdc7664a76dc422a4f2f2732ebd5710aebf05ad05d4067049692fc4",
+  "fingerprint": "98cf331db8660f3f3f93377edb16ae096cd03e49f48339131143ab4d3619c631",
   "files": {
     "role.yaml": "1ff0c16b21419b81ccee240afa7766cf0135dca106071d59a9a6effee88cd494",
     "skills/backend-review/SKILL.md": "2efd4f7f5e3e511ebbf651948a99c561c63371fae950f8a73810faa8ae4a44ce",
@@ -14,7 +14,7 @@
     "skills/lw-architecture/references/rollout.md": "da8280cfc95d50331293ed58b27113597fe515130956ab4e0eb2438516df2966",
     "skills/lw-business-process/SKILL.md": "1c9244a3aefe7b40164fab5de167b54106646761ed59d7aeaf091cd387406ae3",
     "skills/lw-business-process/agents/openai.yaml": "a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94",
-    "skills/lw-changes/SKILL.md": "dc1441ad238a26b27b193a1efefc0f9b69c6c97453003487ffa9ea67f2a06eb5",
+    "skills/lw-changes/SKILL.md": "9eef2a9122a5895db032851aba24460a89445cc874a497fbcadb8ee808b1433e",
     "skills/lw-changes/agents/openai.yaml": "a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94",
     "skills/lw-code-review/SKILL.md": "855d08adb856c3fbf01ea01b3cc8e7975e8e3c10fada07084a2e5d9fa1a7896d",
     "skills/lw-code-review/agents/openai.yaml": "a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94",
@@ -34,7 +34,7 @@
     "skills/lw-requirements-review/agents/openai.yaml": "a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94",
     "skills/lw-rules/SKILL.md": "6fe7620fe0f7aa109c6860d93557e49bb0d3a22edfd49dda1a8fd796ea9e729e",
     "skills/lw-rules/agents/openai.yaml": "a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94",
-    "skills/lw-scenarios/SKILL.md": "791ac0952d2a381ea67b62162dfa3d92ba3c8f549217c5e26d0ad30f6b365611",
+    "skills/lw-scenarios/SKILL.md": "36839efef70c445255d1a93dbc0cef7a3ac7fc9c34ab5c968e0762a2c9eff451",
     "skills/lw-scenarios/agents/openai.yaml": "a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94",
     "skills/lw-test-cases/SKILL.md": "c89a74f8985a3f5bb75baf4a6429db2228dde12c893f2bc253a5413c6cbb3a0d",
     "skills/lw-test-cases/agents/openai.yaml": "a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94",
