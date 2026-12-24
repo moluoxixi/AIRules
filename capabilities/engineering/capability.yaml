@@ -7,6 +7,24 @@ vendors:
     source: https://github.com/mattpocock/skills.git
     revision: 8b78b531ab965735c5dc74f6f7a219e1e37326df
     projections:
-      - kind: namespace
-        source_dir: skills/engineering
-        output: engineering
+      - kind: skills
+        source_base_dir: skills/engineering
+        skills:
+          - ask-matt
+          - code-review
+          - codebase-design
+          - diagnosing-bugs
+          - domain-modeling
+          - grill-with-docs
+          - implement
+          - improve-codebase-architecture
+          - prototype
+          - research
+          - resolving-merge-conflicts
+          - setup-matt-pocock-skills
+          - tdd
+          - to-spec
+          - to-tickets
+          - triage
+          - wayfinder
+          - wizard

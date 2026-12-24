@@ -314,7 +314,7 @@ describe('rebuildVendorAssets', () => {
     expect(fs.readFileSync(path.join(homeDir, 'vendor', 'skills', 'shared', 'SKILL.md'), 'utf8')).toBe('# shared\n')
   })
 
-  it('stages shared skills and memory MCP from the capability asset directory', async () => {
+  it('stages base skills without coupling the common capability to a memory provider', async () => {
     const { root, homeDir } = createFixture()
     const commonRoot = fileURLToPath(new URL('../../../capabilities/common/', import.meta.url))
     const checkoutCommonRoot = repoPath(homeDir, 'remote', 'capabilities', 'common')
@@ -326,16 +326,12 @@ describe('rebuildVendorAssets', () => {
 
     const inventory = await rebuildVendorAssets({ homeDir, role: 'alpha', manifestPath })
 
-    expect(inventory.skills).toEqual(['create-skill', 'hindsight-memory', 'spec-organization'])
+    expect(inventory.skills).toEqual(['create-skill', 'spec-organization'])
     for (const skill of inventory.skills) {
       expect(fs.readFileSync(path.join(homeDir, 'vendor', 'skills', skill, 'SKILL.md')))
         .toEqual(fs.readFileSync(path.join(commonRoot, 'skills', skill, 'SKILL.md')))
     }
-    expect(JSON.parse(fs.readFileSync(path.join(homeDir, 'vendor', 'mcps', 'common', 'mcp.json'), 'utf8'))).toEqual({
-      mcpServers: {
-        hindsight: { type: 'http', url: 'http://localhost:8888/mcp/' },
-      },
-    })
+    expect(fs.existsSync(path.join(homeDir, 'vendor', 'mcps', 'common', 'mcp.json'))).toBe(false)
   })
 
   it('accepts a home path whose ancestor resolves through a filesystem alias', async () => {

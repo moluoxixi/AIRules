@@ -13,7 +13,6 @@ import { loadVendorManifest } from '../../../scripts/lib/vendors.js'
 const roleRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const manifestPath = path.join(roleRoot, 'role.yaml')
 const temporaryRoots: string[] = []
-const workspaceFolderPlaceholder = '$' + '{workspaceFolder}'
 const mattSkillsSource = 'https://github.com/mattpocock/skills.git'
 const mattSkillsRevision = '8b78b531ab965735c5dc74f6f7a219e1e37326df'
 const anthropicSkillsSource = 'https://github.com/anthropics/skills.git'
@@ -30,7 +29,7 @@ describe('native Trellis role', () => {
     const roleContract = parseDocument(fs.readFileSync(manifestPath, 'utf8')).toJS({ maxAliasCount: 0 }) as Record<string, unknown>
     const installation = roleContract.installation as Record<string, unknown>
     expect(roleContract.extends_roles).toEqual([])
-    expect(roleContract.provides).toEqual({ capabilities: ['common', 'coding', 'productivity', 'frontend'] })
+    expect(roleContract.provides).toEqual({ capabilities: [] })
     expect(installation.hosts).toBe('all')
     expect(installation.role_vendor).toEqual({
       name: 'trellis',
@@ -46,7 +45,7 @@ describe('native Trellis role', () => {
     const loaded = await loadVendorManifest(manifestPath)
     expect(loaded.hosts).toEqual(HOST_IDS)
     expect(loaded.vendors.trellis.setup).toBeUndefined()
-    expect(Object.keys(loaded.vendors).sort()).toEqual(['anthropic-skills', 'hindsight-memory', 'mattpocock', 'trellis'])
+    expect(Object.keys(loaded.vendors).sort()).toEqual(['trellis'])
     expect(loaded.vendors.trellis).toMatchObject({
       repo: 'https://github.com/moluoxixi/AIRules.git',
     })
@@ -56,37 +55,18 @@ describe('native Trellis role', () => {
         source: 'bundles/trellis',
         target: 'vendor',
       },
-      {
-        kind: 'namespace-dir',
-        source: 'capabilities/common/skills',
-        target: 'vendor/skills/common',
-      },
-      {
-        kind: 'mcp-file',
-        source: 'capabilities/common/mcps.json',
-        target: 'vendor/mcps/common/mcp.json',
-      },
-      {
-        kind: 'mcp-file',
-        source: 'capabilities/coding/mcps.json',
-        target: 'vendor/mcps/code/mcp.json',
-      },
-      {
-        kind: 'mcp-file',
-        source: 'capabilities/frontend/mcps.json',
-        target: 'vendor/mcps/frontend/mcp.json',
-      },
     ])
-    expect(loaded.vendors.mattpocock).toMatchObject({
-      repo: mattSkillsSource,
-      revision: mattSkillsRevision,
-      links: [{
-        kind: 'namespace-dir',
-        source: 'skills/productivity',
-        target: 'vendor/skills/productivity',
-      }],
-    })
-    expect(loaded.vendors['anthropic-skills']).toMatchObject({
+    expect(loaded.project?.common).toBe('^1.0.0')
+    const shared = loaded.common!.hindsight.vendors
+    expect(shared.mattpocock).toMatchObject({ repo: mattSkillsSource, revision: mattSkillsRevision })
+    expect(shared.mattpocock.links.map(link => path.basename(link.source))).toEqual([
+      'grilling',
+      'teach',
+      'to-questionnaire',
+      'wait-what',
+      'writing-for-agents',
+    ])
+    expect(shared['anthropic-skills']).toMatchObject({
       repo: anthropicSkillsSource,
       revision: anthropicSkillsRevision,
       links: [{
@@ -95,7 +75,7 @@ describe('native Trellis role', () => {
         target: 'vendor/skills/frontend-design',
       }],
     })
-    expect(loaded.vendors['hindsight-memory']).toMatchObject({
+    expect(shared['hindsight-memory']).toMatchObject({
       repo: 'https://github.com/vectorize-io/hindsight.git',
       revision: '9269b88417ed263e5a8350f2e416ca2b322756b1',
       links: [
@@ -127,23 +107,6 @@ describe('native Trellis role', () => {
     expect(skill).toContain('Do not stage or commit generated')
 
     expect(JSON.parse(fs.readFileSync(path.join(roleRoot, 'mcp', 'mcp.json'), 'utf8'))).toEqual({ mcpServers: {} })
-    const catalog = JSON.parse(fs.readFileSync(path.resolve(roleRoot, '..', '..', 'capabilities', 'coding', 'mcps.json'), 'utf8')) as {
-      mcps: Record<string, { mcp: { args: string[], command: string } }>
-    }
-    expect(Object.keys(catalog.mcps).sort()).toEqual(['codegraph', 'context7', 'sequential-thinking'])
-    const frontendCatalog = JSON.parse(fs.readFileSync(path.resolve(roleRoot, '..', '..', 'capabilities', 'frontend', 'mcps.json'), 'utf8')) as {
-      mcps: Record<string, { mcp: { args: string[], command: string } }>
-    }
-    expect(Object.keys(frontendCatalog.mcps)).toEqual(['playwright'])
-    const commonCatalog = JSON.parse(fs.readFileSync(path.resolve(roleRoot, '..', '..', 'capabilities', 'common', 'mcps.json'), 'utf8')) as {
-      mcps: Record<string, { mcp: { type: string, url: string } }>
-    }
-    expect(commonCatalog.mcps.hindsight.mcp).toEqual({
-      type: 'http',
-      url: 'http://localhost:8888/mcp/',
-    })
-    expect(catalog.mcps.codegraph.mcp.args).toEqual(['-y', '@colbymchenry/codegraph', 'serve', '--mcp', '--path', workspaceFolderPlaceholder])
-
     const document = parseDocument(fs.readFileSync(path.join(roleRoot, 'role.yaml'), 'utf8'), {
       merge: false,
       prettyErrors: true,
@@ -154,10 +117,10 @@ describe('native Trellis role', () => {
     expect(document.toJS({ maxAliasCount: 0 })).toMatchObject({
       schema_version: 2,
       role_id: 'trellis',
-      role_version: '0.6.1',
+      role_version: '0.7.0',
       status: 'stable',
       canonical_root: 'bundles/trellis',
-      provides: { capabilities: ['common', 'coding', 'productivity', 'frontend'] },
+      provides: { capabilities: [] },
       installation: {
         assets: {
           skills: 'skills',
@@ -241,7 +204,7 @@ describe('native Trellis role', () => {
     fs.mkdirSync(path.join(repository, 'bundles'), { recursive: true })
     fs.cpSync(roleRoot, path.join(repository, 'bundles', 'trellis'), { recursive: true })
     const inventory = await installProjectFixture(homeDir, 'trellis', true)
-    expect(inventory.skills).toEqual(['init-project'])
+    expect(inventory.skills).toEqual(['init-project', ...inventory.common].sort())
     expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'SKILL.md'))).toBe(true)
     expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'agents', 'openai.yaml'))).toBe(true)
     expect(fs.existsSync(path.join(inventory.project, '.agents/skills', 'init-project', 'assets', 'readme-usage.md'))).toBe(true)

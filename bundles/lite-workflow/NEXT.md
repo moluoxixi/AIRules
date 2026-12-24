@@ -2,7 +2,7 @@
 
 ## 2026 年 12 月 21 日 · 项目负责人和九个专业岗位
 
-当前试用版为 **0.25.0**。Codex 和 Claude Code 的主会话、Orca 负责人 Bot 共用[负责人职责](skills/lite-workflow/references/lw-lead.md)和[正式流程](skills/lite-workflow/references/flow.md)。关键条件改变时，负责人请受影响岗位重评。
+当前试用版为 **0.26.0**。Codex 和 Claude Code 的主会话、Orca 负责人 Bot 共用[负责人职责](skills/lite-workflow/references/lw-lead.md)和[正式流程](skills/lite-workflow/references/flow.md)。关键条件改变时，负责人请受影响岗位重评。
 
 先看[协作架构](README.md#协作架构)、[套装维护入口](MAINTAINING.md)和[项目内扩展方法](authoring/README.md#给已安装的项目扩展能力)。仓库的 `agents/` 只保留九份职责。AIRules 在安装阶段运行套装声明的必需脚本。项目内用 `compose-agents` 更新自定义能力。见[验证范围和复跑方法](VERIFICATION.md)。项目升级需同时核对安装器与套装来源，重新安装并验证受管文件。四处人工决定与独立审核条件保持原样。
 
@@ -26,7 +26,7 @@
 
 ## 当前进度
 
-0.25.0 为试用版。项目地图、按条款追溯、任务接续、安装与九个协作角色已集成。查看[验证范围](VERIFICATION.md)和[工作根接入说明](skills/lite-workflow/references/connection.md)。分支代码与已发布的安装器、默认分发源可能不同，应核对实际安装版本。
+0.26.0 为试用版。项目地图、按条款追溯、任务接续、安装与九个协作角色已集成。查看[验证范围](VERIFICATION.md)和[工作根接入说明](skills/lite-workflow/references/connection.md)。分支代码与已发布的安装器、默认分发源可能不同，应核对实际安装版本。
 
 | 看什么 | 当前能确认的范围 |
 | --- | --- |

@@ -87,15 +87,18 @@ try {
   if (fs.existsSync(path.join(installedPackageRoot, 'dist', 'constants', 'hosts.js')))
     throw new Error('Packed AIRules still contains the retired host constants module')
   for (const relativePath of [
+    ...['manifest', 'tools', 'memory', 'skills', 'development'].map(name => `common/${name}.yaml`),
+    'capabilities/basic-memory/skills/basic-memory/scripts/project.py',
+    'capabilities/ego-browser/skills/ego-browser/SKILL.md',
     'capabilities/common/capability.yaml',
     'capabilities/productivity/capability.yaml',
     'capabilities/agent-orchestration/skills/compose-agents/SKILL.md',
     'dist/scripts/project-runtime.mjs',
     'dist/scripts/lib/agent-rules.mjs',
-    'capabilities/common/skills/hindsight-memory/SKILL.md',
-    'capabilities/common/skills/hindsight-memory/references/visualization.md',
-    'capabilities/common/skills/hindsight-memory/assets/compose.yaml',
-    'capabilities/common/skills/hindsight-memory/assets/hindsight.env.example',
+    'capabilities/hindsight/skills/hindsight-memory/SKILL.md',
+    'capabilities/hindsight/skills/hindsight-memory/references/visualization.md',
+    'capabilities/hindsight/skills/hindsight-memory/assets/compose.yaml',
+    'capabilities/hindsight/skills/hindsight-memory/assets/hindsight.env.example',
   ]) {
     if (!fs.existsSync(path.join(installedPackageRoot, relativePath)))
       throw new Error(`Packed AIRules is missing a capability asset: ${relativePath}`)
@@ -103,6 +106,8 @@ try {
 
   const roles = fs.readdirSync(path.join(repoRoot, 'bundles'))
     .filter(role => fs.existsSync(path.join(repoRoot, 'bundles', role, 'role.yaml')))
+  if (!roles.length || roles.some(role => ['general', 'development', 'memory-superpowers'].includes(role)))
+    throw new Error('Unexpected built-in workflow list')
   for (const readme of ['README.md', 'README-en.md']) {
     const sections = new Set(Array.from(fs.readFileSync(path.join(repoRoot, readme), 'utf8').matchAll(/^## `([a-z0-9-]+)`$/gmu), match => match[1]))
     for (const role of roles) {
@@ -121,31 +126,22 @@ try {
     if (lineage.length !== 1 || lineage[0] !== role)
       throw new Error(`Built-in bundles must declare capabilities directly: ${role} requires ${lineage.join(' → ')}`)
     const roleContract = readRoleContract(manifestPath)
-    const capabilities = new Set(roleContract.capabilities ?? [])
     const loaded = await loadVendorManifest(manifestPath)
-    if (capabilities.has('frontend') && loaded.vendors['anthropic-skills']?.revision !== '3b3fad96af16a10759d930941b4520ba0c40edae')
-      throw new Error(`Packed role manifest does not pin frontend-design: ${manifestPath}`)
-    if (capabilities.has('common') && loaded.vendors['hindsight-memory']?.revision !== '9269b88417ed263e5a8350f2e416ca2b322756b1')
-      throw new Error(`Packed role manifest does not pin Hindsight documentation: ${manifestPath}`)
-    for (const namespace of ['engineering', 'productivity']) {
-      if (capabilities.has(namespace) && (loaded.vendors.mattpocock?.revision !== '8b78b531ab965735c5dc74f6f7a219e1e37326df'
-        || !loaded.vendors.mattpocock.links.some(link => link.source === `skills/${namespace}`))) {
-        throw new Error(`Packed role manifest is missing pinned ${namespace}: ${manifestPath}`)
-      }
+    if (!loaded.project?.common || !loaded.vendors[roleContract.roleVendor?.name])
+      throw new Error(`Missing Common range or workflow source: ${role}`)
+    const { hindsight, 'basic-memory': personal } = loaded.common
+    if (hindsight.vendors['anthropic-skills']?.revision !== '3b3fad96af16a10759d930941b4520ba0c40edae'
+      || hindsight.vendors['hindsight-memory']?.revision !== '9269b88417ed263e5a8350f2e416ca2b322756b1'
+      || hindsight.vendors.mattpocock?.revision !== '8b78b531ab965735c5dc74f6f7a219e1e37326df'
+      || personal.vendors['hindsight-memory'] || Object.values(hindsight.spec.groups).flat().length !== 11) {
+      throw new Error(`Invalid packed Common capabilities: ${role}`)
     }
-    const roleVendorName = roleContract.roleVendor?.name
-    if (!roleVendorName)
-      throw new Error(`Packed role YAML does not declare installation.role_vendor.name: ${manifestPath}`)
-    const roleLinks = loaded.vendors[roleVendorName]?.links ?? []
-    if (capabilities.has('common')) {
-      for (const source of ['capabilities/common/skills', 'capabilities/common/mcps.json']) {
-        if (!roleLinks.some(link => link.source === source))
-          throw new Error(`Packed role manifest is missing shared capability assets: ${source}`)
+    for (const source of [hindsight, personal]) {
+      const names = [...Object.keys(source.spec.tools), ...Object.values(source.spec.groups).flat(), ...Object.keys(loaded.requiredSkillFiles ?? {}), ...(loaded.optionalSkills ?? [])]
+      if (Object.keys(source.spec.tools).length !== 6
+        || names.some(name => ['grill-me', 'handoff', 'playwright', 'sequential-thinking'].includes(name))) {
+        throw new Error(`Missing or retired project capability: ${role}`)
       }
-    }
-    if (role === 'general' && (Object.keys(loaded.vendors).length !== 2
-      || roleLinks.filter(link => link.kind === 'mcp-file').length !== 1)) {
-      throw new Error('Packed general role includes unexpected vendors or MCP catalogs')
     }
   }
 

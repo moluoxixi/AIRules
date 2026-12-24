@@ -48,6 +48,9 @@ it('ships exactly nine up-to-date roles, with only short conditions and resolvab
   expect(manifest.installation.project.read_only_agents).toEqual(['lw-pm-review', 'lw-code-reviewer'])
   expect(manifest.installation.distribution.optional_skills).toEqual(fs.readdirSync(path.join(root, 'extensions/skills')).sort())
   const required = manifest.installation.distribution.required_skill_files
+  const development = parse(read(path.join(root, '../../common/development.yaml'))).skills
+  expect(required).not.toHaveProperty('grilling')
+  expect(development).toContain('grilling')
   const used = new Set()
   for (const role of roles) {
     const raw = agent(plan, role)
@@ -63,7 +66,7 @@ it('ships exactly nine up-to-date roles, with only short conditions and resolvab
     expect(raw.slice(base.length).trim().split('\n').slice(1)).toEqual(rules.map(match => match[0]))
     for (const [, when, key] of rules) {
       expect([...when].length).toBeLessThanOrEqual(65)
-      expect(required).toHaveProperty(key)
+      expect([...Object.keys(required), ...development]).toContain(key)
       expect(['reframe', 'sharpen', 'handoff', 'lw-experience', 'grill-me']).not.toContain(key)
       used.add(key)
     }

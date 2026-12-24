@@ -6,6 +6,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { isPathInside } from './lib/canonical-path.ts'
+import { validateCommon } from './lib/project-common.ts'
 import { copyProjectInput as copyInput, copyProjectPackages, isExcludedProjectInput, projectHost, projectSources, projectTargets } from './lib/project-hosts.ts'
 import { projectServers } from './lib/project-mcp.ts'
 import { checkedScript, runtimeBytes } from './lib/project-scripts.ts'
@@ -13,7 +14,7 @@ import { requireRoleName } from './lib/role-assets.ts'
 import { readRoleContract } from './lib/role-contract.ts'
 import { assertProjectionDirectory } from './lib/skill-projection.ts'
 import { buildStagingPlan } from './lib/vendor-staging.ts'
-import { ensureVendorRepo, verifyVendorRepoRevision } from './lib/vendor-sync.ts'
+import { ensureVendorRepo, projectVendors, verifyVendorRepoRevision } from './lib/vendor-sync.ts'
 import { loadVendorManifest } from './lib/vendors.ts'
 import { bundleDigest, inputPath, isMainModule } from './project-installer.mjs'
 
@@ -87,6 +88,13 @@ function projectGuide(role, manifest, scope) {
     `安装时可指定 ${hosts.join(' 或 ')}，选全部宿主可加 \`--host all\`。${manifest.hosts.includes('codex') ? '首次安装默认使用 Codex。' : '首次安装请指定宿主。'}`,
     '',
     '安装过程可离线完成。技能、工作流和 MCP 服务可能需要另行配置运行环境。',
+    ...(manifest.project.common
+      ? [
+          '',
+          '首次使用 Hindsight。个人模式加 `--memory basic-memory`。其他套装沿用本项目的记忆服务。显式切换不会迁移或删除笔记。',
+          'Common 随包固定版本。用 `update` 更新这套工作流，`common update` 单独更新公共层。工具状态与宿主授权请分别核对。',
+        ]
+      : []),
   ]
   if (scope.optionalSkills?.length)
     guide.push('', `可选技能 ${scope.optionalSkills.join('、')} 需在安装命令后加 \`--extensions\`。`)
@@ -102,7 +110,27 @@ function projectGuide(role, manifest, scope) {
   return guide.join('\n')
 }
 
-function writeBundle(dir, role, manifest, plan, revisions, source, distribution) {
+function packCommon(dir, scratch, sources) {
+  if (!sources)
+    return
+  const copied = new Set()
+  return Object.fromEntries(Object.entries(sources).map(([id, { spec, vendors }]) => {
+    const { assets } = buildStagingPlan({ version: 1, vendors }, scratch, 'common')
+    validateCommon(spec, assets.map(asset => path.basename(asset.target)))
+    const inputs = assets.map(({ source, target, ...item }) => {
+      const portable = target.split(path.sep).join('/')
+      const memory = spec.groups.memory.includes(path.basename(portable))
+      const input = `common/${memory ? `${id}/` : ''}${portable}`
+      if (!copied.has(input))
+        copyInput(source, inputPath(dir, input))
+      copied.add(input)
+      return { ...item, target: portable, input }
+    })
+    return [id, { spec, assets: inputs }]
+  }))
+}
+
+function writeBundle(dir, role, manifest, plan, revisions, source, distribution, scratch) {
   const { assets } = projectSources(plan, manifest)
   for (const host of manifest.hosts)
     projectTargets(projectHost(host), assets)
@@ -142,7 +170,8 @@ function writeBundle(dir, role, manifest, plan, revisions, source, distribution)
     format: 1,
     role,
     revisions,
-    manifest: { version, project, hosts, packages, requiredSkillFiles, scope, vendors: {} },
+    manifest: { version, project, hosts, packages, requiredSkillFiles, scope, vendors: {}, shareable: manifest.shareable },
+    common: packCommon(dir, scratch, manifest.common),
     roleVendorId: plan.roleVendorId,
     roleMcp: Boolean(plan.roleMcpPath),
     assets: plan.assets.map(({ source, target, ...asset }) => {
@@ -176,7 +205,20 @@ export async function packProject(root, role, output, mirrors) {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'airules-pack-'))
   try {
     const revisions = {}
-    for (const [id, vendor] of Object.entries(manifest.vendors)) {
+    const sources = Object.values(manifest.common ?? {}).map(source => source.vendors)
+    for (const [id, vendor] of projectVendors(manifest.vendors, ...sources)) {
+      if (id === 'airules-common') {
+        for (const { source } of vendor.links) {
+          if (!source.startsWith('capabilities/') || /[\\:]/u.test(source)
+            || source.split('/').some(part => !part || part === '..' || part === '.')) {
+            throw new Error(`Unsafe Common input: ${source}`)
+          }
+          const destination = path.join(scratch, vendor.cloneDir, source)
+          if (!fs.existsSync(destination))
+            copyInput(path.join(root, source), destination)
+        }
+        continue
+      }
       if (vendor.links.some(link => link.kind === 'role-assets-dir')) {
         localInputs(root, path.join(scratch, vendor.cloneDir), role, vendor, contract)
         continue
@@ -192,7 +234,7 @@ export async function packProject(root, role, output, mirrors) {
     fs.mkdirSync(output, { recursive: true })
     const dir = fs.mkdtempSync(path.join(output, '.packing-'))
     try {
-      writeBundle(dir, role, manifest, plan, revisions, source, contract.distribution)
+      writeBundle(dir, role, manifest, plan, revisions, source, contract.distribution, scratch)
       fs.renameSync(dir, target)
       return target
     }

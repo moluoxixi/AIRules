@@ -117,8 +117,8 @@
 | 需求与拆分 | 明确点名时才用 `reframe` 梳理术语或用 `sharpen` 深化提示词。需要拆分时用 `split-tasks` 给出可验收的任务草案。产品经理按既有流程编写、送审 |
 | 选择 TDD | 例如“这次用 TDD 做撤回功能”。在②确认从哪里测、看什么结果，③确认方案与开工。两项都通过才开始，改测试入口要重新审用例 |
 | 实现与修复 | 默认核对改动前后行为。遇到模块边界取舍时查 `codebase-design`。本轮选择 TDD 且有适用项才用 Matt 的 `tdd`，先让测试暴露问题，再改到通过。保留独立审核、联调与复验 |
-| 专项工作 | `create-verification-skill` 建立项目自己的验证能力，`review-architecture` 评估模块边界。`handoff` 仅供交接参考，正式续接仍核实原件 |
-| 复盘 | 显式调用 `lw-experience` 时可借用 `retro`，默认只交建议。`grill-me` 是手动启动 `grilling` 的快捷入口 |
+| 专项工作 | `create-verification-skill` 建立项目自己的验证能力，`review-architecture` 评估模块边界。续接使用 `requirement-task` 核实原件 |
+| 复盘 | 显式调用 `lw-experience` 时可借用 `retro`，默认只交建议。需要追问时复用 Common 的 `grilling` |
 
 正式派单从目标项目加载对应岗位。只读取当前条件所需的同版 Skill。只讨论且明确限制了可读材料时，遵守该范围。
 
@@ -130,7 +130,7 @@
 
 ### 在目标项目中安装
 
-**0.25.0 为试用版。** 见[安装和项目编排验证](VERIFICATION.md)。从可信发布方取得完整独立包，在已有项目根目录用 Node.js 安装。默认只装 Codex。整个安装过程可以离线完成。
+**0.26.0 为试用版。** 见[安装和项目编排验证](VERIFICATION.md)。从可信发布方取得完整独立包，在已有项目根目录用 Node.js 安装。默认只装 Codex。安装随包资产可以离线完成。缺省记忆为 Hindsight，个人模式加 `--memory basic-memory`。统一使用 [Ego Browser](../../capabilities/ego-browser/skills/ego-browser/SKILL.md) 复现缺陷与验收界面。
 
 ```bash
 mkdir -p .agents
@@ -148,8 +148,8 @@ node .agents/lite-workflow/install.mjs verify
 | 项目内的位置 | 内容 |
 |---|---|
 | `.agents/lite-workflow/` | 可整体替换的独立包，保留它可离线维护 |
-| `.claude/skills/`、`.claude/commands/`、`.claude/agents/` | Claude Code 默认 37 个技能、2 个手动命令和 9 个 Agent |
-| `.agents/skills/` | Codex 默认 37 个技能和 2 个仅手动调用的命令 |
+| `.claude/skills/`、`.claude/commands/`、`.claude/agents/` | Claude Code 默认 45 个技能（含 11 个公共技能）、2 个手动命令和 9 个 Agent |
+| `.agents/skills/` | Codex 默认 45 个技能（含 11 个公共技能）和 2 个仅手动调用的命令 |
 | `.codex/agents/` | 9 个 Agent 的 TOML 文件 |
 | `.airules/lite-workflow/` | 用户自定义源，第一次增加方法时创建 |
 | `.airules/lite-workflow.runtime/` | 两端共用的编排脚本、运行库、宿主布局和本版岗位与条件数据，由安装器管理 |

@@ -1,0 +1,2 @@
+base: [create-skill, spec-organization]
+testing: [ego-browser]

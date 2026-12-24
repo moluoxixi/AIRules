@@ -47,7 +47,7 @@ export function createInstallSandbox(packageRoot, inherited = process.env) {
     GIT_TERMINAL_PROMPT: '0',
   }
   try {
-    for (const directory of ['bin', 'dist/scripts', 'hosts', 'capabilities']) {
+    for (const directory of ['bin', 'dist/scripts', 'hosts', 'capabilities', 'common']) {
       const target = path.join(runtime, directory)
       fs.mkdirSync(path.dirname(target), { recursive: true })
       fs.cpSync(path.join(packageRoot, directory), target, { recursive: true })

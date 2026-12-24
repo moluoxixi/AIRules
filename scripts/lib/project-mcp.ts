@@ -118,6 +118,39 @@ export function verifyMcp(root: string, host: ProjectHost, state: McpState) {
   }
 }
 
+// The previous initializer had no MCP receipt. Only detach its exact server
+// when both the original launcher and the local notebook binding were verified.
+export function legacyMemoryEdit(root: string, host: ProjectHost, registered: boolean): ConfigEdit | undefined {
+  const { path: relative, format } = host.mcp
+  const before = readConfig(root, relative)
+  if (!before)
+    return
+  const { doc, servers } = decode(host, before)
+  const name = 'airules-memory'
+  if (!Object.hasOwn(servers, name))
+    return
+  const launcher = path.join(root, host.skills, 'memory-superpowers/scripts/project.py')
+  const args = ['run', launcher, 'bm', '--project', root, 'mcp']
+  const error = new Error(`Unknown or modified legacy memory connection, preserved: ${relative}#${name}`)
+  if (!registered || hash(servers[name]) !== hash({ command: 'uv', args }))
+    throw error
+  if (format === 'json') {
+    delete servers[name]
+    return { relative, before, after: `${JSON.stringify(doc, null, 2)}\n` }
+  }
+  const newline = before.includes('\r\n') ? '\r\n' : '\n'
+  const list = args.map(arg => JSON.stringify(arg)).join(', ').replace(/[^\x20-\x7E]/gu, char =>
+    char.split('').map(c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''))
+  const block = ['', '[mcp_servers.airules-memory]', 'command = "uv"', `args = [${list}]`, ''].join(newline)
+  if (!before.includes(block))
+    throw error
+  const after = before.replace(block, '')
+  delete servers[name]
+  if (hash(decode(host, after).servers) !== hash(servers))
+    throw error
+  return { relative, before, after }
+}
+
 // Each receipt records only digests and ownership. Borrowed servers are never
 // removed. A shared server stays until its last bundle is removed.
 export function planMcp(root: string, host: ProjectHost, desired: Servers, prior: McpState | undefined, peers: McpState[]) {

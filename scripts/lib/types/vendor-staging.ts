@@ -30,6 +30,7 @@ export interface PlannedAsset {
 }
 
 export interface VendorStagingPlan {
+  revisions?: Record<string, string>
   assets: PlannedAsset[]
   roleSource?: string
   roleVendorId?: string

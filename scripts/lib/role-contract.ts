@@ -91,7 +91,10 @@ function readRequiredScripts(value: unknown, location: string): RequiredProjectS
 
 function readProject(value: unknown, version: unknown, location: string) {
   const project = requireRecord(value, location)
-  requireFields(project, ['agents', 'read_only_agents', 'commands', 'required_scripts', 'orchestration'], location)
+  requireFields(project, ['agents', 'read_only_agents', 'commands', 'required_scripts', 'orchestration', 'common'], location)
+  const common = project.common
+  if (common !== undefined && (typeof common !== 'string' || !/^[~^]?\d+\.\d+\.\d+$/u.test(common)))
+    throw new Error(`${location}.common must declare an exact, caret or tilde Common version`)
   if (typeof version !== 'string' || !version.trim())
     throw new Error(`${location} requires a role_version`)
   function names(key: string, section = project) {
@@ -109,6 +112,7 @@ function readProject(value: unknown, version: unknown, location: string) {
     throw new Error(`${location}.read_only_agents must reference declared agents`)
   const base = {
     version,
+    ...(common ? { common } : {}),
     agents,
     commands: names('commands'),
     ...(readOnlyAgents ? { readOnlyAgents } : {}),

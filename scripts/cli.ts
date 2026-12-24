@@ -11,9 +11,12 @@ import {
   writeContractAudit,
 } from './lib/contract-diff.js'
 import { HOST_IDS } from './lib/hosts.js'
+import { memoryName } from './lib/project-common.js'
+import { projectReport } from './lib/project-install.js'
 import { requireRoleName } from './lib/role-assets.js'
 import {
   getDefaultMoluoHome,
+  resolveHostTargets,
   syncToHosts,
   uninstallProject,
   verifyHosts,
@@ -46,9 +49,15 @@ const PACKAGE_VERSION = (() => {
 })()
 function printHelp() {
   console.log(`Usage:
-  airules install <role> --project <dir> [--host <codex|claude|all>]
-  airules verify <role> --project <dir> [--host <codex|claude|all>]
-  airules uninstall <role> --project <dir> [--host <codex|claude|all>]
+  airules install <role> [--project <dir>] [--host codex|claude|all] [--memory hindsight|basic-memory] [--extensions]
+  airules common install development [--host codex|claude|all] [--memory hindsight|basic-memory]
+  airules common update [--memory hindsight|basic-memory]
+  airules common uninstall [--host codex|claude|all]
+  airules update <role> [--project <dir>]
+  airules list [--project <dir>]
+  airules verify [--project <dir>]
+  airules verify <role> [--project <dir>] [--host <codex|claude|all>]
+  airules uninstall <role> [--project <dir>] [--host <codex|claude|all>]
   airules sync <role> [options]  # deprecated install alias
   airules contract-diff --expected <openapi.json|yaml> --actual <openapi.json|yaml> [--output <audit.json>]
   airules --version
@@ -63,7 +72,9 @@ Commands:
 Selectable hosts:
   ${HOST_IDS.join(', ')}
 
-Install accepts exactly one role. Project bundles require --project <existing directory>.
+Bundles: matt, lite-workflow, trellis, moluoxixi, superpowers.
+Install accepts exactly one role. Built-in bundles default to the current project and Codex.
+Use --project <existing directory> to choose another project. Existing hosts are retained.
 Use --host all for both platforms. Claude Code also accepts --host claude-code.
 `)
 }
@@ -94,6 +105,8 @@ function parseCommandArgs(args: string[]) {
     options: {
       'help': { type: 'boolean', short: 'h' },
       'home': { type: 'string' },
+      'memory': { type: 'string' },
+      'extensions': { type: 'boolean' },
       'host': { type: 'string' },
       'no-verify': { type: 'boolean' },
       'project': { type: 'string' },
@@ -106,7 +119,7 @@ function parseCommandArgs(args: string[]) {
   })
 }
 
-function requireCommandRole(command: 'install' | 'sync' | 'verify' | 'uninstall', positionals: string[], roleOption: string | undefined): string {
+function requireCommandRole(command: 'install' | 'sync' | 'verify' | 'uninstall' | 'update', positionals: string[], roleOption: string | undefined): string {
   if (positionals.length > 1)
     throw new Error(`${command} accepts exactly one role`)
   if (positionals.length === 1 && roleOption !== undefined)
@@ -115,6 +128,12 @@ function requireCommandRole(command: 'install' | 'sync' | 'verify' | 'uninstall'
   const role = positionals[0] ?? roleOption
   if (role === undefined || role === '')
     throw new Error(`${command} requires a role; use: airules install <role>`)
+  if (role === 'general')
+    return 'common'
+  if (role === 'memory-superpowers')
+    return 'superpowers'
+  if (role === 'development')
+    throw new Error('Use airules common install development')
   return requireRoleName(role)
 }
 
@@ -122,6 +141,8 @@ function commonOptions(values: Record<string, string | boolean | undefined>, rol
   return {
     home: String(values.home ?? getDefaultMoluoHome()),
     host: String(values.host ?? 'all'),
+    defaultHost: values.host === undefined,
+    extensions: values.extensions === true,
     project: values.project === undefined ? undefined : String(values.project),
     repoRoot: String(values['repo-root'] ?? PACKAGE_ROOT),
     role,
@@ -190,7 +211,7 @@ function preScanContractDiffPaths(args: string[]): { expected?: string, actual?:
   }
 }
 
-async function runInstall(args: string[], command: 'install' | 'sync') {
+async function runInstall(args: string[], command: 'install' | 'sync' | 'update') {
   const { positionals, values } = parseCommandArgs(args)
   if (values.help === true) {
     printHelp()
@@ -204,6 +225,8 @@ async function runInstall(args: string[], command: 'install' | 'sync') {
   const options = commonOptions(values, role)
   const result = await syncToHosts({
     ...options,
+    memory: values.memory === undefined ? undefined : memoryName(values.memory),
+    update: command === 'update',
     skipVendors: values['skip-vendors'] === true,
     verify: values['no-verify'] !== true,
   })
@@ -222,6 +245,12 @@ async function runVerifyOrUninstall(command: 'verify' | 'uninstall', args: strin
     return
   }
 
+  if (values.memory !== undefined || (values.extensions && command !== 'verify'))
+    throw new Error(`Unexpected option for ${command}`)
+  if (command === 'verify' && !positionals.length && values.role === undefined) {
+    projectReport(values.project ?? process.cwd(), true, values.host ? resolveHostTargets(values.host) : [])
+    return
+  }
   const role = requireCommandRole(command, positionals, values.role)
   const options = commonOptions(values, role)
   if (command === 'uninstall') {
@@ -341,7 +370,24 @@ async function main() {
     return
   }
 
-  if (command === 'install' || command === 'sync') {
+  if (command === 'list') {
+    const { values } = parseArgs({ args: commandArgs, options: { project: { type: 'string' } } })
+    projectReport(values.project ?? process.cwd())
+    return
+  }
+  if (command === 'common') {
+    const [action, ...args] = commandArgs
+    if (action === 'install' && args[0] === 'development')
+      return runInstall(['common', ...args.slice(1)], 'install')
+    if (action === 'update')
+      return runInstall(['common', ...args], 'update')
+    if (action === 'uninstall')
+      return runVerifyOrUninstall('uninstall', ['common', ...args])
+    if (action === '--help' || action === '-h')
+      return printHelp()
+    throw new Error('Use airules common install development, common update or common uninstall')
+  }
+  if (command === 'install' || command === 'sync' || command === 'update') {
     await runInstall(commandArgs, command)
     return
   }

@@ -1,0 +1,8 @@
+schema_version: 1
+capability_id: codegraph
+tool:
+  source: '@colbymchenry/codegraph'
+  version: 1.6.7
+  minimum: 1.5.0
+  command: codegraph
+  args: [serve, --mcp, --path, '${workspaceFolder}']

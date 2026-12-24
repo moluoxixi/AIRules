@@ -184,7 +184,7 @@ function routesFor(profile, distribution, core, dependencies) {
   for (const key of external) {
     const file = source(`external/${name(key)}/lw.yaml`)
     ensure(!dependencies.has(key), `${file} 自研共享技能只在 SKILL.md 中声明 x-lw`)
-    ensure(Object.hasOwn(reserved, key) && config.external.includes(key), `${file} 未声明或仅允许手动调用的外部技能`)
+    ensure((Object.hasOwn(reserved, key) || (key === 'grilling' && distribution.installation.project.common)) && config.external.includes(key), `${file} 未声明或仅允许手动调用的外部技能`)
     const sidecar = yaml(text(file), file)
     ensure(sidecar && Object.keys(sidecar).length === 1, `${file} 只允许 x-lw`)
     validate(validateTriggers, sidecar['x-lw'], file)

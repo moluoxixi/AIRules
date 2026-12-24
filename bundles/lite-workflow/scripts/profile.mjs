@@ -52,7 +52,14 @@ export async function localManifest(profile, scratch, installing, plan = build(p
     const target = path.join(source, path.relative(repo, root))
     copy(root, target)
   }
-  git('add', 'bundles', 'capabilities')
+  copy(path.join(repo, 'common'), path.join(source, 'common'))
+  for (const { vendors } of Object.values(manifest.common)) {
+    const vendor = vendors['airules-common']
+    vendor.repo = source
+    for (const { source: relative } of vendor.links)
+      copy(path.join(repo, relative), path.join(source, relative))
+  }
+  git('add', 'bundles', 'capabilities', 'common')
   git('-c', 'user.name=LW local', '-c', 'user.email=local@example.invalid', 'commit', '-qm', 'Compiled LW distribution')
   manifest.vendors['requirement-flow-role'].repo = source
   return manifest

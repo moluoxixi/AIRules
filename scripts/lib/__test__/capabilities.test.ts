@@ -25,28 +25,27 @@ describe('capability composition', () => {
         { kind: 'skills', sourceBaseDir: 'skills/engineering', skills: ['tdd'] },
       ],
     })
-    expect(full[1]?.projections.map(p => p.kind)).toEqual(['namespace', 'namespace'])
+    expect(full[1]?.projections.map(p => p.kind)).toEqual(['skills', 'skills'])
     expect(composeCapabilities(['engineering/tdd', 'engineering'], { roleVendor }))
       .toEqual(composeCapabilities(['engineering'], { roleVendor }))
     for (const name of ['engineering/../tdd', 'engineering/no-such-skill', 'common/grilling', 'toString'])
       expect(() => composeCapabilities([name], { roleVendor })).toThrow(/Unknown capability/u)
   })
 
-  it('includes the skill a shortcut calls exactly once, without picking unrelated siblings', () => {
-    const targets = (names: string[]) => composeCapabilities(names, { roleVendor })[1]!.projections
-      .flatMap(p => p.kind === 'skills' ? p.skills : [])
-      .sort()
-    const shortcut = 'productivity/grill-me'
-    expect(targets([shortcut])).toEqual(['grill-me', 'grilling'])
-    expect(targets([shortcut, 'productivity/grilling'])).toEqual(['grill-me', 'grilling'])
-    expect(targets(['productivity/grilling', shortcut])).toEqual(['grill-me', 'grilling'])
-    expect(targets(['productivity/grilling'])).toEqual(['grilling'])
-    expect(composeCapabilities([shortcut, 'productivity'], { roleVendor }))
-      .toEqual(composeCapabilities(['productivity'], { roleVendor }))
+  it('limits productivity to the five supported skills, including when selected by name', () => {
+    const full = composeCapabilities(['productivity'], { roleVendor })
+    expect(full[1].projections).toEqual([{
+      kind: 'skills',
+      sourceBaseDir: 'skills/productivity',
+      skills: ['grilling', 'teach', 'to-questionnaire', 'wait-what', 'writing-for-agents'],
+    }])
+    for (const old of ['grill-me', 'handoff'])
+      expect(() => composeCapabilities([`productivity/${old}`], { roleVendor })).toThrow(/Unknown capability/u)
+    expect(composeCapabilities(['productivity/grilling', 'productivity'], { roleVendor })).toEqual(full)
   })
 
   it('keeps capability order stable and leaves every input unchanged', () => {
-    const capabilities = ['common', 'coding', 'productivity', 'frontend'] as const
+    const capabilities = ['common', 'hindsight', 'productivity', 'frontend'] as const
     const before = JSON.stringify({ capabilities, roleVendor })
 
     const result = composeCapabilities(capabilities, { roleVendor })
@@ -60,9 +59,7 @@ describe('capability composition', () => {
     expect(result[0]?.projections).toEqual([
       { kind: 'role-assets', sourceDir: 'roles/demo' },
       { kind: 'namespace', sourceDir: 'capabilities/common/skills', output: 'common' },
-      { kind: 'mcp', sourceFile: 'capabilities/common/mcps.json', output: 'mcps/common/mcp.json' },
-      { kind: 'mcp', sourceFile: 'capabilities/coding/mcps.json', output: 'mcps/code/mcp.json' },
-      { kind: 'mcp', sourceFile: 'capabilities/frontend/mcps.json', output: 'mcps/frontend/mcp.json' },
+      { kind: 'namespace', sourceDir: 'capabilities/hindsight/skills', output: 'hindsight' },
     ])
     expect(JSON.stringify({ capabilities, roleVendor })).toBe(before)
 

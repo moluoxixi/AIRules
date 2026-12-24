@@ -1,0 +1,7 @@
+schema_version: 1
+capability_id: context-mode
+tool:
+  source: context-mode
+  version: 2.2.24
+  command: context-mode
+  args: [server]

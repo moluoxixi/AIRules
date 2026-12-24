@@ -36,6 +36,16 @@ def project_receipt(root, project, skill):
             or not isinstance(state.get("files"), dict)):
         raise ValueError("LW 项目安装清单无效")
     files = state["files"]
+    if state.get("assets", {}).get("layer"):
+        common = root / ".airules/common.json"
+        if common.resolve() != common or not common.is_file():
+            raise ValueError("缺少 Common 项目安装清单")
+        shared = json.loads(common.read_bytes())
+        prefix = f"{skill.parents[1].name}/skills/grilling/"
+        if (shared.get("format") != 1 or shared.get("role") != "common"
+                or not isinstance(shared.get("files"), dict)):
+            raise ValueError("Common 项目安装清单无效")
+        files.update({key: value for key, value in shared["files"].items() if key.startswith(prefix)})
     for name in ENTRY_ASSETS:
         asset = skill / name
         if (asset.resolve() != asset or not asset.is_file()

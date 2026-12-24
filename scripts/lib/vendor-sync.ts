@@ -102,9 +102,13 @@ function getSparsePatterns(vendor: Vendor): string[] {
   if (!vendor.links?.length)
     return []
   const topDirs = new Set<string>()
+  if (path.basename(vendor.cloneDir) === 'airules-common')
+    topDirs.add('common')
   for (const link of vendor.links) {
-    const first = link.source.split('/')[0]
-    if (first)
+    const [first, name] = link.source.split('/')
+    if ((first === 'bundles' || first === 'capabilities') && /^[a-z0-9][a-z0-9_-]*$/u.test(name ?? ''))
+      topDirs.add(`${first}/${name}`)
+    else if (first)
       topDirs.add(first)
   }
   return [...topDirs]
@@ -251,4 +255,18 @@ export function verifyVendorRepoRevision(homeDir: string, vendor: Vendor): void 
   if (actual !== vendor.revision) {
     throw new Error(`Pinned vendor checkout drifted: ${cloneDir} is ${actual}, expected ${vendor.revision}`)
   }
+}
+
+// A pinned upstream can supply skills to several layers in one transaction.
+export function projectVendors(...layers: Record<string, Vendor>[]) {
+  const vendors = new Map<string, Vendor>()
+  for (const layer of layers) {
+    for (const [id, vendor] of Object.entries(layer)) {
+      const other = vendors.get(id)
+      if (other && (other.repo !== vendor.repo || other.revision !== vendor.revision))
+        throw new Error(`Conflicting Common and bundle sources: ${id}`)
+      vendors.set(id, other ? { ...vendor, links: [...other.links, ...vendor.links] } : vendor)
+    }
+  }
+  return vendors
 }

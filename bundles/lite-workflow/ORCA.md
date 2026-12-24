@@ -61,7 +61,7 @@ orca bot set --environment local --bot 'LW 项目负责人' --model 'ccs-ai/gpt-
 
 ### 3.1 生成同版的安装内容
 
-以下命令由安装用的 AI 在完整套装目录执行，后续步骤沿用同一个临时目录。先查 npm 最新稳定版并固定本次使用的安装器版本。先确认分发源与本地 LW 0.25.0 和九岗位清单一致。候选版未同步时保留现有安装。升级时换成与套装匹配的安装器。先核对来源和版本，安装器会拉取套装并执行它声明的必需脚本。任一步失败先停，保留现有 Bot。
+以下命令由安装用的 AI 在完整套装目录执行，后续步骤沿用同一个临时目录。先查 npm 最新稳定版并固定本次使用的安装器版本。先确认分发源与本地 LW 0.26.0 和九岗位清单一致。候选版未同步时保留现有安装。升级时换成与套装匹配的安装器。先核对来源和版本，安装器会拉取套装并执行它声明的必需脚本。任一步失败先停，保留现有 Bot。
 
 ```sh
 set -eu
@@ -148,7 +148,7 @@ AIRULES="$LW_STAGE/cli/node_modules/.bin/airules"
 | 检查 | 通过依据 |
 | --- | --- |
 | 配置 | 十个唯一身份、模型和群成员已核对。灵魂只含原有内容、短指引和本岗触发条件。相对链接可读，九份岗位流程保留源 TOML 职责，负责人职责和正式流程与同版原件一致，保留四项人工决定、分轮澄清、TDD 和修复规则。 |
-| 技能绑定 | 每条条件与岗位匹配，Skill、调用策略和引用资料均在正确位置，摘要一致。LW 0.25.0 默认版为 9 个岗位、24 个不同的 Skill、52 条触发条件。升级后按对应版本重新计算。 |
+| 技能绑定 | 每条条件与岗位匹配，Skill、调用策略和引用资料均在正确位置，摘要一致。LW 0.26.0 默认版为 9 个岗位、24 个不同的 Skill、52 条触发条件。升级后按对应版本重新计算。 |
 | 全员可达 | 一条无点名的请求首先由负责人接收。负责人点名后，九位成员各自真实回话。 |
 | 正常交接 | 负责人交给产品经理，产品经理给出归属建议并交回，负责人据此请本人确认归属。没有重复派单、越权登记或提前开工。 |
 | 方法咨询 | 日常称呼能找到正确成员。成员用例子解释，负责人收回结果后作答即停，不启动研发。 |
@@ -211,6 +211,9 @@ pairs = re.findall(r"^\| (LW [^|]+?) \| \[(lw-[a-z-]+)\]\(agents/\2\.toml\)", gu
 team = {"LW 项目负责人": "lead", **dict(pairs)}
 require(len(pairs) == 9 and len(team) == len(set(team.values())) == 10, "请核对角色表")
 state = json.loads(regular(source / ".airules/lite-workflow.json"))
+common = json.loads(regular(source / ".airules/common.json"))
+require(common["role"] == "common" and "codex" in common["hosts"], "公共技能未在 Codex 安装")
+state["files"].update({k: v for k, v in common["files"].items() if k.startswith(".agents/skills/grilling/")})
 version = re.search(r"(?m)^role_version: (\S+)$", Path("role.yaml").read_text(encoding="utf-8"))
 require(version and state["version"] == version[1] and state["role"] == "lite-workflow"
         and state["hosts"] == ["codex"] and state["assets"]["localSkills"] == [], "套装或默认配置不符")
@@ -233,6 +236,7 @@ def shared_reference(filename):
 lead_refs = {"lw/lead.md": shared_reference("lw-lead.md"), "lw/flow.md": shared_reference("flow.md"),
              "lw/handoff.md": (dispatch + "\n").encode()}
 base = json.loads(asset(".airules/lite-workflow.runtime/base.json"))
+base["requiredSkillFiles"]["grilling"] = ["agents/openai.yaml"]
 routes = {slug: [] for _, slug in pairs}
 require(set(base["templates"]) == set(routes), "岗位与安装版本不符")
 for name, rule in base["rules"].items():
