@@ -42,5 +42,5 @@ async def check(root):
     assert note.read_bytes() == before
 
 
-with tempfile.TemporaryDirectory(prefix="airules-bm-") as directory:
+with tempfile.TemporaryDirectory(prefix="airules bm ") as directory:
     asyncio.run(check(Path(directory).resolve()))

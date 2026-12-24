@@ -69,8 +69,8 @@ def main():
         args = ["project", "index", identity]
     else:
         args += ["--project", identity]
-    os.chdir(root)
-    os.execve(sys.executable, [*command, *args], env)
+    # subprocess quotes the Python -c argument on Windows and waits for the server.
+    subprocess.run([*command, *args], cwd=root, env=env, check=True)
 
 
 if __name__ == "__main__":
