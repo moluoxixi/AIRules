@@ -1,5 +1,6 @@
+import type { Memory, VendorManifest } from './types/manifest.js'
 import { execFileSync } from 'node:child_process'
-import { lstatSync, realpathSync } from 'node:fs'
+import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,7 +18,7 @@ import { resolveRoleManifestPath } from './roles.js'
 import { assertProjectionDirectory } from './skill-projection.js'
 import { cleanupEmptyVendorSkillDirectories, rebuildVendorAssets } from './vendor-staging.js'
 import { ensureVendorRepo, preflightVendorRepo, verifyVendorRepoRevision } from './vendor-sync.js'
-import { loadVendorManifest } from './vendors.js'
+import { commonSources, loadVendorManifest } from './vendors.js'
 import { verifyGlobalAgentSkills, verifyHostStatus, verifyInstalledRole } from './verify.js'
 
 export interface ToolPaths {
@@ -37,6 +38,10 @@ export interface SyncOptions {
   role: string
   skipVendors: boolean
   verify: boolean
+  memory?: Memory
+  update?: boolean
+  extensions?: boolean
+  defaultHost?: boolean
 }
 
 export interface SyncResult {
@@ -47,6 +52,8 @@ export interface SyncResult {
 }
 
 export interface VerifyOptions {
+  defaultHost?: boolean
+  extensions?: boolean
   home: string
   userHome?: string
   project?: string
@@ -77,8 +84,16 @@ export function resolveToolPaths(repoRoot: string, home: string, userHome: strin
     moluoHome,
     userHome: path.resolve(userHome ?? os.homedir()),
     role,
-    manifestPath: resolveManifestPath(resolvedRepoRoot, role),
+    manifestPath: role === 'common' ? path.join(resolvedRepoRoot, 'common/manifest.yaml') : resolveManifestPath(resolvedRepoRoot, role),
   }
+}
+
+async function toolManifest(paths: ToolPaths): Promise<VendorManifest> {
+  if (paths.role !== 'common')
+    return loadVendorManifest(paths.manifestPath)
+  const common = commonSources()
+  const version = common.hindsight.spec.version
+  return { version: 1, hosts: HOST_IDS, project: { version, common: version, agents: [], commands: [] }, vendors: {}, common }
 }
 
 export function resolveHostTargets(host: string, supportedHosts?: string[]): string[] {
@@ -115,11 +130,20 @@ function syncVendorsIfNeeded(paths: ToolPaths, skipVendors: boolean, manifest: A
 export async function syncToHosts(options: SyncOptions): Promise<SyncResult> {
   const invocationDir = process.cwd()
   const paths = resolveToolPaths(options.repoRoot, options.home, options.userHome, options.role)
-  const manifest = await loadVendorManifest(paths.manifestPath)
+  const manifest = await toolManifest(paths)
   const targets = resolveHostTargets(options.host, roleSupportedHosts(paths, manifest))
+  if (!manifest.project?.common && (options.memory || options.update || options.extensions))
+    throw new Error('These options require a Common project')
   if (manifest.project || options.project !== undefined) {
-    const project = runProject('install', manifest, paths, targets, options.project, options.skipVendors)
-    return { project, moluoHome: paths.moluoHome, projectedHosts: targets, skippedHosts: [] }
+    const directory = options.project ?? (manifest.project?.common ? process.cwd() : undefined)
+    const selected = options.defaultHost && manifest.project?.common ? [] : targets
+    const project = runProject('install', manifest, paths, selected, directory, options.skipVendors, false, {
+      memory: options.memory,
+      update: options.update,
+      extensions: options.extensions,
+    })
+    const receipt = JSON.parse(readFileSync(path.join(project, '.airules', `${paths.role}.json`), 'utf8'))
+    return { project, moluoHome: paths.moluoHome, projectedHosts: receipt.hosts, skippedHosts: [] }
   }
   const projectedHosts: string[] = []
   const skippedHosts: string[] = []
@@ -227,11 +251,12 @@ function runOptionalSetup(paths: ToolPaths, host: string, script: string, invoca
 
 export async function verifyHosts(options: VerifyOptions): Promise<string[]> {
   const paths = resolveToolPaths(options.repoRoot, options.home, options.userHome, options.role)
-  const manifest = await loadVendorManifest(paths.manifestPath)
+  const manifest = await toolManifest(paths)
   const targets = resolveHostTargets(options.host, roleSupportedHosts(paths, manifest))
   if (manifest.project || options.project !== undefined) {
-    runProject('verify', manifest, paths, targets, options.project)
-    return targets
+    const directory = options.project ?? (manifest.project?.common ? process.cwd() : undefined)
+    const project = runProject('verify', manifest, paths, targets, directory, false, !!options.defaultHost, { extensions: options.extensions })
+    return options.defaultHost ? JSON.parse(readFileSync(path.join(project, '.airules', `${paths.role}.json`), 'utf8')).hosts : targets
   }
   const verifiedHosts: string[] = []
   const failedHosts: string[] = []
@@ -262,7 +287,8 @@ export async function verifyHosts(options: VerifyOptions): Promise<string[]> {
 
 export async function uninstallProject(options: VerifyOptions): Promise<string> {
   const paths = resolveToolPaths(options.repoRoot, options.home, options.userHome, options.role)
-  const manifest = await loadVendorManifest(paths.manifestPath)
+  const manifest = await toolManifest(paths)
   const targets = resolveHostTargets(options.host, roleSupportedHosts(paths, manifest))
-  return runProject('uninstall', manifest, paths, targets, options.project, false, options.host === 'all')
+  const directory = options.project ?? (manifest.project?.common ? process.cwd() : undefined)
+  return runProject('uninstall', manifest, paths, targets, directory, false, options.host === 'all')
 }

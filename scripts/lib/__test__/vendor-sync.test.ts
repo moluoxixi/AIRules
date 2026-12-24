@@ -383,6 +383,10 @@ it('ensureVendorRepo - 远程仓库只检出配置需要的 sparse 目录', () =
     git(remoteWork, ['checkout', '-b', 'main'])
     fs.mkdirSync(path.join(remoteWork, 'skills', 'demo'), { recursive: true })
     fs.mkdirSync(path.join(remoteWork, 'docs'), { recursive: true })
+    for (const dir of ['capabilities/selected', 'capabilities/unselected', 'bundles/selected', 'bundles/unselected']) {
+      fs.mkdirSync(path.join(remoteWork, dir), { recursive: true })
+      fs.writeFileSync(path.join(remoteWork, dir, 'SKILL.md'), 'demo\n')
+    }
     fs.writeFileSync(path.join(remoteWork, 'skills', 'demo', 'SKILL.md'), 'remote\n')
     fs.writeFileSync(path.join(remoteWork, 'docs', 'README.md'), 'docs\n')
     commitAll(remoteWork, 'initial remote')
@@ -395,10 +399,20 @@ it('ensureVendorRepo - 远程仓库只检出配置需要的 sparse 目录', () =
         kind: 'skill',
         source: 'skills/demo',
         target: 'vendor/skills/demo',
+      }, {
+        kind: 'skill',
+        source: 'capabilities/selected',
+        target: 'vendor/skills/selected',
+      }, {
+        kind: 'role-assets-dir',
+        source: 'bundles/selected',
+        target: 'vendor/roles/selected',
       }],
     })
 
     assert.ok(fs.existsSync(path.join(cloneDir, 'skills', 'demo', 'SKILL.md')))
+    for (const dir of ['capabilities', 'bundles'])
+      assert.deepEqual(fs.readdirSync(path.join(cloneDir, dir)), ['selected'])
     assert.equal(fs.existsSync(path.join(cloneDir, 'docs', 'README.md')), false)
   })
 }, GIT_INTEGRATION_TIMEOUT_MS)
@@ -415,6 +429,10 @@ it('ensureVendorRepo - 远程仓库重跑时修复历史空 sparse pattern', () 
     git(remoteWork, ['checkout', '-b', 'main'])
     fs.mkdirSync(path.join(remoteWork, 'skills', 'demo'), { recursive: true })
     fs.mkdirSync(path.join(remoteWork, 'docs'), { recursive: true })
+    for (const dir of ['capabilities/selected', 'capabilities/unselected', 'bundles/selected', 'bundles/unselected']) {
+      fs.mkdirSync(path.join(remoteWork, dir), { recursive: true })
+      fs.writeFileSync(path.join(remoteWork, dir, 'SKILL.md'), 'demo\n')
+    }
     fs.writeFileSync(path.join(remoteWork, 'skills', 'demo', 'SKILL.md'), 'remote\n')
     fs.writeFileSync(path.join(remoteWork, 'docs', 'README.md'), 'docs\n')
     commitAll(remoteWork, 'initial remote')

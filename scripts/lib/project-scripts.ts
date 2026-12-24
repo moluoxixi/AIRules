@@ -69,6 +69,7 @@ export function runRequiredScripts(
   hosts: string[],
   manifest: ProjectManifest,
   sources: ReturnType<typeof projectSources>,
+  root: string,
 ) {
   const scripts = manifest.project.requiredScripts
   if (!scripts)
@@ -91,6 +92,15 @@ export function runRequiredScripts(
         fs.copyFileSync(path.join(declarations, name), path.join(runtime, 'hosts', name), fs.constants.COPYFILE_EXCL)
     }
   }
+  const skills = [...sources.skills]
+  for (const name of manifest.project.orchestration?.external ?? []) {
+    if (manifest.project.common && !skills.some(skill => skill.name === name)) {
+      const source = path.join(root, '.airules/common/development/skills', requireRoleName(name))
+      if (!fs.lstatSync(path.join(source, 'SKILL.md'), { throwIfNoEntry: false })?.isFile())
+        throw new Error(`Common skill missing: ${name}`)
+      skills.push({ name, source, owned: false })
+    }
+  }
   const context = JSON.stringify({
     format: 1,
     role,
@@ -99,7 +109,7 @@ export function runRequiredScripts(
     ...(manifest.packages?.length ? { packages: manifest.packages } : {}),
     requiredSkillFiles: manifest.requiredSkillFiles,
     roleSource: sources.roleSource,
-    skills: sources.skills,
+    skills,
   })
   const env = Object.fromEntries(Object.entries(process.env)
     .filter(([key]) => /^(?:PATH|SYSTEMROOT|WINDIR|PATHEXT|TEMP|TMP|TMPDIR|LANG|LC_ALL)$/iu.test(key)))

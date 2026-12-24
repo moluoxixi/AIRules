@@ -1,18 +1,14 @@
 schema_version: 2
 role_id: moluoxixi
-role_version: 0.5.1
+role_version: 0.6.0
 status: experimental
 canonical_root: bundles/moluoxixi
 description: Publishable role-local Moluoxixi packages and project initialization with shared development capabilities.
 extends_roles: []
 provides:
-  capabilities:
-    - common
-    - coding
-    - productivity
-    - frontend
+  capabilities: []
 installation:
-  project: {agents: [], commands: []}
+  project: {common: ^1.0.0, agents: [], commands: []}
   assets:
     skills: skills
     mcp: mcp
@@ -31,6 +27,8 @@ installation:
       path: packages/cli
   distribution:
     bootstrap_manifest: role.yaml
+    required_skill_files:
+      init-project: [SKILL.md]
     full_role_path_required: true
     npm_embedded_source: false
   entrypoints:

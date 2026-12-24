@@ -123,9 +123,9 @@ export function composeFiles(root: string, base: Base, hosts: string[]) {
   const input = path.join(root, '.airules', role)
   const profile = selectedProfile(input, project.agents)
   const local = new Map<string, ReturnType<typeof skillFiles>>()
-  const reserved = new Set([...Object.keys(requiredSkillFiles), ...project.commands].map(key => key.toLowerCase()))
+  const reserved = new Set([...Object.keys(requiredSkillFiles), ...external, ...project.commands].map(key => key.toLowerCase()))
   for (const key of [...skills, ...external]) {
-    if (!Object.hasOwn(requiredSkillFiles, key))
+    if (!Object.hasOwn(requiredSkillFiles, key) && !(project.common && external.includes(key)))
       throw new Error(`未分发岗位技能 ${key}`)
     bindRoutes(routes, key, base.rules[key], key)
   }

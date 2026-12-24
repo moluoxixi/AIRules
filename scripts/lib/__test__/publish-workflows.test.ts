@@ -27,6 +27,7 @@ describe('package publication workflows', () => {
     expect(workflow.on.push.branches).toEqual(['main'])
     expect(workflow.on.push.paths).toContain('package.json')
     expect(workflow.on.push.paths).toContain('hosts/**')
+    expect(workflow.on.push.paths).toContain('common/**')
     expect(workflow.on.push.paths).toContain('bundles/*/constants/**')
     expect(workflow.on.push.tags).toBeUndefined()
     expect(workflow.on.workflow_dispatch).toBeUndefined()
@@ -40,6 +41,7 @@ describe('package publication workflows', () => {
 
     expect(workflow.on.push.branches).toEqual(['main'])
     expect(workflow.on.push.paths).toContain('bundles/*/packages/**')
+    expect(workflow.on.push.paths).not.toContain('common/**')
     expect(workflow.on.push.tags).toBeUndefined()
     expect(workflow.on.workflow_dispatch).toBeUndefined()
     expect(raw).toContain('prepare-latest --role')

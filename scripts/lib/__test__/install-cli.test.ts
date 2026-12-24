@@ -97,7 +97,7 @@ it('documents package installation without a source-link workflow', () => {
   expect(fs.existsSync(path.join(repoRoot, 'README-zh.md'))).toBe(false)
 })
 
-it.each(['install', 'sync', 'verify'])('%s rejects a missing role', (command) => {
+it.each(['install', 'sync', 'update'])('%s rejects a missing role', (command) => {
   const result = runCli([command])
 
   expect(result.status).toBe(1)

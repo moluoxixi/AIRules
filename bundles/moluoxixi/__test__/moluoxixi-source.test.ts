@@ -176,7 +176,7 @@ describe('moluoxixi finalized role assets', () => {
   it('maps native assets and distributes the self-contained initializer', async () => {
     const manifest = readRoleManifest()
     expect(manifest).toMatchObject({
-      provides: { capabilities: ['common', 'coding', 'productivity', 'frontend'] },
+      provides: { capabilities: [] },
       installation: {
         assets: {
           mcp: 'mcp',
@@ -195,7 +195,7 @@ describe('moluoxixi finalized role assets', () => {
       },
       canonical_root: 'bundles/moluoxixi',
       role_id: 'moluoxixi',
-      role_version: '0.5.1',
+      role_version: '0.6.0',
     })
     expect(fs.statSync(resolveRolePath(manifest.installation.assets.skills)).isDirectory()).toBe(true)
     expect(fs.statSync(resolveRolePath(manifest.installation.assets.mcp)).isDirectory()).toBe(true)
@@ -223,27 +223,22 @@ describe('moluoxixi finalized role assets', () => {
       ],
     })
     const loaded = await loadVendorManifest(resolveRolePath('role.yaml'))
-    expect(Object.keys(loaded.vendors)).toEqual(['moluoxixi', 'hindsight-memory', 'mattpocock', 'anthropic-skills'])
+    expect(Object.keys(loaded.vendors)).toEqual(['moluoxixi'])
     expect(loaded.vendors.moluoxixi?.setup).toBeUndefined()
     expect(loaded.vendors.moluoxixi?.links).toEqual([
       { kind: 'role-assets-dir', source: 'bundles/moluoxixi', target: 'vendor' },
-      { kind: 'namespace-dir', source: 'capabilities/common/skills', target: 'vendor/skills/common' },
-      { kind: 'mcp-file', source: 'capabilities/common/mcps.json', target: 'vendor/mcps/common/mcp.json' },
-      { kind: 'mcp-file', source: 'capabilities/coding/mcps.json', target: 'vendor/mcps/code/mcp.json' },
-      { kind: 'mcp-file', source: 'capabilities/frontend/mcps.json', target: 'vendor/mcps/frontend/mcp.json' },
     ])
-    expect(loaded.vendors.mattpocock).toMatchObject({
-      repo: mattSkillsSource,
-      revision: mattSkillsRevision,
-      links: [
-        {
-          kind: 'namespace-dir',
-          source: 'skills/productivity',
-          target: 'vendor/skills/productivity',
-        },
-      ],
-    })
-    expect(loaded.vendors['anthropic-skills']).toMatchObject({
+    expect(loaded.project?.common).toBe('^1.0.0')
+    const shared = loaded.common!.hindsight.vendors
+    expect(shared.mattpocock).toMatchObject({ repo: mattSkillsSource, revision: mattSkillsRevision })
+    expect(shared.mattpocock.links.map(link => path.basename(link.source))).toEqual([
+      'grilling',
+      'teach',
+      'to-questionnaire',
+      'wait-what',
+      'writing-for-agents',
+    ])
+    expect(shared['anthropic-skills']).toMatchObject({
       repo: anthropicSkillsSource,
       revision: anthropicSkillsRevision,
       links: [
@@ -254,7 +249,7 @@ describe('moluoxixi finalized role assets', () => {
         },
       ],
     })
-    expect(loaded.vendors['hindsight-memory']).toMatchObject({
+    expect(shared['hindsight-memory']).toMatchObject({
       repo: 'https://github.com/vectorize-io/hindsight.git',
       revision: '9269b88417ed263e5a8350f2e416ca2b322756b1',
       links: [

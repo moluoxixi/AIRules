@@ -1,0 +1,6 @@
+schema_version: 1
+capability_id: ast-grep
+tool:
+  source: '@ast-grep/cli'
+  version: 0.51.4
+  command: ast-grep

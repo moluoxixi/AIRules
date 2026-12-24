@@ -14,7 +14,7 @@ try {
   const setupScript = path.join(sandbox.root, 'setup.mjs')
   writeFile(setupScript, 'import fs from "node:fs"; fs.appendFileSync(process.argv[2], "setup\\n");\n')
   for (const [role, parents, capabilities] of [
-    ['base', [], ['common']],
+    ['base', [], ['common', 'hindsight', 'ego-browser']],
     ['left', ['base'], ['productivity']],
     ['right', ['base'], ['common', 'frontend']],
     ['diamond', ['left', 'right'], ['common']],
@@ -61,22 +61,39 @@ try {
     }
     console.log(`Remote vendor verified: ${name}@${vendor.revision}`)
   }
-  for (const skill of ['hindsight-memory', 'hindsight-docs', 'grilling', 'frontend-design'])
+  for (const skill of ['hindsight-memory', 'hindsight-docs', 'grilling', 'frontend-design', 'ego-browser'])
     assert.equal(expected.has(skill), true, `Missing real upstream skill: ${skill}`)
-  const { claude, codex } = assertInstalledHosts(sandbox, [...expected.keys()], ['hindsight', 'playwright'])
-  assert.deepEqual(claude.mcpServers.hindsight, { type: 'http', url: 'http://localhost:8888/mcp/' })
-  assert.match(codex, /url = "http:\/\/localhost:8888\/mcp\/"/u)
+  assertInstalledHosts(sandbox, [...expected.keys()], [])
   for (const [name, source] of expected)
     assert.deepEqual(fs.readFileSync(path.join(sandbox.home, 'vendor', 'skills', name, 'SKILL.md')), fs.readFileSync(source))
   const visualization = path.join('skills', 'hindsight-memory', 'assets', 'compose.yaml')
   assert.deepEqual(
     fs.readFileSync(path.join(sandbox.home, 'vendor', visualization)),
-    fs.readFileSync(path.join(sandbox.home, 'vendor', 'repos', 'diamond-role', 'capabilities', 'common', visualization)),
+    fs.readFileSync(path.join(sandbox.home, 'vendor', 'repos', 'diamond-role', 'capabilities', 'hindsight', visualization)),
   )
   assert.equal(fs.readFileSync(marker, 'utf8'), 'setup\n')
   const verified = sandbox.cli('verify')
   assert.equal(verified.status, 0, `${verified.stdout}\n${verified.stderr}`)
-  console.log(`Remote diamond installation verified: ${expected.size} real skills, memory visualization, two MCP servers, and two hosts.`)
+  const project = path.join(sandbox.root, 'project')
+  fs.mkdirSync(project)
+  const workflow = await loadVendorManifest(path.join(packageRoot, 'bundles/matt/role.yaml'))
+  workflow.vendors['matt-role'].revision = revision
+  workflow.common.hindsight.vendors['airules-common'].revision = revision
+  const { runProject } = await import(pathToFileURL(path.join(sandbox.runtime, 'dist/scripts/lib/project-install.js')).href)
+  const paths = { role: 'matt', userHome: sandbox.userHome, moluoHome: sandbox.home }
+  const operation = action => runProject(action, workflow, paths, ['codex', 'claude'], project, false, true)
+  operation('install')
+  operation('verify')
+  for (const host of ['.agents', '.claude']) {
+    const skills = fs.readdirSync(path.join(project, host, 'skills'))
+    assert.equal(skills.length, 29)
+    assert.ok(skills.includes('ego-browser') && skills.includes('grilling'))
+  }
+  const mcp = JSON.parse(fs.readFileSync(path.join(project, '.mcp.json'), 'utf8'))
+  assert.deepEqual(Object.keys(mcp.mcpServers).sort(), ['codegraph', 'context-mode', 'context7', 'hindsight'])
+  operation('uninstall')
+  assert.deepEqual(fs.readdirSync(project), [])
+  console.log(`Remote diamond installation verified: ${expected.size} real skills, memory visualization and two hosts.`)
 }
 finally {
   fs.rmSync(sandbox.root, { recursive: true, force: true })

@@ -213,7 +213,7 @@ describe('init-project skill', () => {
     const stagedSkill = path.join(inventory.project, '.agents/skills', 'init-project')
     const installedRole = path.join(inventory.project, '.airules')
 
-    expect(inventory.skills).toEqual(['init-project'])
+    expect(inventory.skills).toEqual(['init-project', ...inventory.common].sort())
     expect(walkFiles(stagedSkill)).toEqual([...walkFiles(skillRoot), 'scripts/airules-hosts.json'].sort())
     expect(fs.existsSync(path.join(stagedSkill, 'scripts', 'install-extension.mjs'))).toBe(true)
     expect(fs.existsSync(path.join(stagedSkill, 'scripts', 'localize-bootstrap.mjs'))).toBe(true)

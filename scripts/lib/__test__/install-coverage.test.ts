@@ -878,12 +878,12 @@ it('vendors - roleVendor 清单从 role.yaml 组合 capabilities 并校验契约
     await assert.rejects(() => loadVendorManifest(manifestPath), /role\.yaml contract is missing/)
 
     const contractPath = path.join(roleRoot, 'role.yaml')
-    writeFile(contractPath, 'role_id: demo\ncapabilities:\n  - coding\nrole_vendor_position: after\n')
+    writeFile(contractPath, 'role_id: demo\ncapabilities:\n  - ego-browser\nrole_vendor_position: after\n')
     const composed = await loadVendorManifest(manifestPath)
     assert.deepEqual(Object.keys(composed.vendors), ['demo'])
     assert.deepEqual(composed.vendors.demo.links, [
       { kind: 'role-assets-dir', source: 'roles/demo', target: 'vendor' },
-      { kind: 'mcp-file', source: 'capabilities/coding/mcps.json', target: 'vendor/mcps/code/mcp.json' },
+      { kind: 'namespace-dir', source: 'capabilities/ego-browser/skills', target: 'vendor/skills/ego-browser', setup: undefined },
     ])
 
     writeFile(contractPath, 'role_id: demo\ncapabilities: []\n')
@@ -892,13 +892,13 @@ it('vendors - roleVendor 清单从 role.yaml 组合 capabilities 并校验契约
     writeFile(contractPath, 'role_id: demo\ncapabilities:\n  - nonsense\n')
     await assert.rejects(() => loadVendorManifest(manifestPath), /unknown capability "nonsense"/)
 
-    writeFile(contractPath, 'role_id: demo\ncapabilities:\n  - coding\n  - coding\n')
-    await assert.rejects(() => loadVendorManifest(manifestPath), /duplicate capability "coding"/)
+    writeFile(contractPath, 'role_id: demo\ncapabilities:\n  - ego-browser\n  - ego-browser\n')
+    await assert.rejects(() => loadVendorManifest(manifestPath), /duplicate capability "ego-browser"/)
 
-    writeFile(contractPath, 'role_id: demo\ncapabilities:\n  - coding\nrole_vendor_position: middle\n')
+    writeFile(contractPath, 'role_id: demo\ncapabilities:\n  - ego-browser\nrole_vendor_position: middle\n')
     await assert.rejects(() => loadVendorManifest(manifestPath), /"role_vendor_position" must be "before" or "after"/)
 
-    writeFile(contractPath, 'role_id: demo\ncapabilities:\n  - coding\nrole_vendor_position: after\n')
+    writeFile(contractPath, 'role_id: demo\ncapabilities:\n  - ego-browser\nrole_vendor_position: after\n')
     const invalidRoleVendorManifest = path.join(roleRoot, 'constants', 'invalid.mjs')
     writeFile(invalidRoleVendorManifest, `export const roleVendor = { name: 'demo' }\n`)
     await assert.rejects(() => loadVendorManifest(invalidRoleVendorManifest), /"roleVendor" must be a vendor definition/)

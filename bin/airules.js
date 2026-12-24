@@ -27,6 +27,8 @@ function updateBeforeInstall() {
     args: args.slice(1),
     allowPositionals: true,
     options: {
+      'memory': { type: 'string' },
+      'extensions': { type: 'boolean' },
       'help': { type: 'boolean', short: 'h' },
       'home': { type: 'string' },
       'host': { type: 'string' },
@@ -49,10 +51,15 @@ function updateBeforeInstall() {
   if (role === undefined || !/^[a-z0-9][a-z0-9-]{0,62}$/u.test(role))
     return
 
+  if (['general', 'development', 'common', 'memory-superpowers'].includes(role))
+    return
   const repoRoot = path.resolve(optionValue('--repo-root') ?? packageRoot)
   // Resolve project scope before any checkout update, even on a missing flag.
   const bootstrap = path.join(repoRoot, 'bundles', role, 'role.yaml')
-  if (existsSync(bootstrap) && parse(readFileSync(bootstrap, 'utf8'))?.installation?.project)
+  const project = existsSync(bootstrap) && parse(readFileSync(bootstrap, 'utf8'))?.installation?.project
+  if (project?.common)
+    return
+  if (project)
     throw new Error(`${role} requires --project <directory>`)
   const update = updateRepository(repoRoot, { rebuild: repoRoot === packageRoot })
   if (update.kind === 'package') {

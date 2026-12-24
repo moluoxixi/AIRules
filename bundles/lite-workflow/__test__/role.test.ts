@@ -400,10 +400,8 @@ it.concurrent('checks compatibility of legacy projections for the LW entry and C
     }
 
     // Losing a manual entry's policy or a shared helper must not replace a healthy installation.
-    for (const name of [...shared, 'grill-me', 'handoff']) {
-      const root = shared.includes(name)
-        ? path.join(homeDir, vendor.cloneDir, 'capabilities/workflow-tools/skills')
-        : path.join(homeDir, manifest.vendors.mattpocock.cloneDir, 'skills/productivity')
+    for (const name of shared) {
+      const root = path.join(homeDir, vendor.cloneDir, 'capabilities/workflow-tools/skills')
       const asset = path.join(name, 'agents', 'openai.yaml')
       const upstream = path.join(root, asset)
       const original = readFileSync(upstream)
@@ -436,7 +434,7 @@ it.concurrent('checks compatibility of legacy projections for the LW entry and C
 it.concurrent.each(['test_codex_host.py', 'test_evidence.py', 'test_panorama.py', 'test_ponytail.py', 'test_lw_connect.py'])(regressionName, runRegression, regressionTimeout)
 it.sequential.each(['test_second_projects.py', 'test_workflow_conflicts.py'])(regressionName, runRegression, regressionTimeout)
 
-it('requires an explicit project for LW before touching a user home or downloading vendors', async () => {
+it('keeps the current project separate from the legacy user installer', async () => {
   const sandbox = mkdtempSync(path.join(os.tmpdir(), 'lw-scope-'))
   try {
     const options = {
@@ -448,9 +446,9 @@ it('requires an explicit project for LW before touching a user home or downloadi
       skipVendors: true,
       verify: true,
     }
-    await expect(syncToHosts(options)).rejects.toThrow(/--project/u)
-    await expect(verifyHosts(options)).rejects.toThrow(/--project/u)
-    await expect(uninstallProject(options)).rejects.toThrow(/--project/u)
+    await expect(syncToHosts(options)).rejects.toThrow(/--skip-vendors/u)
+    await expect(verifyHosts(options)).rejects.toThrow(/Missing project installation/u)
+    await expect(uninstallProject(options)).rejects.toThrow(/Missing project installation/u)
     const manifestPath = path.join(bundleDirectory, 'role.yaml')
     const manifest = await loadVendorManifest(manifestPath)
     await expect(rebuildVendorAssets({ homeDir: options.home, role: bundle, manifestPath, manifest })).rejects.toThrow(/--project/u)
@@ -574,6 +572,8 @@ it.concurrent('installs all LW assets per project and binds each role to that in
   try {
     const manifest = await loadVendorManifest(path.join(bundleDirectory, 'role.yaml'))
     expect(Object.keys(manifest.requiredSkillFiles!).sort()).toEqual(skills)
+    const installedSkills = [...skills, ...Object.values(manifest.common!.hindsight.spec.groups).flat()].sort()
+    expect(installedSkills).toHaveLength(45)
     expect(manifest.project?.commands).toEqual(['lw-evolution', 'lw-experience'])
     expect(manifest.optionalSetup).toBeUndefined()
     const source = await stageProject(upstream, manifest)
@@ -593,7 +593,7 @@ it.concurrent('installs all LW assets per project and binds each role to that in
       const result = await syncToHosts({ ...options, project })
       expect(result.project).toBe(project)
       expect(await verifyHosts({ ...options, project })).toEqual(['codex'])
-      expect(readdirSync(path.join(project, '.agents/skills')).sort()).toEqual([...skills, 'lw-evolution', 'lw-experience'].sort())
+      expect(readdirSync(path.join(project, '.agents/skills')).sort()).toEqual([...installedSkills, 'lw-evolution', 'lw-experience'].sort())
       for (const name of manifest.project!.agents) {
         const template = readFileSync(path.join(source, 'agents', `${name}.toml`), 'utf8')
         const rendered = readFileSync(path.join(project, '.codex/agents', `${name}.toml`), 'utf8')
@@ -609,7 +609,7 @@ it.concurrent('installs all LW assets per project and binds each role to that in
       expect(readFileSync(path.join(project, '.agents', flowPolicy))).toEqual(readFileSync(path.join(source, flowPolicy)))
       expect(readFileSync(path.join(project, '.agents/skills/tdd/agents/openai.yaml'), 'utf8')).toBe('interface: {}\n')
       expect(existsSync(path.join(project, '.codex/skills'))).toBe(false)
-      expect(readdirSync(path.join(project, '.airules')).sort()).toEqual(['lite-workflow.json', 'lite-workflow.runtime'])
+      expect(readdirSync(path.join(project, '.airules')).sort()).toEqual(['.gitignore', 'bundles', 'common', 'common.json', 'config.yaml', 'lite-workflow.json', 'lite-workflow.runtime', 'shared'])
       expect(snapshot(userHome)).toEqual(userBefore)
     }
 
@@ -732,7 +732,7 @@ it.concurrent('installs all LW assets per project and binds each role to that in
     expect(claudeRun('role.py', 'lw-ui').status).toBe(0)
     writeFileSync(design, designSource)
     expect(invoke(first, 'lw-ui').status).toBe(0)
-    expect(readdirSync(path.join(first, '.claude/skills')).sort()).toEqual(skills)
+    expect(readdirSync(path.join(first, '.claude/skills')).sort()).toEqual(installedSkills)
     for (const name of ['reframe', 'sharpen']) {
       const root = path.join(first, '.claude/skills', name)
       expect(readFileSync(path.join(root, 'SKILL.md'), 'utf8')).toContain('disable-model-invocation: true')

@@ -1,18 +1,14 @@
 schema_version: 2
 role_id: trellis
-role_version: 0.6.1
+role_version: 0.7.0
 status: stable
 canonical_root: bundles/trellis
 description: Installs Trellis and native project initialization with shared development capabilities.
 extends_roles: []
 provides:
-  capabilities:
-    - common
-    - coding
-    - productivity
-    - frontend
+  capabilities: []
 installation:
-  project: {agents: [], commands: []}
+  project: {common: ^1.0.0, agents: [], commands: []}
   assets:
     skills: skills
     mcp: mcp
@@ -25,6 +21,8 @@ installation:
         source_dir: bundles/trellis
   distribution:
     bootstrap_manifest: role.yaml
+    required_skill_files:
+      init-project: [SKILL.md]
     full_role_path_required: true
     npm_embedded_source: false
   entrypoints:

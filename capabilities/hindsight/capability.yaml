@@ -1,0 +1,19 @@
+schema_version: 1
+capability_id: hindsight
+tool:
+  source: https://hindsight.vectorize.io
+  version: 0.10.2
+  url: http://localhost:8888/mcp/
+role_projections:
+  - kind: namespace
+    source_dir: skills
+    output: hindsight
+vendors:
+  - name: hindsight-memory
+    source: https://github.com/vectorize-io/hindsight.git
+    revision: 9269b88417ed263e5a8350f2e416ca2b322756b1
+    projections:
+      - kind: skills
+        source_base_dir: skills
+        skills:
+          - hindsight-docs

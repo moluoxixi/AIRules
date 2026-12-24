@@ -1,3 +1,4 @@
+import type { CommonRecord } from './project-common.js'
 import type { CommandProjection } from './types/hosts.js'
 import type { VendorManifest } from './types/manifest.js'
 import type { VendorStagingPlan } from './types/vendor-staging.js'
@@ -68,6 +69,9 @@ const adapters: ProjectHost[] = HOST_CONFIGS.map(({ id, commands, mcp, homeRelPa
 
 export const projectParents = [...new Set([
   '.airules',
+  '.airules/bundles',
+  '.airules/shared',
+  '.airules/shared/skills',
   ...adapters.flatMap(host => [
     host.skills,
     path.posix.dirname(host.agent('role')),
@@ -85,6 +89,7 @@ export function projectHost(id: string) {
 }
 
 export interface ProjectManifest extends VendorManifest {
+  commonLayer?: CommonRecord
   project: NonNullable<VendorManifest['project']>
   // Present when the distribution already knows every managed resource and MCP name.
   scope?: {
@@ -103,6 +108,8 @@ export interface ProjectAssets {
   packages?: boolean
   runtime?: boolean
   localSkills?: string[]
+  layer?: string
+  sharedSkills?: string[]
 }
 
 function checkNames(names: unknown): asserts names is string[] {
@@ -115,6 +122,11 @@ function checkNames(names: unknown): asserts names is string[] {
 export function projectTargets(host: ProjectHost, assets: ProjectAssets) {
   for (const names of [assets.skills, assets.agents, assets.commands, assets.resources])
     checkNames(names)
+  if (assets.sharedSkills) {
+    checkNames(assets.sharedSkills)
+    if (!assets.layer || assets.sharedSkills.some(name => !assets.skills.includes(name)))
+      throw new Error('Invalid shared skill in project record')
+  }
   const local = assets.localSkills ?? []
   checkNames(local)
   checkNames([...assets.skills, ...assets.commands, ...local])
@@ -135,6 +147,9 @@ export function projectTargets(host: ProjectHost, assets: ProjectAssets) {
 export function declaredAssets(manifest: ProjectManifest): ProjectAssets {
   return {
     skills: Object.keys(manifest.requiredSkillFiles ?? {}).sort(),
+    ...(manifest.project.common ? { layer: manifest.project.common } : {}),
+    ...(manifest.shareable?.length ? { sharedSkills: [...manifest.shareable].sort() } : {}),
+    ...(manifest.commonLayer ? { layer: 'common' } : {}),
     agents: [...manifest.project.agents].sort(),
     commands: [...manifest.project.commands].sort(),
     resources: manifest.scope?.resources ?? [],
@@ -147,7 +162,7 @@ export function declaredAssets(manifest: ProjectManifest): ProjectAssets {
 export function projectSources(plan: VendorStagingPlan, manifest: ProjectManifest) {
   if (!plan.roleSource || plan.assets.some(asset => !['skill', 'command', 'mcp-file'].includes(asset.kind)))
     throw new Error('Project installation requires a complete role bundle')
-  const source = readRoleContract(path.join(plan.roleSource, 'role.yaml'))
+  const source = manifest.commonLayer ? manifest : readRoleContract(path.join(plan.roleSource, 'role.yaml'))
   if (JSON.stringify(source.project) !== JSON.stringify(manifest.project))
     throw new Error('Project bundle version or asset list differs from installer. Update the installer and distribution together.')
   const commands = plan.assets.filter(asset => asset.kind === 'command').map((asset) => {
@@ -170,7 +185,7 @@ export function projectSources(plan: VendorStagingPlan, manifest: ProjectManifes
     || JSON.stringify(assets.commands) !== JSON.stringify(declared.commands)) {
     throw new Error('Project skills or commands differ from the declared list')
   }
-  const entrypoints = source.entrypoints as { initialize_project_skill?: string } | undefined
+  const entrypoints = ('entrypoints' in source ? source.entrypoints : undefined) as { initialize_project_skill?: string } | undefined
   const initializer = entrypoints?.initialize_project_skill
   if (initializer && !assets.skills.includes(initializer))
     throw new Error(`Missing project initializer: ${initializer}`)

@@ -1,0 +1,7 @@
+schema_version: 1
+capability_id: context7
+tool:
+  source: '@upstash/context7-mcp'
+  version: 4.9.19
+  command: context7-mcp
+  args: []

@@ -90,6 +90,7 @@ export interface RequiredProjectScript {
 
 export interface ProjectInstallation {
   version: string
+  common?: string
   agents: string[]
   readOnlyAgents?: string[]
   commands: string[]
@@ -101,8 +102,35 @@ export interface ProjectInstallation {
   }
 }
 
+export type Memory = 'hindsight' | 'basic-memory'
+
+export interface CommonTool {
+  source: string
+  version: string
+  minimum?: string
+  command?: string
+  args?: string[]
+  url?: string
+}
+
+export interface CommonSpec {
+  version: string
+  memory: Memory
+  groups: Record<'base' | 'testing' | 'development' | 'memory', string[]>
+  tools: Record<string, CommonTool>
+  revisions: Record<string, string>
+}
+
+export interface CommonSource {
+  spec: CommonSpec
+  vendors: Record<string, Vendor>
+}
+
 export interface VendorManifest {
   project?: ProjectInstallation
+  common?: Record<Memory, CommonSource>
+  shareable?: string[]
+  optionalSkills?: string[]
   hosts?: string[]
   packages?: RolePackageConfig[]
   requiredSkillFiles?: Record<string, string[]>

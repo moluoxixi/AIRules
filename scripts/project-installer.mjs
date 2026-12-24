@@ -43,16 +43,25 @@ export function inputPath(dir, target) {
 }
 
 function argumentsForProject(args) {
-  const usage = 'node .agents/<role>/install.mjs [install|verify|uninstall] [--host codex|claude|all] [--extensions]'
+  const usage = 'node .agents/<role>/install.mjs [install|update|common update|verify|uninstall|list] [--host codex|claude|all] [--memory hindsight|basic-memory] [--extensions]'
+  const common = args[0] === 'common'
+  if (common)
+    args.shift()
   const action = !args.length || args[0].startsWith('--') ? 'install' : args.shift()
-  if (!['install', 'verify', 'uninstall'].includes(action))
+  if (!['install', 'update', 'verify', 'uninstall', 'list'].includes(action) || (common && action !== 'update'))
     throw new Error(usage)
   let host
+  let memory
   let extensions = false
   while (args.length) {
     const flag = args.shift()
     if (flag === '--extensions' && !extensions && action !== 'uninstall') {
       extensions = true
+    }
+    else if (!memory && ['install', 'update'].includes(action) && (flag === '--memory' || flag.startsWith('--memory='))) {
+      memory = flag === '--memory' ? args.shift() : flag.slice('--memory='.length)
+      if (!['hindsight', 'basic-memory'].includes(memory))
+        throw new Error(usage)
     }
     else if (!host && (flag === '--host' || flag.startsWith('--host='))) {
       host = flag === '--host' ? args.shift() : flag.slice('--host='.length)
@@ -63,11 +72,13 @@ function argumentsForProject(args) {
       throw new Error(usage)
     }
   }
-  return { action, host, extensions }
+  if ((common && (host || extensions)) || (action === 'list' && (host || extensions)))
+    throw new Error(usage)
+  return { action, common, host, memory, extensions }
 }
 
 async function install() {
-  const { action, host, extensions } = argumentsForProject(process.argv.slice(2))
+  const { action, common, host, memory, extensions } = argumentsForProject(process.argv.slice(2))
   const dir = path.dirname(entry)
   const role = path.basename(dir)
   const agents = path.dirname(dir)
@@ -89,23 +100,37 @@ async function install() {
   const { manifest, assets, roleVendorId, roleMcp } = data
   if (extensions && !manifest.scope.optionalSkills?.length)
     throw new Error(`No optional skills declared by ${role}`)
-  const { runPreparedProject, assertProjectionDirectory } = await import(pathToFileURL(path.join(dir, 'airules.mjs')).href)
+  const { runPreparedProject, assertProjectionDirectory, projectReport } = await import(pathToFileURL(path.join(dir, 'airules.mjs')).href)
   assertProjectionDirectory(path.dirname(requested))
+  if (action === 'list')
+    return projectReport(project)
+  if ((common || memory) && !data.common)
+    throw new Error('No Common assets in this distribution')
   const hosts = !host ? [] : host === 'all' ? manifest.hosts : [host]
   const userHome = os.homedir()
-  const paths = { role, userHome, moluoHome: path.join(userHome, '.moluoxixi') }
+  const paths = { role: common ? 'common' : role, userHome, moluoHome: path.join(userHome, '.moluoxixi') }
   const installedHosts = !host || (action === 'uninstall' && host === 'all')
-  const root = runPreparedProject(action, manifest, paths, hosts, project, installedHosts, (apply, optional) => apply({
-    roleVendorId,
-    roleSource: path.join(dir, 'role'),
-    roleMcpPath: roleMcp ? path.join(dir, 'role/mcp.json') : undefined,
-    assets: [
-      ...assets,
-      ...optional.map(name => ({ kind: 'skill', vendorId: roleVendorId, target: `skills/${name}`, setup: [], origin: role })),
-    ].map(asset => ({ ...asset, source: inputPath(dir, asset.target) })),
-  }), { distribution: expected.trim(), extensions })
+  const operation = action === 'update' ? 'install' : action
+  const root = runPreparedProject(operation, manifest, paths, hosts, project, installedHosts, (apply, optional, service) => {
+    const layer = service && data.common?.[service]
+    apply({
+      revisions: data.revisions,
+      roleVendorId,
+      roleSource: path.join(dir, 'role'),
+      roleMcpPath: roleMcp ? path.join(dir, 'role/mcp.json') : undefined,
+      assets: [
+        ...assets,
+        ...optional.map(name => ({ kind: 'skill', vendorId: roleVendorId, target: `skills/${name}`, setup: [], origin: role })),
+      ].map(asset => ({ ...asset, source: inputPath(dir, asset.target) })),
+    }, layer
+      ? {
+          spec: layer.spec,
+          assets: layer.assets.map(({ input, ...asset }) => ({ ...asset, source: inputPath(dir, input) })),
+        }
+      : undefined)
+  }, { distribution: expected.trim(), extensions, memory, update: action === 'update' })
   const status = { install: 'Installed and verified', verify: 'Verified', uninstall: 'Uninstalled' }
-  console.log(status[action], role, root)
+  console.log(status[operation], paths.role, root)
 }
 
 export function isMainModule(url) {

@@ -1,10 +1,6 @@
 schema_version: 1
 capability_id: frontend
-description: Frontend implementation and browser verification.
-role_projections:
-  - kind: mcp
-    source_file: mcps.json
-    output: mcps/frontend/mcp.json
+description: Frontend design and implementation.
 vendors:
   - name: anthropic-skills
     source: https://github.com/anthropics/skills.git

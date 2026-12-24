@@ -1,5 +1,7 @@
 import type { CapabilityName } from './types/capabilities.js'
 import type {
+  CommonSource,
+  Memory,
   RolePackageConfig,
   SetupCommand,
   SkillDef,
@@ -13,10 +15,12 @@ import type { RoleContractData } from './types/roles.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL, URL } from 'node:url'
+import { parse } from 'yaml'
 import { isBundleSourceDirectory } from './bundle-layout.js'
-import { CAPABILITY_NAMES, capabilityRegistry, composeCapabilities } from './capabilities.js'
+import { CAPABILITY_NAMES, capabilityRegistry, composeCapabilities, resolveCapabilityRoot } from './capabilities.js'
 import { HOST_IDS } from './hosts.js'
 import { setupIdentity } from './mcp-catalog.js'
+import { requireRoleName } from './role-assets.js'
 import { optionalSetupScripts, readRoleContract, requiredSkillFiles } from './role-contract.js'
 import { requireRoleInheritance, resolveRoleInheritance } from './roles.js'
 import { flattenedSkillName, flattenedVendorSkillTarget } from './skill-projection.js'
@@ -285,6 +289,43 @@ export function walkVendorTree(node: any, namespaceParts: string[], vendors: Rec
   }
 }
 
+export function commonSources(): Record<Memory, CommonSource> {
+  const root = resolveCapabilityRoot()
+  function read(name: string) {
+    return parse(fs.readFileSync(path.join(root, '../common', `${name}.yaml`), 'utf8'), { maxAliasCount: 0 })
+  }
+  const { version, source } = read('manifest')
+  const { tools } = read('tools')
+  const { base, testing } = read('skills')
+  const development = read('development')
+  const memory = read('memory')
+  if (memory.default !== 'hindsight' || !/^\d+\.\d+\.\d+$/u.test(version) || !Array.isArray(tools))
+    throw new Error('Invalid Common manifest')
+  function select(service: Memory): CommonSource {
+    const groups = { base, testing, development: development.skills, memory: memory.services[service] }
+    const selected = [...tools, service]
+    const capabilities = ['common', ...development.capabilities, ...selected]
+    const vendors: Record<string, Vendor> = {}
+    walkVendorTree(composeCapabilities(capabilities, {
+      roleVendor: { name: 'airules-common', source, projections: [] },
+    }), [], vendors)
+    const revisions = Object.fromEntries(Object.entries(vendors).map(([id, vendor]) => {
+      if (id !== 'airules-common' && !vendor.revision)
+        throw new Error(`Common requires a pinned revision: ${id}`)
+      return [id, vendor.revision ?? version]
+    }))
+    const definitions = Object.fromEntries(selected.map((id) => {
+      const file = path.join(root, id, 'capability.yaml')
+      const { tool } = parse(fs.readFileSync(file, 'utf8'), { maxAliasCount: 0 })
+      if (!tool?.source || !tool.version || !(tool.command || tool.url))
+        throw new Error(`Missing Common tool declaration: ${id}`)
+      return [id, tool]
+    }))
+    return { spec: { version, memory: service, groups, tools: definitions, revisions }, vendors }
+  }
+  return { 'hindsight': select('hindsight'), 'basic-memory': select('basic-memory') }
+}
+
 export async function loadVendorManifest(manifestPath: string): Promise<VendorManifest> {
   const resolvedManifestPath = path.resolve(manifestPath)
   const roleContract = tryLoadRoleContract(manifestPath)
@@ -309,10 +350,22 @@ export async function loadVendorManifest(manifestPath: string): Promise<VendorMa
   const files = roleContract && requiredSkillFiles(roleContract)
   const optionalSetup = roleContract && optionalSetupScripts(roleContract, files)
   const project = roleContract?.project
+  const common = project?.common ? commonSources() : undefined
+  const extras = (roleContract?.distribution as { optional_skills?: unknown } | undefined)?.optional_skills
+  if (common && extras !== undefined && (!Array.isArray(extras) || !extras.length || new Set(extras).size !== extras.length))
+    throw new Error('Invalid optional_skills')
+  const optionalSkills = common && Array.isArray(extras) ? extras.map(requireRoleName) : undefined
+  const shareable = CAPABILITY_NAMES.filter(name => name.includes('/')
+    && capabilityContract?.capabilities.some(id => name === id || name.startsWith(`${id}/`)))
+    .map(name => name.split('/')[1])
+    .sort()
   if (project?.orchestration) {
     const { skills, external } = project.orchestration
-    if (!files || [...skills, ...external].some(name => !Object.hasOwn(files, name)))
+    const shared = common?.hindsight.spec.groups.development ?? []
+    if (!files || skills.some(name => !Object.hasOwn(files, name))
+      || external.some(name => !Object.hasOwn(files, name) && !shared.includes(name))) {
       throw new Error('Project orchestration must reference skills declared in required_skill_files')
+    }
   }
   if (project && (!hosts?.length || packages.some(item => item.install) || optionalSetup
     || project.commands.some(name => files && Object.hasOwn(files, name))
@@ -321,6 +374,7 @@ export async function loadVendorManifest(manifestPath: string): Promise<VendorMa
   }
   return {
     ...(project ? { project } : {}),
+    ...(common ? { common, shareable, optionalSkills } : {}),
     ...(hosts === undefined ? {} : { hosts }),
     ...(files === undefined ? {} : { requiredSkillFiles: files }),
     ...(optionalSetup === undefined ? {} : { optionalSetup }),

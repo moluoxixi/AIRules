@@ -1,0 +1,12 @@
+schema_version: 1
+capability_id: basic-memory
+tool:
+  source: https://pypi.org/project/basic-memory/
+  version: 1.0.0
+  command: uv
+  minimum: 0.5.0
+  args: [run, --no-project, '${workspaceFolder}/.airules/common/memory/basic-memory/skills/basic-memory/scripts/project.py', mcp, --project, '${workspaceFolder}']
+role_projections:
+  - kind: namespace
+    source_dir: skills
+    output: basic-memory

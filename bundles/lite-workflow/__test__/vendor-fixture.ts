@@ -5,17 +5,18 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect } from 'vitest'
 import { stringify } from 'yaml'
+import { stageCommonFixture } from '../../../scripts/lib/__test__/fixtures/project.js'
 
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
 export const external = {
   'mattpocock': {
-    'skills/productivity': ['grilling', 'grill-me', 'handoff'],
     'skills/engineering': ['tdd', 'codebase-design'],
   },
   'cursor-plugins': { 'pstack/skills': ['reframe', 'sharpen'] },
 }
 
 export async function stageShared(home: string, manifest: VendorManifest) {
+  stageCommonFixture(home, manifest)
   const checkout = path.join(home, manifest.vendors['requirement-flow-role'].cloneDir)
   for (const directory of ['capabilities/workflow-tools/skills', 'capabilities/agent-orchestration/skills'])
     await cp(path.join(repo, directory), path.join(checkout, directory), { recursive: true })

@@ -62,12 +62,12 @@ function writeV2Role(root: string, role: string, fields: Record<string, unknown>
 describe('role capability inheritance', () => {
   it('resolves a v2 diamond once in declared parent order with capability provenance', async () => {
     const root = createRepo()
-    writeV2Role(root, 'base', { provides: { capabilities: ['common'] }, installation: undefined })
+    writeV2Role(root, 'base', { provides: { capabilities: ['common', 'hindsight'] }, installation: undefined })
     writeV2Role(root, 'left', { extends_roles: ['base'], provides: { capabilities: ['productivity'] } })
     writeV2Role(root, 'right', { extends_roles: ['base'], provides: { capabilities: ['common', 'frontend'] } })
     const manifestPath = writeV2Role(root, 'child', {
       extends_roles: ['left', 'right'],
-      provides: { capabilities: ['common', 'coding'] },
+      provides: { capabilities: ['common', 'hindsight'] },
     })
 
     const lineage = await resolveRoleInheritance(root, 'child')
@@ -76,8 +76,8 @@ describe('role capability inheritance', () => {
     const loaded = await loadVendorManifest(manifestPath)
     expect(Object.keys(loaded.vendors)).toEqual(['child-role', 'hindsight-memory', 'mattpocock', 'anthropic-skills'])
     expect(loaded.vendors['child-role']?.links.filter(link => link.source === 'capabilities/common/skills')).toHaveLength(1)
-    expect(loaded.vendors['child-role']?.links.filter(link => link.source === 'capabilities/common/mcps.json')).toHaveLength(1)
-    expect(loaded.origins?.['hindsight-memory']?.vendor).toEqual(['child → left → base [common]'])
+    expect(loaded.vendors['child-role']?.links.filter(link => link.source === 'capabilities/hindsight/skills')).toHaveLength(1)
+    expect(loaded.origins?.['hindsight-memory']?.vendor).toEqual(['child → left → base [hindsight]'])
 
     writeV2Role(root, 'reversed', { extends_roles: ['right', 'left'] })
     await expect(roleOverlayOrder(root, 'reversed')).resolves.toEqual(['base', 'right', 'left', 'reversed'])
@@ -89,7 +89,7 @@ describe('role capability inheritance', () => {
     const root = createRepo()
     for (const role of ['left', 'right']) {
       writeV2Role(root, role, {
-        provides: { capabilities: [role === 'left' ? 'common' : 'coding'] },
+        provides: { capabilities: [role === 'left' ? 'common' : 'hindsight'] },
         installation: {
           hosts: ['claude'],
           assets: { skills: 'private-skills' },
@@ -130,7 +130,7 @@ describe('role capability inheritance', () => {
 
   it('supports v2 declaration-only templates and roles with no capabilities', async () => {
     const root = createRepo()
-    writeV2Role(root, 'base', { provides: { capabilities: ['common'] }, installation: undefined })
+    writeV2Role(root, 'base', { provides: { capabilities: ['common', 'hindsight'] }, installation: undefined })
     writeV2Role(root, 'empty', { installation: undefined })
     const manifestPath = writeV2Role(root, 'child', { extends_roles: ['base', 'empty'] })
 
@@ -150,7 +150,7 @@ describe('role capability inheritance', () => {
       fs.mkdirSync(constantsDir, { recursive: true })
       fs.writeFileSync(path.join(constantsDir, 'skills.js'), 'throw new Error("legacy module executed")\n')
     }
-    writeV2Role(root, 'base', { provides: { capabilities: ['common'] }, installation: undefined })
+    writeV2Role(root, 'base', { provides: { capabilities: ['common', 'hindsight'] }, installation: undefined })
     const manifestPath = writeV2Role(root, 'child', { extends_roles: ['base'] })
 
     await expect(roleOverlayOrder(root, 'child')).resolves.toEqual(['base', 'child'])
@@ -184,10 +184,10 @@ describe('role capability inheritance', () => {
   it('combines a single inheritance chain once and keeps child installation settings', async () => {
     const root = createRepo()
     writeRole(root, 'base', {
-      capabilities: ['common', 'productivity'],
+      capabilities: ['common', 'hindsight', 'productivity'],
       packages: [{ name: '@example/base-cli', path: 'packages/cli', install: { kind: 'npm-global' } }],
     })
-    writeRole(root, 'template', { extends_roles: ['base'], capabilities: ['common', 'coding', 'frontend'] })
+    writeRole(root, 'template', { extends_roles: ['base'], capabilities: ['common', 'hindsight', 'frontend'] })
     const manifestPath = writeRole(root, 'child', {
       extends_roles: ['template'],
       capabilities: ['productivity'],
@@ -203,13 +203,15 @@ describe('role capability inheritance', () => {
     expect(loaded.vendors['child-role']?.links).toEqual([
       { kind: 'role-assets-dir', source: 'roles/child', target: 'vendor' },
       { kind: 'namespace-dir', source: 'capabilities/common/skills', target: 'vendor/skills/common' },
-      { kind: 'mcp-file', source: 'capabilities/common/mcps.json', target: 'vendor/mcps/common/mcp.json' },
-      { kind: 'mcp-file', source: 'capabilities/coding/mcps.json', target: 'vendor/mcps/code/mcp.json' },
-      { kind: 'mcp-file', source: 'capabilities/frontend/mcps.json', target: 'vendor/mcps/frontend/mcp.json' },
+      { kind: 'namespace-dir', source: 'capabilities/hindsight/skills', target: 'vendor/skills/hindsight' },
     ])
     expect(Object.values(loaded.vendors).every(vendor => vendor.setup === undefined)).toBe(true)
     expect(loaded.vendors.mattpocock?.links).toEqual([
-      { kind: 'namespace-dir', source: 'skills/productivity', target: 'vendor/skills/productivity' },
+      ...['grilling', 'teach', 'to-questionnaire', 'wait-what', 'writing-for-agents'].map(name => ({
+        kind: 'skill',
+        source: `skills/productivity/${name}`,
+        target: `vendor/skills/${name}`,
+      })),
     ])
   })
 
@@ -220,7 +222,7 @@ describe('role capability inheritance', () => {
     const root = createRepo()
     writeRole(root, 'left', { capabilities: ['common'] })
     writeRole(root, 'right', { capabilities: ['frontend'] })
-    const manifestPath = writeRole(root, 'child', { extends_roles: parents, capabilities: ['coding'] })
+    const manifestPath = writeRole(root, 'child', { extends_roles: parents, capabilities: ['hindsight'] })
 
     await expect(loadVendorManifest(manifestPath)).rejects.toThrow(/at most one parent role/u)
     writeRole(root, 'child', { extends_roles: parents, role_vendor: undefined })
@@ -239,16 +241,16 @@ describe('role capability inheritance', () => {
 
   it.each([undefined, []])('allows a child to get all capabilities from a declaration-only template (%s)', async (capabilities) => {
     const root = createRepo()
-    writeRole(root, 'base', { capabilities: ['common'], role_vendor: undefined })
+    writeRole(root, 'base', { capabilities: ['common', 'hindsight'], role_vendor: undefined })
     const manifestPath = writeRole(root, 'child', { extends_roles: ['base'], capabilities })
 
     const loaded = await loadVendorManifest(manifestPath)
 
     expect(Object.keys(loaded.vendors)).toEqual(['child-role', 'hindsight-memory'])
     expect(loaded.vendors['child-role']?.links).toContainEqual({
-      kind: 'mcp-file',
-      source: 'capabilities/common/mcps.json',
-      target: 'vendor/mcps/common/mcp.json',
+      kind: 'namespace-dir',
+      source: 'capabilities/hindsight/skills',
+      target: 'vendor/skills/hindsight',
     })
   })
 

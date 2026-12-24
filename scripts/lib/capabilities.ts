@@ -34,8 +34,10 @@ function loadRegistry(): Record<CapabilityName, CapabilityDefinition> {
     const vendor = definition.vendors?.[0]
     const projection = vendor?.projections[0]
     if (definition.roleProjections || definition.vendors?.length !== 1 || !vendor?.revision || !/^[a-f0-9]{40}$/u.test(vendor.revision)
-      || vendor.setup || vendor.projections.length !== 1 || projection?.kind !== 'namespace' || projection.setup) {
-      throw new Error(`Capability "${name}" selectable_skills requires one pinned namespace without setup`)
+      || vendor.setup || vendor.projections.length !== 1
+      || !((projection?.kind === 'namespace' && !projection.setup)
+        || (projection?.kind === 'skills' && projection.skills.every(skill => typeof skill === 'string')))) {
+      throw new Error(`Capability "${name}" selectable_skills requires one pinned skill source without setup`)
     }
     for (const item of selectable) {
       const skill = isRecord(item) ? item.name : item
@@ -49,10 +51,13 @@ function loadRegistry(): Record<CapabilityName, CapabilityDefinition> {
           throw new Error(`Capability "${name}/${skill}" requires an invalid or duplicate skill: ${String(dependency)}`)
         skills.add(dependency)
       }
+      if (projection.kind === 'skills' && [...skills].some(name => !projection.skills.includes(name)))
+        throw new Error(`Capability "${name}" cannot select a skill outside its declared list`)
+      const sourceBaseDir = projection.kind === 'namespace' ? projection.sourceDir : projection.sourceBaseDir
       definitions[`${name}/${skill}`] = {
         vendors: [{
           ...vendor,
-          projections: [...skills].map(target => ({ kind: 'skills', sourceBaseDir: projection.sourceDir, skills: [target] })),
+          projections: [...skills].map(target => ({ kind: 'skills', sourceBaseDir, skills: [target] })),
         }],
       }
     }
@@ -103,7 +108,7 @@ function readCapability(name: string) {
   return { definition, selectable }
 }
 
-function resolveCapabilityRoot(): string {
+export function resolveCapabilityRoot(): string {
   const moduleDirectory = path.dirname(fileURLToPath(import.meta.url))
   const candidates = [
     moduleDirectory,

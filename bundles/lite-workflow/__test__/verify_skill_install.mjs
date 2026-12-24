@@ -1,4 +1,4 @@
-// Opt-in integration check. Supply local mirrors or fetch the two pinned public repositories.
+// Opt-in integration check. Supply local mirrors or fetch the pinned public repositories.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -136,6 +136,12 @@ async function main() {
         }
       }
     }
+    for (const [id, vendor] of Object.entries(manifest.common.hindsight.vendors)) {
+      if (vendor.revision) {
+        vendor.repo = manifest.vendors[id]?.repo
+          ?? (mirrors ? fs.realpathSync(path.resolve(mirrors, id)) : fetchRevision(fixture, id, vendor))
+      }
+    }
     const run = action => runProject(action, manifest, { role, userHome, moluoHome: path.join(userHome, '.moluoxixi') }, ['claude', 'codex'], project, false, true)
     run('install')
     run('verify')
@@ -163,7 +169,11 @@ async function main() {
           assert.doesNotMatch(read(path.join(base, key, 'SKILL.md')), /^x-lw:/mu)
       }
     }
-    assert.equal(sources.length, 16)
+    assert.equal(sources.length, 10)
+    const common = JSON.parse(read(path.join(project, '.airules/common.json')))
+    assert.equal(common.assets.skills.length, 11)
+    assert.ok(common.assets.skills.includes('grilling'))
+    assert.ok(!receipt.assets.skills.includes('grilling'))
     for (const { name, asset, file, hash } of sources) {
       assert.ok(receipt.assets.skills.includes(name), name)
       const codex = path.join(project, '.agents/skills', name, asset)

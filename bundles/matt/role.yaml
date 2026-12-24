@@ -1,19 +1,14 @@
 schema_version: 2
 role_id: matt
-role_version: 0.1.0
+role_version: 0.2.0
 status: experimental
 canonical_root: bundles/matt
 description: Development role using Matt Pocock's skills and shared coding and frontend tools.
 extends_roles: []
 provides:
-  capabilities:
-    - common
-    - coding
-    - productivity
-    - frontend
-    - engineering
+  capabilities: [engineering]
 installation:
-  project: {agents: [], commands: []}
+  project: {common: ^1.0.0, agents: [], commands: []}
   assets:
     skills: skills
   role_vendor_position: after
@@ -26,5 +21,24 @@ installation:
         source_dir: bundles/matt
   distribution:
     bootstrap_manifest: role.yaml
+    required_skill_files:
+      ask-matt: [SKILL.md]
+      code-review: [SKILL.md]
+      codebase-design: [SKILL.md]
+      diagnosing-bugs: [SKILL.md]
+      domain-modeling: [SKILL.md]
+      grill-with-docs: [SKILL.md]
+      implement: [SKILL.md]
+      improve-codebase-architecture: [SKILL.md]
+      prototype: [SKILL.md]
+      research: [SKILL.md]
+      resolving-merge-conflicts: [SKILL.md]
+      setup-matt-pocock-skills: [SKILL.md]
+      tdd: [SKILL.md]
+      to-spec: [SKILL.md]
+      to-tickets: [SKILL.md]
+      triage: [SKILL.md]
+      wayfinder: [SKILL.md]
+      wizard: [SKILL.md]
     full_role_path_required: true
     npm_embedded_source: false

@@ -1,5 +1,5 @@
 // Offline integration test: compile the four profiles below before running.
-// Supply the directory containing the two pinned mirrors used in verify_skill_install.mjs.
+// Supply the directory containing the pinned mirrors used in verify_skill_install.mjs.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -10,7 +10,7 @@ import { applyProfile, localManifest } from '../scripts/profile.mjs'
 
 async function main() {
   const mirrors = process.argv[2]
-  assert.ok(mirrors, '请提供含 mattpocock 和 cursor 的本地镜像目录')
+  assert.ok(mirrors, '请提供包含工作流和 Common 上游的本地镜像目录')
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lw-profiles-')))
   const project = path.join(root, 'project')
   const at = file => path.join(project, file)
@@ -27,8 +27,12 @@ async function main() {
       fs.mkdirSync(tmp)
       const plan = build(key)
       const manifest = await localManifest(key, tmp, true, plan)
-      for (const [vendor, dir] of [['mattpocock', 'mattpocock'], ['cursor-plugins', 'cursor']])
-        manifest.vendors[vendor].repo = fs.realpathSync(path.join(mirrors, dir))
+      for (const [id, vendor] of [...Object.entries(manifest.vendors), ...Object.entries(manifest.common.hindsight.vendors)]) {
+        if (vendor.revision) {
+          const dir = id === 'cursor-plugins' && !fs.existsSync(path.join(mirrors, id)) ? 'cursor' : id
+          vendor.repo = fs.realpathSync(path.join(mirrors, dir))
+        }
+      }
       profiles.set(key, (action, hosts = both, fingerprint = plan.fingerprint) => applyProfile(action, manifest, project, hosts, fingerprint, storage))
     }
 

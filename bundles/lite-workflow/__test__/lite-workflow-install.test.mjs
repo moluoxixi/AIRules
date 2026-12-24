@@ -98,7 +98,7 @@ it('installs the complete detached workflow, preserves extensions and protects c
     }
     const receipt = JSON.parse(fs.readFileSync(path.join(project, '.airules/lite-workflow.json'), 'utf8'))
     assert.deepEqual(receipt.hosts, ['claude', 'codex'])
-    assert.equal(receipt.assets.skills.length, 37)
+    assert.equal(receipt.assets.skills.length, 34)
     assert.equal(receipt.assets.agents.length, 9)
     assert.equal(receipt.assets.runtime, true)
     assert.ok(fs.existsSync(path.join(project, '.airules/lite-workflow.runtime/compose.mjs')))

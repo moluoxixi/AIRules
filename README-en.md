@@ -2,23 +2,72 @@
 
 [简体中文](README.md) | English
 
-AIRules distributes versioned capability bundles to AI hosts. A bundle combines the shared skills, commands, MCP servers, bundle CLI, project workflows, agents, hooks, and runtime assets it needs.
+AIRules installs project-scoped tools, skills and workflows for Codex and Claude Code.
 
 ## Project installation
 
-All seven bundles support **Codex and Claude Code**. A standalone distribution needs only Node.js. Get the complete directory from a trusted publisher. Each distribution includes installation, upgrade, and removal instructions in `README.md`. The digest detects corruption and cannot authenticate the publisher. For a first install, run these commands at the root of an existing project.
+All five bundles use **Common** for tools and shared skills. Each declares a compatible version range and installs missing assets automatically. Commands default to the current project and Codex on first use. Select Claude Code with `--host claude`, both hosts with `--host all`, or a different project with `--project <directory>`. Updates keep the installed hosts on the same bundle version.
+
+### CLI quick start
+
+```bash
+airules install lite-workflow
+airules install matt --host all
+airules list
+airules verify
+airules update matt
+airules common update
+airules uninstall matt
+```
+
+Use `airules common install development` to keep the shared environment even after removing the last workflow. `airules common uninstall` releases that explicit selection. Each host keeps Common as long as a workflow still needs it.
+
+To upgrade Common, use an installer with the target Common manifest and run `airules common update`. The installer checks compatibility with every installed workflow. Use `airules update <bundle>` to update one workflow and keep the compatible Common version already installed.
+
+### Memory and tools
+
+Hindsight is the default. For a personal workspace, start with any bundle, for example `airules install trellis --memory basic-memory`. Further installations inherit the project choice. Switch with `airules common update --memory hindsight` or `--memory basic-memory`. AIRules connects one provider at a time. Switching or removing a provider leaves existing data in place without migrating or uploading notes.
+
+| Capability | Connection and prerequisites |
+| --- | --- |
+| Hindsight or Basic Memory | [Hindsight](capabilities/hindsight/README.md) uses `http://localhost:8888/mcp/` by default. [Basic Memory](capabilities/basic-memory/skills/basic-memory/SKILL.md) uses uv and Python 3.12 to register a local Markdown library on first use |
+| CodeGraph | Use the MCP server to explore call graphs. Run `codegraph init` in the project to create the index |
+| Context Mode | Use MCP to process large outputs and retrieve context |
+| Context7 | Look up library and API documentation with MCP. Supply credentials if required |
+| ast-grep | Use the installed CLI or `npx -y --package @ast-grep/cli@0.51.4 ast-grep --help` |
+| Ego Browser | Use the [shared skill](capabilities/ego-browser/skills/ego-browser/SKILL.md) for functional tests, UI comparisons, repro steps and screenshots. Installation checks the CLI and skill. Only testing starts the browser |
+
+The installer reuses compatible tools and records a pinned launch command or setup instructions for missing dependencies. Use `airules list` for versions, hosts and counts. Run `airules verify` to recheck files, configurations and tools. A `!` flags an unavailable tool or service. Check project trust, MCP permissions and credentials in your host separately.
+
+The [Common manifest](common/manifest.yaml) groups skills as follows.
+
+| Group | Skills |
+| --- | --- |
+| Base | `create-skill`, `spec-organization` |
+| Development | `grilling`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents`, `frontend-design` |
+| Testing | `ego-browser` |
+| Memory | `hindsight-memory` and `hindsight-docs` by default, or just `basic-memory` |
+
+Default totals are 11 with Common, 29 with Matt and 45 with LW. Matt's 18 skills and LW's 34 share `tdd` and `codebase-design`. Together with Common they provide **61 unique skills**. Counts exclude manual commands, extensions and entries added by separate initialization.
+
+### Offline installation
+
+A standalone distribution needs only Node.js to install packaged assets. It includes pinned inputs for both memory choices and installs only the selected one. Get the complete directory from a trusted publisher. The digest detects damaged packages. Run these commands at the project root.
 
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/lite-workflow .agents/
-node .agents/lite-workflow/install.mjs
+node .agents/lite-workflow/install.mjs --host all
+node .agents/lite-workflow/install.mjs verify
 ```
 
-The entry locates the project from its real path. It installs and verifies Codex on first use. Add `--host claude` to install Claude Code or `--host all` for both. Repeating the command updates every installed host for this bundle, including a Claude-only installation. Adding a host keeps the others on the same version.
+The entry point locates the project from its path. Keep the directory for offline maintenance. Back up the old package outside the project before copying a complete replacement and running `node .agents/lite-workflow/install.mjs update`. Use the `common update` subcommand to apply the bundled Common version separately, optionally with `--memory`. Use `uninstall` for all installed hosts or select a single host with `--host`. Installing packaged assets needs no npm, Git or network connection. External tools and workflow initialization have their own requirements.
 
-- Use `node .agents/lite-workflow/install.mjs verify` to check the installation. Use `uninstall` to remove it. Omit the host to cover all installed hosts, or use `--host codex` or `--host claude` to select one.
-- Keep the directory for offline maintenance. Before upgrading, move the old directory outside the project and copy the complete new one into place. Merging directories can leave stale files. If an upgrade fails or cannot safely identify old assets, restore the old directory to verify or uninstall. Remove the distribution manually after uninstalling.
-- Installation needs no global AIRules, npm, Git or network access. Set up MCP services separately. Workflow initialization and Python tools have their own prerequisites. Installation leaves project dependencies, user settings and PATH alone.
+### Ownership and migration
+
+Project settings live in `.airules/config.yaml`. See `.airules/common/manifest.json` for the local memory choice and Common version, `.airules/bundles/<role>/manifest.json` for each workflow, and `.airules/shared/skills/` for shared engineering assets. The installer checks file and configuration digests against `.airules/<role>.json`. Keep installation records local. Review machine paths and memory settings in host files before committing.
+
+The legacy `airules install general` entry installs Common. Development is now part of Common. Run `airules install superpowers` to upgrade a legacy `memory-superpowers` installation while retaining the local memory binding. Back up the project and keep the previous distribution. The installer checks existing receipts and managed assets before transferring ownership. It preserves unrecognized or modified files and reports conflicts. Failed installs roll back managed changes. Removing a workflow keeps personal skills, independent tools and workflow data.
 
 | Asset | Codex | Claude Code |
 | --- | --- | --- |
@@ -31,10 +80,6 @@ The entry locates the project from its real path. It installs and verifies Codex
 
 Bundle initialization adds project instructions and hooks as needed. The native Trellis and Moluoxixi initializers also generate a shared `AGENTS.md`. When you select Claude Code alone, AIRules writes its rules to `CLAUDE.md` and leaves `.codex/` untouched.
 
-Trust the project and approve MCP servers when prompted. Project settings describe connections. Services, dependencies and stored data have their own lifecycles. Review machine-specific paths before committing configuration.
-
-`.airules/<role>.json` tracks managed files and configuration digests. Reinstall to update. Conflicting names or local edits stop installation. Uninstall preserves shared assets, user settings and separately initialized project data, workflow files and runtime caches.
-
 ## `lite-workflow`
 
 Use `$requirement-flow` to open a read-only business map in Codex. Follow a feature to its product documents, implementation and test results for each client. Use `$requirement-task` to pick up a task at its recorded version. For exploration, design or delivery, [`$lite-workflow`](bundles/lite-workflow/skills/lite-workflow/SKILL.md) lets the project lead coordinate nine specialist roles as needed. You can review, select and archive a technical design before authorizing development. You decide requirement ownership, test cases, the development plan and start scope, and what to archive.
@@ -43,7 +88,7 @@ Use `$requirement-flow` to open a read-only business map in Codex. Follow a feat
 
 ### Install
 
-LW 0.25.0 is experimental.
+LW 0.26.0 is experimental.
 
 ```bash
 mkdir -p .agents
@@ -52,7 +97,7 @@ node .agents/lite-workflow/install.mjs
 node .agents/lite-workflow/install.mjs verify
 ```
 
-LW ships 37 skills, 9 agents and two manual commands. Add `--extensions` to include `code-review` and `test-design`. Use the default LW selection alongside Matt because their `code-review` skills differ. Use [compose-agents](capabilities/agent-orchestration/skills/compose-agents/SKILL.md) to add a project skill. Its YAML header selects roles and trigger conditions. The installed tool can preview, apply and verify changes offline for both hosts. Claude Code supports project skills, roles, the manual commands and read-only inspection. Formal onboarding, approvals and independent review receipts still require a Codex desktop session.
+LW ships 34 workflow skills (45 with default Common), 9 agents and two manual commands. Add `--extensions` to include `code-review` and `test-design`. Use the default LW selection alongside Matt because their `code-review` skills differ. Use [compose-agents](capabilities/agent-orchestration/skills/compose-agents/SKILL.md) to add a project skill. Its YAML header selects roles and trigger conditions. The installed tool can preview, apply and verify changes offline for both hosts. Claude Code supports project skills, roles, the manual commands and read-only inspection. Formal onboarding, approvals and independent review receipts still require a Codex desktop session.
 
 ### Features
 
@@ -66,81 +111,6 @@ In the project folder, ask Codex “Use $requirement-flow to show what is blocke
 
 [Getting started](bundles/lite-workflow/README.md) · [Verification](bundles/lite-workflow/VERIFICATION.md) · [Local progress](bundles/lite-workflow/NEXT.md)
 
-## `general`
-
-Use general to remember decisions across sessions, write skills and organize documents. Other bundles select the same shared capabilities directly and can be installed on their own.
-
-### Install
-
-```bash
-mkdir -p .agents
-cp -R /path/to/dist/general .agents/
-node .agents/general/airules-install.mjs
-node .agents/general/airules-install.mjs verify
-```
-
-### Features
-
-`general` selects `common`, providing four skills and the Hindsight memory MCP:
-
-| Skill | Purpose |
-| --- | --- |
-| `hindsight-memory` | Recall and retain confirmed project knowledge and connect memory visualization |
-| `hindsight-docs` | Consult Hindsight API, deployment, and configuration documentation |
-| `create-skill` | Create or revise a reusable agent skill |
-| `spec-organization` | Organize document directories, indexes, and links |
-
-The default MCP endpoint is `http://localhost:8888/mcp/`. The official Hindsight console at `http://localhost:9999` shows facts, source documents, and entity relationships. Connect a standalone console to an existing API, or use the bundled Docker Compose assets for a new deployment. Model settings live in the user configuration directory and data persists in a named volume. See [memory visualization](capabilities/common/skills/hindsight-memory/references/visualization.md).
-
-`development`, `moluoxixi`, `trellis` and `matt` each select `common` in their own manifest. They use the same [capability catalog](capabilities/README.md#套装组合) and can each be built and installed independently.
-
-### Usage
-
-Describe the goal or name a skill directly:
-
-```text
-Organize this project's documentation directories, indexes, and links.
-Remember our confirmed decisions, reasoning, and next validation criteria.
-Recall this project's earlier decisions and check whether they still apply.
-Open this project's memory visualization to inspect facts and entity relationships.
-```
-
-Roles share the same Hindsight API and project bank. Start the service using the deployment guide and verify memory reads and writes before using it.
-
-## `development`
-
-`development` provides `common`, `coding`, `productivity` and `frontend`. Each development bundle selects these capabilities directly. `matt` also selects `engineering`. Moluoxixi and Trellis supply their own engineering workflows.
-
-### Install
-
-```bash
-mkdir -p .agents
-cp -R /path/to/dist/development .agents/
-node .agents/development/airules-install.mjs
-node .agents/development/airules-install.mjs verify
-```
-
-### Features
-
-```text
-general       → common
-development   → common + coding + productivity + frontend
-matt          → common + coding + productivity + frontend + engineering
-moluoxixi     → common + coding + productivity + frontend
-trellis       → common + coding + productivity + frontend
-```
-
-This bundle requires no project initialization. See [Development](bundles/development/README.md) for the capability list.
-
-### Usage
-
-```text
-Use grilling to question this development plan and establish validation criteria.
-Use frontend-design to design this interface, then inspect it with Playwright.
-```
-
-Use `schema_version: 2` and `extends_roles: []` for a new bundle. List the capabilities in `provides.capabilities`. Building it requires only the selected source bundle, shared tooling and its declared capabilities.
-
 ## `moluoxixi`
 
 For users who want a complete AI development workflow with the native Moluoxixi CLI, project knowledge, multi-domain skills, and controlled multi-agent dispatch. It includes shared development capabilities and its own project workflow.
@@ -150,12 +120,11 @@ For users who want a complete AI development workflow with the native Moluoxixi 
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/moluoxixi .agents/
-node .agents/moluoxixi/airules-install.mjs
-node .agents/moluoxixi/airules-install.mjs verify
+node .agents/moluoxixi/install.mjs
+node .agents/moluoxixi/install.mjs verify
 ```
 
 The installer places the bundle's package sources in `.airules/moluoxixi.packages/`. The first invocation of `init-project` requires Node.js, npm and network access to build the project CLI in `.airules/moluoxixi/runtime/`.
-
 
 ### Features
 
@@ -190,22 +159,8 @@ Project workflow entries become slash commands or discoverable skills according 
 | Project workflow | `moluoxixi-spec-bootstrap` | Build or refresh project-specific coding specs from real source |
 | Project workflow | `moluoxixi-meta` | Inspect and customize `.moluoxixi/`, host hooks, agents, skills, and workflow templates |
 | Knowledge extension | `moluoxixi-knowledge` | Organize sources into library pages, update `index.md` and `relations.json`, then acknowledge a valid batch |
-| `common` | `create-skill` | Create or revise a reusable agent skill |
-| `common` | `spec-organization` | Reorganize specification directories, names, indexes, and links |
-| `common` | `hindsight-memory` | Retain and recall project memory through MCP across sessions |
-| `common` | `hindsight-docs` | Look up Hindsight API, deployment, and advanced configuration |
-| `frontend` | `frontend-design` | Give intentional visual direction when creating or reshaping interfaces |
-| `productivity` | `grill-me` | Start a rigorous interview that turns an idea into an executable plan |
-| `productivity` | `grilling` | Stress-test plans, decisions, and designs |
-| `productivity` | `handoff` | Compress the conversation into a document another agent can resume |
-| `productivity` | `teach` | Run stateful teaching across sessions in the current repository |
-| `productivity` | `to-questionnaire` | Turn unresolved decisions into a questionnaire for an informed person |
-| `productivity` | `wait-what` | Restate misunderstood material in direct technical English |
-| `productivity` | `writing-for-agents` | Write skills, `AGENTS.md`, and `CLAUDE.md` for agent consumption |
 
-Shared tools are maintained in [Development](bundles/development/README.md). The Moluoxixi workflow below owns engineering implementation and review.
-
-The `common` capability configures the Hindsight HTTP memory MCP at `http://localhost:8888/mcp/`. See [Common](capabilities/common/README.md) for service startup and model configuration. The `coding` capability installs CodeGraph, Context7, and Sequential Thinking MCP for code relationships, library documentation, and structured reasoning. The `frontend` capability installs Playwright MCP for browser inspection and automation.
+The workflow uses the memory service and Ego Browser provided by [Common](common/manifest.yaml).
 
 #### Agents, hooks, and dispatch
 
@@ -264,25 +219,20 @@ For users who want Matt Pocock's engineering and productivity methods together w
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/matt .agents/
-node .agents/matt/airules-install.mjs
-node .agents/matt/airules-install.mjs verify
+node .agents/matt/install.mjs
+node .agents/matt/install.mjs verify
 ```
 
 ### Features
 
 #### Installed assets
 
-`matt` selects the four shared development capabilities and `engineering` to organize engineering work with Matt skills, without project initialization. The install includes shared skills and Hindsight, CodeGraph, Context7, Sequential Thinking, and Playwright MCP servers. Engineering and productivity skills use a pinned upstream revision. Hindsight uses the same project bank as other bundles; see [memory visualization](capabilities/common/skills/hindsight-memory/references/visualization.md) for console setup.
+`matt` adds the following 18 pinned engineering skills to Common. It needs no project initialization.
 
 #### Skills
 
 | Capability | Skill | Purpose |
 | --- | --- | --- |
-| `common` | `create-skill` | Create or revise a reusable agent skill |
-| `common` | `spec-organization` | Organize document directories, indexes, and links |
-| `common` | `hindsight-memory` | Retain and recall project memory and connect the official console |
-| `common` | `hindsight-docs` | Consult Hindsight API and deployment documentation |
-| `frontend` | `frontend-design` | Guide visual design for new interfaces and redesigns |
 | `engineering` | `ask-matt` | Explicit router that selects the appropriate Matt skill or flow |
 | `engineering` | `code-review` | Review changes since a baseline against standards and specification |
 | `engineering` | `codebase-design` | Improve module boundaries, interfaces, and testability using deep-module principles |
@@ -301,13 +251,6 @@ node .agents/matt/airules-install.mjs verify
 | `engineering` | `triage` | Validate and classify issues or external PRs into agent-ready briefs |
 | `engineering` | `wayfinder` | Plan work larger than one agent session as a decision and ticket map |
 | `engineering` | `wizard` | Generate an interactive Bash wizard for human-only credentials, consoles, or migrations |
-| `productivity` | `grill-me` | Start a rigorous planning interview |
-| `productivity` | `grilling` | Stress-test a plan, decision, or design |
-| `productivity` | `handoff` | Produce a resumable cross-agent handoff |
-| `productivity` | `teach` | Teach across sessions with recorded state |
-| `productivity` | `to-questionnaire` | Turn unknowns into a questionnaire for an informed person |
-| `productivity` | `wait-what` | Restate material that was not understood |
-| `productivity` | `writing-for-agents` | Write agent-facing documents and skills |
 
 #### Dispatch
 
@@ -337,8 +280,8 @@ For users who want the native [Trellis](https://github.com/mindfold-ai/Trellis) 
 ```bash
 mkdir -p .agents
 cp -R /path/to/dist/trellis .agents/
-node .agents/trellis/airules-install.mjs
-node .agents/trellis/airules-install.mjs verify
+node .agents/trellis/install.mjs
+node .agents/trellis/install.mjs verify
 ```
 
 The first `init-project` run needs npm and network access. It prepares the CLI in `.airules/trellis/runtime/` and adds native workflow files and project extensions.
@@ -386,22 +329,8 @@ Native Trellis projects workflow entries as commands or skills according to host
 | Project workflow | `trellis-spec-bootstrap` | Build or refresh specs from real source |
 | Project workflow | `trellis-meta` | Inspect and customize `.trellis/`, platform hooks, agents, skills, and workflow |
 | Knowledge extension | `trellis-knowledge` | Organize sources, update library/index/relations, and acknowledge a stable batch |
-| `common` | `create-skill` | Create or revise a reusable agent skill |
-| `common` | `spec-organization` | Reorganize project specification documents and indexes |
-| `common` | `hindsight-memory` | Retain and recall project memory through MCP across sessions |
-| `common` | `hindsight-docs` | Look up Hindsight API, deployment, and advanced configuration |
-| `frontend` | `frontend-design` | Guide intentional frontend design and redesign |
-| `productivity` | `grill-me` | Start a rigorous requirements interview |
-| `productivity` | `grilling` | Stress-test plans, decisions, and designs |
-| `productivity` | `handoff` | Produce a cross-agent handoff |
-| `productivity` | `teach` | Teach across sessions with recorded progress |
-| `productivity` | `to-questionnaire` | Turn unresolved questions into a questionnaire |
-| `productivity` | `wait-what` | Restate misunderstood material |
-| `productivity` | `writing-for-agents` | Write agent-facing documents and skills |
 
-Shared tools are maintained in [Development](bundles/development/README.md). The Trellis workflow below owns engineering implementation and review.
-
-Trellis configures Hindsight, CodeGraph, Context7, Sequential Thinking, and Playwright MCP. Its bundle-owned MCP manifest is empty; these servers come from `common`, `coding`, and `frontend` capabilities. See [Common](capabilities/common/README.md) for Hindsight service requirements.
+The workflow uses the memory service and Ego Browser provided by [Common](common/manifest.yaml).
 
 #### Agents, hooks, and dispatch
 
@@ -440,34 +369,34 @@ Use `init-project` only for first-time setup, adding a host, or reconfiguration.
 
 Bundle source: [`bundles/trellis`](bundles/trellis).
 
-## `memory-superpowers`
+## `superpowers`
 
 ### Install
 
 ```bash
 mkdir -p .agents
-cp -R /path/to/dist/memory-superpowers .agents/
-node .agents/memory-superpowers/airules-install.mjs
-node .agents/memory-superpowers/airules-install.mjs verify
+cp -R /path/to/dist/superpowers .agents/
+node .agents/superpowers/install.mjs
+node .agents/superpowers/install.mjs verify
 ```
 
-Separate initialization requires uv, Git, Python 3.12 and network access. See the [setup guide](bundles/memory-superpowers/README.md).
+Separate initialization requires uv, Git, Python 3.12 and network access. See the [setup guide](bundles/superpowers/README.md).
 
 ### Features
 
-Provides project-local Basic Memory, official Superpowers skills, and an on-demand BMAD requirements review entry point. It does not inherit the general/development tools or install additional plugins or hooks.
+Initialize official Superpowers and run BMAD requirements reviews on demand. The workflow uses the project's Common memory service. Basic Memory can also be used with any other bundle.
 
 ### Usage
 
-Initialize each target project with `memory-superpowers` after installing the bundle. The `review-requirements` skill can be used independently. See the [bundle guide](bundles/memory-superpowers/README.md) and [verification record](bundles/memory-superpowers/VERIFICATION.md) for configuration, shared source indexes, and validation limits. Host file projection and MCP protocol tests do not establish real host chat behavior.
+Run `superpowers` to initialize the project or use `review-requirements` independently. See the [bundle guide](bundles/superpowers/README.md) and [verification record](bundles/superpowers/VERIFICATION.md).
 
 ## Shared distribution
 
-The [capability catalog](capabilities/README.md) owns reusable skills, commands and MCP definitions. Each `bundles/<role>/role.yaml` selects capabilities and declares its own entry points. Each of the seven bundles builds without reading a sibling manifest.
+The [capability catalog](capabilities/README.md) owns reusable skills, commands and MCP definitions. Each `bundles/<role>/role.yaml` selects capabilities and declares its own entry points. Each of the five bundles builds without reading a sibling manifest.
 
 Build from a clean checkout. The packer excludes `.env`, `.env.*`, `.npmrc`, `*.local`, `.sync` and common caches by name. It keeps `.env.example`, `.env.sample` and `.env.template`. Review templates and other retained files before distribution because the packer does not scan their contents.
 
-Maintainers build standalone directories from the source tree with the repository dependencies installed. Use a fresh output directory. Omit the bundle name to build all seven. The build resolves pinned upstream commits over the network or from local Git mirrors at `<mirrors>/<vendor-id>` with `--mirrors <mirrors>`. The resulting `artifacts/dist/` is separate from the npm CLI's `dist/`.
+Maintainers build standalone directories from the source tree with the repository dependencies installed. Use a fresh output directory. Omit the bundle name to build all five. The build resolves pinned upstream commits over the network or from local Git mirrors at `<mirrors>/<vendor-id>` with `--mirrors <mirrors>`. The resulting `artifacts/dist/` is separate from the npm CLI's `dist/`.
 
 ```bash
 pnpm pack:project lite-workflow
@@ -478,23 +407,22 @@ Every distribution includes identical `install.mjs` and `airules-install.mjs` en
 
 Identical assets remain until the last owner uninstalls. Conflicting content at the same path stops installation and leaves the original intact. Use separate projects for the Trellis and Moluoxixi `init-project` workflows. If you enabled the knowledge extension, follow the installed `init-project` instructions to uninstall it before removing the bundle.
 
-### Remote CLI compatibility
+### Remote CLI
 
-For the existing remote channel, use a matching installer with `--project` and required script support. The CLI defaults to both hosts on install. Pass the desired host explicitly. LW 0.25.0 requires support for `read_only_agents`. Use its standalone distribution if your CLI cannot read this field.
+The optional global installation below installs the CLI. Workflows and MCP settings stay in the specified project. Use `npx --package moluoxixi-ai-rules airules` for an on-demand CLI. The remote installer requires Git and network access. Before upgrading Common, it checks every installed workflow's supported range.
 
 ```bash
 npm install --global moluoxixi-ai-rules
-airules install development --project . --host codex
-airules verify development --project . --host codex
-airules uninstall development --project . --host codex
+airules install matt --project . --host codex
+airules verify matt --project . --host codex
+airules uninstall matt --project . --host codex
 ```
 
-The [host registry](hosts/README.md) limits accepted platform IDs. Adapters render skills, manual commands, agent definitions and MCP entries in each project's native format. Workflow initialization adds project instructions and hooks on request. Installing LW alone leaves project rules and settings intact.
+The [host adapters](hosts/README.md) project the assets. Installation checks and runs [required scripts](capabilities/agent-orchestration/README.md). Project rules and hooks are created during separate initialization.
 
 ### Commands
 
 A manual command becomes `.claude/commands/<name>.md` in Claude Code and a manual-only `.agents/skills/<name>/SKILL.md` in Codex. Uninstall verifies all managed resources before removing them.
-
 
 ## Development
 

@@ -1,15 +1,12 @@
 schema_version: 2
 role_id: lite-workflow
-role_version: 0.25.0
+role_version: 0.26.0
 status: experimental
 canonical_root: bundles/lite-workflow
 description: Coordinate product discovery, technical design, independent review and implementation with versioned decisions and delivery evidence.
 extends_roles: []
 provides:
   capabilities:
-    - productivity/grilling
-    - productivity/grill-me
-    - productivity/handoff
     - engineering/tdd
     - engineering/codebase-design
     - task-framing
@@ -20,6 +17,7 @@ installation:
     - codex
     - claude
   project:
+    common: ^1.0.0
     agents:
       - lw-pm
       - lw-pm-review
@@ -127,12 +125,6 @@ installation:
       lw-rephrase:
         - SKILL.md
       requirement-task:
-        - agents/openai.yaml
-      grilling:
-        - agents/openai.yaml
-      grill-me:
-        - agents/openai.yaml
-      handoff:
         - agents/openai.yaml
       reframe:
         - SKILL.md

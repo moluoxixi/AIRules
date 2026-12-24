@@ -1,0 +1,30 @@
+schema_version: 2
+role_id: superpowers
+role_version: 0.3.0
+status: experimental
+canonical_root: bundles/superpowers
+description: Official Superpowers and on-demand BMAD requirements review with shared task sources.
+extends_roles: []
+provides:
+  capabilities: []
+installation:
+  project: {common: ^1.0.0, agents: [], commands: []}
+  hosts: [claude, codex]
+  assets:
+    skills: skills
+  role_vendor:
+    name: superpowers-role
+    source: https://github.com/moluoxixi/AIRules.git
+    projections:
+      - kind: role-assets
+        source_dir: bundles/superpowers
+  distribution:
+    bootstrap_manifest: role.yaml
+    required_skill_files:
+      superpowers: [SKILL.md]
+      review-requirements: [SKILL.md]
+    full_role_path_required: true
+    npm_embedded_source: false
+  entrypoints:
+    initialize_project_skill: superpowers
+    initialize_project_script: skills/superpowers/scripts/project.py

@@ -78,7 +78,7 @@ x-lw:
 
 - 标识使用小写英文字母开头，可接数字，用短横线分词。条件为 2 至 64 字符的单行短语，写一个可辨认的任务情境。省略末尾的「时」会自动补齐。
 - 同一 Skill 的同一岗位只保留一个条件。相似情况合并表达。两个 Skill 在同一岗位给出相同条件会停止生成，需说明各自适用的区别。不同条件可以同时命中，例外与优先顺序写进 Skill 正文。
-- 需要时在技能下放 `references/`、`assets/` 或 `scripts/`。其中的内容会随同安装，避免放入个人数据和临时文件。新增专业技能自动关闭宿主隐式调用。LW 岗位按条件显式读取项目内的 `SKILL.md`。原有 `reframe`、`sharpen`、`handoff`、`lw-evolution`、`lw-experience` 等手动入口不加入岗位。
+- 需要时在技能下放 `references/`、`assets/` 或 `scripts/`。其中的内容会随同安装，避免放入个人数据和临时文件。新增专业技能自动关闭宿主隐式调用。LW 岗位按条件显式读取项目内的 `SKILL.md`。原有 `reframe`、`sharpen`、`lw-evolution`、`lw-experience` 等手动入口不加入岗位。
 - 专业方法不产生写入、派发或开工许可。需要用户作决定仍走原有流程。独立审核从原件出发，不继承作者判断。
 
 ## 按人、按行业选择
@@ -130,7 +130,7 @@ node scripts/compile.mjs --check --profile example
 
 ## 验证与项目试用
 
-在套装目录用以下命令安装到自动创建且用后清理的测试项目。默认版省略 `--profile example`。需要 Git、Python 3 和已安装的仓库开发依赖。默认读取锁定的上游来源，已有本地镜像时在 `--profile` 前传入含 `mattpocock` 和 `cursor` 的镜像父目录。
+在套装目录用以下命令安装到自动创建且用后清理的测试项目。默认版省略 `--profile example`。需要 Git、Python 3 和已安装的仓库开发依赖。默认读取锁定的上游来源，已有本地镜像时在 `--profile` 前传入含 `mattpocock`、`cursor-plugins`、`anthropic-skills` 和 `hindsight-memory` 的镜像父目录。
 
 ```bash
 node --import tsx __test__/verify_skill_install.mjs --profile example
