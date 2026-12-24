@@ -38,30 +38,32 @@
 
 例如，讨论门店改期时补充一句「现在要允许跨店改期」。负责人会请相关岗位重新核对权限和名额，说明哪些建议仍然适用、哪些需要调整。只做方案时，可以在评审后停下，选定和归档方案后也可以暂不开工。
 
-![LW 协作总览，主会话协调产品与体验、架构与开发、验证与修复三个方向的九个岗位](../../tasks/lite-workflow-architecture/overview.svg)
+以下四张图及交互版为 0.25.0 的历史架构示意，仅供理解和追溯；当前 0.26.0 的权限、角色与真实宿主验收，以本套装正式规则和 [VERIFICATION.md](VERIFICATION.md) 为准，图稿不是实际双宿主测试证据。
+
+![LW 协作总览，主会话协调产品与体验、架构与开发、验证与修复三个方向的九个岗位](../../tasks/archive/2026-12-24-pre-v3/lite-workflow-architecture/overview.svg)
 
 <details>
 <summary>做方案　从只读讨论到独立评审、选定和归档</summary>
 
-![架构师在不同会话中设计和独立评审技术方案，用户决定是否采用](../../tasks/lite-workflow-architecture/design.svg)
+![架构师在不同会话中设计和独立评审技术方案，用户决定是否采用](../../tasks/archive/2026-12-24-pre-v3/lite-workflow-architecture/design.svg)
 
 </details>
 
 <details>
 <summary>做开发　从并行准备到开工授权、代码审核、修复和复测</summary>
 
-![用例和实施方案分别确认后开发，经代码审核与实测后核对交付](../../tasks/lite-workflow-architecture/delivery.svg)
+![用例和实施方案分别确认后开发，经代码审核与实测后核对交付](../../tasks/archive/2026-12-24-pre-v3/lite-workflow-architecture/delivery.svg)
 
 </details>
 
 <details>
 <summary>运行架构　宿主、技能、项目记录和只读视图</summary>
 
-![主会话通过任务和业务入口管理同一份项目记录，生成手册和业务地图](../../tasks/lite-workflow-architecture/runtime.svg)
+![主会话通过任务和业务入口管理同一份项目记录，生成手册和业务地图](../../tasks/archive/2026-12-24-pre-v3/lite-workflow-architecture/runtime.svg)
 
 </details>
 
-下载[交互版架构图](../../tasks/lite-workflow-architecture/lw-architecture.html)，用浏览器打开即可离线切换四个视图。
+下载[交互版架构图](../../tasks/archive/2026-12-24-pre-v3/lite-workflow-architecture/lw-architecture.html)，用浏览器打开即可离线切换四个视图。
 
 ## 谁在什么时候决定
 
