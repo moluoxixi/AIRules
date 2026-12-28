@@ -1,4 +1,5 @@
 """Read-only Git checks for optional, isolated LW development assignments."""
+from functools import lru_cache
 import os
 from pathlib import Path
 import re
@@ -29,15 +30,21 @@ def commit(value):
     return value
 
 
-def branch(root, name):
-    require(git(root, "symbolic-ref", "HEAD") == "refs/heads/" + name, "当前分支与原分工不一致：" + name)
-    return commit(git(root, "rev-parse", "HEAD"))
+def clean_head(root, name, reason, *paths, untracked="-uno"):
+    status = git(root, "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z",
+                 untracked, "--", ".", *paths).split("\0")
+    require("# branch.head " + name in status and name != "(detached)", "当前分支与原分工不一致：" + name)
+    require(all(not line or line.startswith("# ") for line in status), reason)
+    return commit(next((line.removeprefix("# branch.oid ") for line in status if line.startswith("# branch.oid ")), ""))
 
 
+# Only results keyed by immutable commit IDs can be reused. Always re-read checkout state.
+@lru_cache()
 def ancestor(root, earlier, later):
     return git(root, "merge-base", commit(earlier), commit(later)) == earlier
 
 
+@lru_cache()
 def changes(root, base, tip):
     names = git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", base, tip, "--")
     return set(names.split("\0")) - {""}
@@ -47,10 +54,9 @@ def integration(project, split):
     spec = split["git"]
     require(Path(git(project, "rev-parse", "--show-toplevel")).resolve() == project.resolve(),
             "并行集成须从项目仓库根目录核对")
-    head = branch(project, spec["branch"])
+    head = clean_head(project, spec["branch"], "集成分支有未提交变更或合并冲突，请保留现场",
+                      ":(exclude).requirements/**")
     require(ancestor(project, spec["base"], head), "集成分支不包含指定基线")
-    require(not git(project, "status", "--porcelain", "-uno", "--", ".", ":(exclude).requirements/**"),
-            "集成分支有未提交变更或合并冲突，请保留现场")
     allowed = {p for assignment in split["parts"] for p in assignment["files"]}
     require(changes(project, spec["base"], head) <= allowed, "集成分支包含本轮分工外的文件")
     return head
@@ -76,14 +82,12 @@ def workspace(project, part):
 def check_writer(project, split, part, *, candidate=None, retry=False, prerequisites=()):
     head = integration(project, split)
     path = workspace(project, part)
-    tip = branch(path, part["branch"])
+    # A resumed writer may retain confirmed work in its own files only.
+    exclude = [":(exclude,literal)" + name for name in part["files"]] if retry else []
+    tip = clean_head(path, part["branch"], "worktree 有未核实的改动，请先核对分工和进展", *exclude, untracked="-uall")
     for prior in prerequisites:
         require(ancestor(project, prior, head) and ancestor(project, prior, tip),
                 "前置交稿尚未合入集成分支或当前 worktree")
-    # A resumed writer may retain confirmed work in its own files only.
-    exclude = [":(exclude,literal)" + name for name in part["files"]] if retry else []
-    require(not git(path, "status", "--porcelain", "-uall", "--", ".", *exclude),
-            "worktree 有未核实的改动，请先核对分工和进展")
     if candidate is None and not retry:
         require(head == tip, "请先将待派 worktree 快进到集成分支当前版本")
     else:

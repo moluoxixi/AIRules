@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import stat
+import sys
 
 
 DIRECTORY = Path(".airules/lite-workflow/workflows")
@@ -70,6 +71,7 @@ if __name__ == "__main__":
     parser.add_argument("--read", metavar="ID")
     args = parser.parse_args()
     try:
-        print(json.dumps(catalog(args.project, Path.home(), args.task, args.read), ensure_ascii=False))
+        result = catalog(args.project, Path.home(), args.task, args.read)
+        print(json.dumps(result, ensure_ascii=sys.stdout.encoding != "utf-8"))
     except ValueError as error:
         parser.error(str(error))

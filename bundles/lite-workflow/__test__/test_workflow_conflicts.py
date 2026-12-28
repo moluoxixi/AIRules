@@ -47,10 +47,10 @@ class WorkflowCatalogTest(unittest.TestCase):
         self.project = self.root / "project"
         self.home = self.root / "home"
 
-    def invoke(self, *args, ok=True):
+    def invoke(self, *args, ok=True, encoding="utf-8"):
         proc = subprocess.run([sys.executable, "-B", str(self.script), "--project", str(self.project), *args],
                               env=dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home),
-                                       PYTHONUTF8="1"), capture_output=True, encoding="utf-8")
+                                       PYTHONIOENCODING=encoding), capture_output=True, encoding="utf-8")
         self.assertEqual(proc.returncode == 0, ok, proc.stderr)
         return json.loads(proc.stdout) if ok else proc.stderr
 
@@ -65,6 +65,7 @@ class WorkflowCatalogTest(unittest.TestCase):
         write(self.project, self.folder + "empty.md", "# 空\n## 触发条件\n\n## 操作\n事项")
         before = snapshot(self.root)
         result = self.invoke("--task", "开发退款接口")
+        self.assertEqual(self.invoke("--task", "开发退款接口", encoding="cp1252"), result)
         self.assertEqual([(e["scope"], e["hint"]) for e in result["workflows"]],
                          [("project", True), ("user", True), ("project", False)])
         self.assertNotIn("验证回调次数", str(result))
@@ -72,6 +73,7 @@ class WorkflowCatalogTest(unittest.TestCase):
         self.assertEqual(len(result["errors"]), 1)
         token = result["workflows"][0]["id"]
         self.assertEqual(self.invoke("--read", token)["body"], payment)
+        self.assertEqual(self.invoke("--read", token, encoding="cp1252")["body"], payment)
         self.assertEqual(before, snapshot(self.root))
         project.unlink()
         self.assertEqual(self.invoke("--read", token)["scope"], "user")

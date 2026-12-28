@@ -385,9 +385,9 @@ class LifecycleFixture(unittest.TestCase):
                        environment=self.params["environment"], acceptance=[CASE["rule"]], counterexamples=[],
                        constraints=["仅限本店"], proposals=["按现有权限校验"]), **changes}
 
-    def start_intent(self, **changes):
+    def start_intent(self, *links, **changes):
         self.approved("open", "--key", "T1", "--title", "撤回接口", "--source", "spec.md",
-                      data=self.terms(**changes))
+                      *links, data=self.terms(**changes))
         self.cmd("draft", "T1", "--revision", 0, data=self.target)
         self.stage("requirements", self.goal_review())
 
@@ -1199,7 +1199,10 @@ class LifecycleTest(LifecycleFixture):
         self.addCleanup(temporary.cleanup)
         workers = Path(temporary.name).resolve()
         git(self.root, "init", "-q", "-b", "integration")
-        git(self.root, "commit", "-qm", "baseline", "--allow-empty")
+        _, feature = self.source_fact("orders.py")
+        self.target["features"] = [feature]
+        git(self.root, "add", "orders.py")
+        git(self.root, "commit", "-qm", "baseline")
         base = git(self.root, "rev-parse", "HEAD")
         parts = []
         for key in ("orders", "lists", "notify"):
@@ -1208,7 +1211,7 @@ class LifecycleTest(LifecycleFixture):
             parts.append(dict(id=key, branch=key, scope=["PC"], files=[key + ".py"], worktree=str(path)))
         parts[-1]["after"] = ["orders"]
         self.params.update(files=[p["files"][0] for p in parts], baseline=[base])
-        self.start_intent()
+        self.start_intent("--feature", feature + "@1", "--baseline", "pc@123")
         self.plan_round()
         initial = dict(parts=parts, lead="orders", part="orders", git=dict(branch="integration", base=base))
 
@@ -1250,14 +1253,15 @@ class LifecycleTest(LifecycleFixture):
         (work / "outside.py").write_text("other work")
         with self.assertRaisesRegex(ValueError, "未核实"):
             repo["check_writer"](self.root, initial, parts[0], retry=True)
-        for file in ("outside.py", "orders.py"):
-            (work / file).unlink()
+        (work / "outside.py").unlink()
+        git(work, "restore", "--", "orders.py")
         orders = issue("orders", initial)
         self.assertEqual(orders["launch"]["worktree"], str(workers / "orders"))
         lists = issue("lists")
         with self.assertRaisesRegex(ValueError, "尚未交稿"):
             issue("notify")
         tip = submit("orders", orders)
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["merge"]["commit"], tip)
         with self.assertRaises(ValueError):
             issue("notify")
         git(self.root, "merge", "--no-ff", "-qm", "merge orders", tip)
@@ -3642,12 +3646,12 @@ class LifecycleTest(LifecycleFixture):
             self.cmd("repair", "--revision", current["projectRevision"])
             self.assertIn(current["status"]["next"], page.read_text(encoding="utf8"))
 
-    def source_fact(self):
+    def source_fact(self, name="source.py"):
         self.file("fact.md", "禁止跨店撤回")
-        self.file("source.py", "rule='禁止跨店撤回'")
+        self.file(name, "rule='禁止跨店撤回'")
         args = ("feature", "--title", "既有权限", "--source", "fact.md", "--role", "申请人",
                 "--environment", "本地隔离", "--baseline", "pc@123")
-        key = self.approved(*args, "--detail", "禁止跨店撤回", "--proof", "source.py:1",
+        key = self.approved(*args, "--detail", "禁止跨店撤回", "--proof", name + ":1",
                             "--quote", "rule='禁止跨店撤回'")["id"]
         return args, key
 

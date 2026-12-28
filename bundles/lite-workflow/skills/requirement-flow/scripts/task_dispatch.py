@@ -1,6 +1,7 @@
 """Bind native dispatch events to the adopted scope and verified original answers."""
 from copy import copy
 from datetime import datetime, timezone
+from functools import lru_cache
 from hashlib import sha256
 from itertools import chain
 from pathlib import Path
@@ -602,6 +603,7 @@ def development_key(task, rd, part=None):
     return digest([key, rd["split"], part]) if part else key
 
 
+@lru_cache(maxsize=1)
 def worktrees():
     return run_path(str(HERE / "worktrees.py"))
 
@@ -1437,6 +1439,7 @@ def uncollected_files(flow, row):
 def pin_writes(flow, task, rd):
     """Limit replacement of a pinned input to this generation's actual writers."""
     writes = {}
+    head = None
 
     def submitted(files):
         writes.update((f["source"], f["sha256"]) for f in files)
@@ -1457,8 +1460,18 @@ def pin_writes(flow, task, rd):
             if (rd.get("candidate") or "plan" not in rd or "cases" not in rd
                     or row["version"] != development_key(task, rd, row.get("part"))):
                 continue
+            isolated = "git" in rd.get("split", {})
+            # check_report verifies the writer's files. Root pins stay original until merge.
+            if isolated and row["state"] != "done":
+                continue
             if row["state"] == "done":
-                submitted(part_report(task, rd, row, flow)["files"])
+                report = part_report(task, rd, row, flow)
+                if isolated:
+                    repo = worktrees()
+                    head = head or repo["git"](flow.project, "rev-parse", "HEAD")
+                    if not repo["ancestor"](flow.project, report["candidate"], head):
+                        continue
+                submitted(report["files"])
                 continue
         elif row["state"] == "done":
             continue
