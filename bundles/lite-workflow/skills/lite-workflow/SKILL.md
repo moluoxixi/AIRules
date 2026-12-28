@@ -36,7 +36,7 @@ Claude Code 可查阅资料、拆分任务、使用项目技能和角色。角�
 
 ## 正式流程的项目操作
 
-登记后的委派和正式写入统一走[项目全景图](../requirement-flow/references/project.md)。按任务、阶段、版本、轮次查重并登记，确认落盘且 `effect=create` 后再由指定派发者创建一次。提示中单独一行原样放入 `marker`，宿主支持命名时把派单返回的 `taskName` 值传给 `task_name`。执行会话首条独立命令为 `python3 -B <本技能>/scripts/role.py --project "$PWD" --request <单号> --version <派单版本> lw-角色`。附本单完整模板与[各阶段回执](../requirement-flow/references/project.md#各阶段回执)位置，只收原始回执。
+登记后的委派和正式写入统一走[项目全景图](../requirement-flow/references/project.md)。按任务、阶段、版本、轮次查重并登记，确认落盘且 `effect=create` 后再由指定派发者创建一次。提示中单独一行原样放入 `marker`，宿主支持命名时把派单返回的 `taskName` 值传给 `task_name`。执行会话首条独立命令为 `python3 -B <本技能>/scripts/role.py --project "$PWD" --request <单号> --version <派单版本> lw-角色`。附本单完整模板与[各阶段回执](../requirement-flow/references/project.md#各阶段回执)位置，只收原始回执。按项目协议用 `collect` 从原会话核收。写入岗位先登记 `created`，待发起人收讫时只补传缺项。
 
 - 归属未定且需登记时用 `python3 -B scripts/role.py --project "$project" --ownership lw-pm`，把返回的 `assignment` 原样随单发送。确认后必要时用同级 `requirement-task` 登记。
 - 正式设计、评审、采用或接续按[技术方案与设计决定](../requirement-flow/references/solutions.md)执行。选用[测试驱动开发](../requirement-flow/references/project.md#可选的测试驱动开发)时按正式流程交接清单。两位开发工程师并行时按项目全景图的「分端开发」核实边界。

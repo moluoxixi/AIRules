@@ -882,7 +882,7 @@ class Facts:
     def current_review(self, task, rd, review, goal):
         """Validate the local chain only. No host access or implicit file discovery."""
         from lifecycle import adopted, approval_binding, assessment, engineering_check, get, human_review, intents, latest, scope_key
-        from task_dispatch import (candidate_key, checks, pending_retests, verified_candidate,
+        from task_dispatch import (business_checks, candidate_key, checks, pending_retests, verified_candidate,
                                    verify_carried_repairs)
         try:
             if (task.get("deferred") or rd["target"] != goal["target"] or not goal["bound"]
@@ -899,6 +899,7 @@ class Facts:
                                         **self.release_options):
                 return False
             checks(rd["cases"], rd)
+            business_checks(rd)
             verified_candidate(self, task, rd)
             if task["contexts"]:
                 ctx = task["contexts"][-1]
@@ -915,8 +916,9 @@ class Facts:
                     return False
                 decision = intents()["recorded"](self.model, task, rd["intent"])
                 target = get(self.model["requirements"] + self.model["tasks"], rd["object"])["drafts"][rd["revision"] - 1]
-                intents()["check_round"](decision, target, rd)
-                intents()["check_goal"](latest(target["reviews"], "requirements")["report"], target, rd["intent"])
+                intents()["check_round"](decision, target, rd, task["id"])
+                report = latest(target["reviews"], "requirements")["report"]
+                intents()["check_goal"](report, target, intents()["reviewed_id"](self.model, rd["intent"], report), rd)
             for stage, key, action in (("plan", "plan", "start"), ("design", "cases", "cases")):
                 proof = latest(rd["reviews"], stage)
                 generation = rd["generation"][stage]
@@ -970,7 +972,7 @@ class Facts:
     def round_info(self, task, rd, req, coverage):
         """Show every round, but only credit evidence from the current target and candidate."""
         from lifecycle import assessment, latest, plan_blockers
-        from task_dispatch import applicable, check_carry, milestone_proof, observation_proof
+        from task_dispatch import applicable, check_carry, integration_pairs, milestone_proof, observation_proof
         plan, cases, code = rd.get("plan", {}), rd.get("cases", {}), rd.get("candidate", {})
         refs = [self.link(x) for x in code.get("files", [])]
         rules = {c["id"]: c for c in cases.get("cases", [])}
@@ -980,6 +982,7 @@ class Facts:
         current_integration = bool(req and integration and rd["integration"] == "required"
                                    and (current or self.current_review(task, rd, integration, req)))
         required = applicable(rd, req["acceptanceScope"]) if req and "cases" in rd else set()
+        cross = integration_pairs(rd, required)
         # Keep the link and its original together while deciding what can be
         # shown. The task view flattens these documents into plain summaries.
         shown_plan, shown_cases, shown_code = (self.selected.shareable(doc, project=self.record_root)
@@ -1064,7 +1067,7 @@ class Facts:
                       or obs.get("expected") != case["expected"]):
                     item["reason"] = "未按本轮环境、范围和用例实测"
                 elif (testing and item["status"] == "pass"
-                      and rd["integration"] == "required" and pair not in integrated):
+                      and pair in cross and pair not in integrated):
                     item["reason"] = "该端用例的联调实证缺失或已变，待复验"
                 else:
                     try:
@@ -1093,7 +1096,7 @@ class Facts:
                 clause = clauses.get(rules[cid]["rule"])
                 if clause:
                     coverage[id(clause)][part].append((None, None))
-        if (current and required and passed == required and assessment(test["report"])
+        if (current and required and cross <= integrated and passed == required and assessment(test["report"])
                 and all(o.get("verdict") == "pass" for o in test["report"]["observations"])):
             self.supported.add(task["id"])
             result["verified"] = not req.get("conflict")

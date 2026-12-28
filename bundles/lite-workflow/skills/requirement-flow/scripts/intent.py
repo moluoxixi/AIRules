@@ -144,23 +144,58 @@ def resume(flow, task, data):
     return get(flow.model["receipts"], task["intent"]), None
 
 
-def check_target(terms, target):
+def check_target(terms, target, key):
     scope = set(terms["scope"])
     require(scope <= set(target["scope"]), "目标漏掉已授权端")
-    mapping = life["acceptance_scopes"](target)
-    actual = {k: scope.intersection(mapping.get(k, target["scope"])) for k in target["acceptance"]}
+    actual = life["task_rules"](target, key, scope)
     expected = {k: set(terms.get("acceptanceScope", {}).get(k, scope)) for k in validate(terms)}
     require({k: v for k, v in actual.items() if v} == expected, "目标验收条件、反例或适用端与本人决定不符")
 
 
-def check_goal(report, target, rid):
+def extends_plan(old, data):
+    return old["terms"]["stop"] == "plan" and data == {
+        **old, "previous": data["previous"], "terms": {**old["terms"], "stop": "delivery"}}
+
+
+def plan_grant(model, rid):
+    """Only a direct, stop-only extension can keep the planning receipts."""
+    data = get(model["receipts"], rid)["result"]
+    prior = data["previous"]
+    if prior and data["terms"]["stop"] == "delivery":
+        old = get(model["receipts"], prior)["result"]
+        if extends_plan(old, data):
+            return prior
+
+
+def reviewed_id(model, rid, report):
+    reviewed = report.get("goal", {}).get("intents", [])
+    if rid not in reviewed:
+        prior = plan_grant(model, rid)
+        if prior and prior in reviewed:
+            return prior
+    return rid
+
+
+def check_goal(report, target, rid, rd=None, *, submitting=False):
     goal = report.get("goal")
     require(isinstance(goal, dict) and rid in life["words"](goal.get("intents"), "需求授权"),
             "请独立核对原话、当前需求授权和目标达成情况")
-    life["fields"](goal, ("intents", "coverage", "basis", "verdict", "issues"), ())
+    life["fields"](goal, ("intents", "coverage", "basis", "verdict", "issues"), ("expectations",))
     coverage = goal.get("coverage")
     life["fields"](coverage, target["acceptance"], ())
     life["text_fields"](coverage, *target["acceptance"])
+    # Pre-0.28 originals carry only a textual review. Never invent missing facts on replay.
+    expected = goal.get("expectations", {})
+    if "expectations" in goal or (submitting and life["dual"](report)):
+        require(isinstance(expected, dict) and set(expected) == set(target["acceptance"]),
+                "请需求审核员从原话独立给出每条验收条件及反例的业务预期 expectations")
+        life["text_fields"](expected, *target["acceptance"])
+        for value in expected.values():
+            life["dispatcher"]()["assertions"]["stated"](value)
+    if rd is not None:
+        require(rd.get("expectations", {}) == {r: expected[r] for r in rd["acceptance"] if r in expected},
+                "需求审核的业务预期已变化，请重新核对本轮用例")
+    return expected
 
 
 def reviewed_tasks(model, item, target, report):
@@ -173,9 +208,9 @@ def reviewed_tasks(model, item, target, report):
         yield task, rid
 
 
-def check_round(data, target, rd):
+def check_round(data, target, rd, key):
     terms = data["terms"]
-    check_target(terms, target)
+    check_target(terms, target, key)
     require(data["context"] == rd["context"] and data["base"] == target["base"]
             and rd.get("acceptanceScope", target.get("acceptanceScope", {})) == target.get("acceptanceScope", {})
             and set(rd["scope"]) == set(terms["scope"]) and rd["environment"] == terms["environment"]

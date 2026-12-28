@@ -351,6 +351,16 @@ def _decision(line, reason, *, recorded=False):
     return ("需求并授权" if action == "继续原授权" else action, obj, number), stamp
 
 
+# Match a whole message. Neither a question nor a bare "continue" is a grant,
+# and neither can hide an earlier withdrawal or a second instruction.
+INQUIRY = re.compile(
+    r"(?:请问[，, ]?)?(?:现在|目前|当前)?"
+    r"(?:进度(?:呢|如何|怎么样|到哪)(?:了)?|(?:做|进行)?到哪(?:一步|里)?了|还要多久|"
+    r"(?:做完|完成|结束)了吗|(?:给我看|看|查)一下(?:当前|现在的?)?进度|"
+    r"为什么(?:要)?(?:这样|这么)(?:设计|做|改)|解释一下(?:原因|这个方案|当前方案))[？?。]?"
+)
+
+
 def require_decision(project, sentence, *, previous=None, archived=False, retired=(), question=None):
     """Accept only complete, generated approval lines. Never search substrings."""
     target, fingerprint = _decision(sentence, "请先预览操作，取得含具体范围与版本指纹的确认句。")
@@ -403,35 +413,43 @@ def require_decision(project, sentence, *, previous=None, archived=False, retire
     def scan(thread):
         found = None
         pending = {}
-        questions = {}
+        paired = set()
+        unmatched = set()
         had_user = False
         for turn, item in _items(read, thread):
             # Newest first. A native answer needs its earlier question even if
             # either event crosses a page boundary. Tools may run between them.
             if item["type"] == "agentMessage" and item.get("questions"):
-                require(not questions.get(turn), MANUAL)
-                questions[turn] = turn in pending
                 if turn in pending:
                     _check_question(item, pending.pop(turn))
+                    paired.add(turn)
+                else:
+                    require(turn not in paired, MANUAL)
+                    unmatched.add(turn)
                 continue
             if item["type"] != "userMessage":
                 continue
             require(turn not in pending, MANUAL)
             # Earlier conversation cannot withdraw a later direct decision.
             # Still exhaust pagination and verify any pending native binding.
-            if found or (archived and (turn != previous["turn"] or item["id"] != previous["item"])):
-                continue
-            had_user = True
+            skip = found or (archived and (turn != previous["turn"] or item["id"] != previous["item"]))
+            if skip:
+                content = item.get("content")
+                if (turn not in paired or not isinstance(content, list) or len(content) != 1
+                        or not isinstance(content[0], dict) or content[0].get("type") != "text"):
+                    continue
             text = _user_text(item)
-            # Only whole, unambiguous status queries are inert. A second line may revoke permission.
-            if re.fullmatch(r"(?:现在|目前)?(?:进度(?:怎么样|如何|到哪了)|到哪一步了|做到哪一步了)[？?]?", text):
+            if INQUIRY.fullmatch(text) or (previous and text in ("继续", "继续吧", "按原计划继续")):
                 continue
             if text.startswith("<send_user_message_question_reply>"):
-                require(turn not in questions and item["content"][0].get("text_elements") == [], MANUAL)
+                require((turn not in unmatched or archived) and item["content"][0].get("text_elements") == [], MANUAL)
                 pending[turn] = _reply(text)
                 text = pending[turn][2]
-                if target[0] == "需求并授权" and sentence in text.splitlines():
+                if not skip and target[0] == "需求并授权" and sentence in text.splitlines():
                     require(text == sentence and question == pending[turn][1], MANUAL)
+            if skip:
+                continue
+            had_user = True
             ref = _ref(thread, turn, item, text)
             if sentence in checked_lines(text, ref) and (previous is None or previous == ref):
                 found = ref
@@ -444,7 +462,7 @@ def require_decision(project, sentence, *, previous=None, archived=False, retire
         if archived:
             # Historical attribution only. Never use this branch to locate a new grant.
             require(sentence.startswith(("确认归档整项需求 ", "确认采用用例 ", "确认按方案开工 ", "确认采用技术方案 ",
-                                         "确认需求并授权 ", "确认继续原授权 "))
+                                         "确认需求并授权 ", "确认继续原授权 ", "确认延期任务 "))
                     and isinstance(previous, dict) and set(previous) == {"thread", "turn", "item", "sha256"},
                     "只能按原回执回查已正式收录的历史决定")
             identity = _root(call, project, previous["thread"])["id"]
