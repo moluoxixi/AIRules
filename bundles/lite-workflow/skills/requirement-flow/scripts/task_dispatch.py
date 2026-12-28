@@ -445,7 +445,11 @@ def check_report(flow, row, report, rd, task):
     stage = row["stage"]
     require(isinstance(report, dict), "请提供完整的结构化原始结论")
     if stage in life["PRODUCT"]:
-        fields(report, ["state", "logic"], [])
+        goal = stage == "requirements" and "intent" in task
+        fields(report, ["state", "logic"], ["goal"] if goal else [])
+        if goal:
+            target = life["current"](life["owner"](flow.model, task))
+            life["intents"]()["check_goal"](report, target, task["intent"])
         life["dual"](report)
     elif stage in life["SOLUTION"]:
         life["solutions"]()["check_report"](stage, report)
@@ -1333,6 +1337,8 @@ def stale_result(flow, task, row, main):
         return True
     try:
         flow.verify_target(item)
+        if "intent" in task:
+            life["intents"]()["verify"](flow, task, rd)
         if rd:
             if rd["adopted"] != life["adopted"](flow.model, task):
                 return True
@@ -1366,6 +1372,8 @@ def binding(flow, task, args, row, *, part=None):
     if row and args.action in ("stopped", "uncreated"):
         # Establish what happened to this request, even after the live gate closed.
         return row["version"], request_round(task, row)
+    if "intent" in task and stage in (*life["PRODUCT"], *life["SOLUTION"], "pm", "ui", "plan", "design", "cases"):
+        life["intents"]()["verify"](flow, task)
     if stage in life["SOLUTION"]:
         return life["solutions"]()["binding"](flow, task, stage, args.round,
                                                settling=settling(flow, task, args, row)), None
@@ -1417,7 +1425,7 @@ def binding(flow, task, args, row, *, part=None):
                 "请核对原修复批次与候选版本")
     if collecting:
         for key in ("cases", "start"):
-            require(rd["approvals"].get(key), "请先核对原派单的审批记录")
+            require(life["checked"](rd, key), "请先核对原派单的审批记录")
             flow.planning(task, rd, key)
     else:
         flow.execution(task, args.round)
@@ -1860,8 +1868,8 @@ def dispatch(flow, task, args):
         version, rd = row["version"], request_round(task, row)
         if stage == "develop":
             require(version == development_key(task, rd, row.get("part"))
-                    and all(rd["approvals"].get(k) for k in ("cases", "start")),
-                    "请核对原开发单的版本和两项人工决定")
+                    and all(life["checked"](rd, k) for k in ("cases", "start")),
+                    "请核对原开发单的版本、授权和审核依据")
         # Receipt, terminal lookup and acknowledgement must all judge the same original.
         row.update(held=True, stale=True)
     elif row and (row["state"] == "done" or "next" in row or old_terminal
@@ -2067,6 +2075,9 @@ def dispatch(flow, task, args):
                 "此请求号和版本已绑定其他任务，请另选新请求号")
         marker, name = creation_marker(updated)
         out.update(template=life["envelope"](updated, {}), marker=marker, taskName=name)
+        if "intent" in task:
+            out["intent"] = {"id": task["intent"], "original": task["detail"],
+                             **life["get"](flow.model["receipts"], task["intent"])["result"]["terms"]}
         if stage == "architecture-review":
             out["solution"] = life["solutions"]()["author_for"](task, args.round)["report"]
         if rd and "solution" in rd:

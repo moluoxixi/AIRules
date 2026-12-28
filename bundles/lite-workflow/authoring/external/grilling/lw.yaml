@@ -2,4 +2,4 @@ x-lw:
   version: 1
   triggers:
     - agent: lw-pm
-      when: 人工①确认后仍有影响结论的业务分歧时
+      when: 复述确认后仍有影响业务结果的分歧时

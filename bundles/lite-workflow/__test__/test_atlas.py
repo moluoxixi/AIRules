@@ -1715,6 +1715,48 @@ class AtlasTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "无法核实已保存版本"):
                     atlas.Atlas(case.root, scope, dict(record, files=files))
 
+    def test_intent_goal_failure_is_visible_even_when_state_and_logic_pass(self):
+        case = self.project_case()
+        case.approved("open", "--title", "撤回接口", "--key", "T1", "--source", "spec.md",
+                      "--new-requirement", "撤回", data=case.terms())
+        case.cmd("draft", "T1", "--revision", 0, data=case.target)
+        review = case.goal_review()
+        review["goal"].update(verdict="fail", issues=["现有产品稿漏掉本人撤回的入口"])
+        case.stage("requirements", review)
+        scope = {"model": ".requirements/panorama/model.json", "product": "spec.md", "ui": "page.html"}
+        data = atlas.Atlas(case.root.resolve(), scope, {}).data
+        req = data["requirements"][0]
+        self.assertEqual((req["state"], req["logic"], req["reviews"][0]["goal"]["status"]), ("pass", "pass", "fail"))
+        self.assertIn("现有产品稿漏掉本人撤回的入口", req["conflict"])
+        self.assertEqual(data["tasks"][0]["status"], "blocked")
+
+    def test_intent_delivery_and_historical_release_keep_distinct_proofs(self):
+        from test_lifecycle import DUAL
+        case = self.project_case()
+        case.register()
+        case.approved("open", "--title", "撤回接口", "--key", "T1", "--source", "spec.md",
+                      "--requirement", "R17@0", data=case.terms())
+        case.cmd("draft", "T1", "--revision", 0, data=case.target)
+        case.stage("requirements", case.goal_review())
+        case.plan_round()
+        case.deliver()
+        scope = {"model": ".requirements/panorama/model.json", "product": "spec.md", "ui": "page.html",
+                 "code": "T1.py", "plan": "plan.md", "cases": "cases.md"}
+        self.proofs(case, scope)
+        def progress():
+            return atlas.Atlas(case.root.resolve(), scope, {}).data["requirementProgress"]["R17"]
+        self.assertEqual(progress(), "已交付")
+        proof = scope.pop("proof")
+        self.assertEqual(progress(), "进行中")
+        scope["proof"] = proof
+        case.stage("archive-requirement", DUAL, "R17")
+        case.approved("archive", "R17", "requirement", "--revision", 1)
+        self.assertEqual(progress(), "整项已归档")
+        case.host["main_thread"] = lambda p: "next-main"
+        self.assertEqual(case.cmd("resume", "T1")["gate"]["status"], "verified")
+        case.auth.pop(next(line for line in case.auth if line.startswith("确认需求并授权 ")))
+        self.assertEqual(case.cmd("resume", "T1")["gate"]["status"], "paused")
+
     def test_requirement_progress_distinguishes_delivery_archive_and_a_later_draft(self):
         from test_lifecycle import DUAL
         case, scope = self.lifecycle_case()

@@ -425,7 +425,8 @@ def resume_gate(flow, info, history):
         if requests:
             info["solutionRequests"] = requests
         if obj.get("solutions"):
-            info["solutions"] = [life["solutions"]()["describe"](obj, sol) for sol in obj["solutions"]]
+            info["solutions"] = [life["solutions"]()["describe"](obj, sol, model=flow.model, task=task)
+                                 for sol in obj["solutions"]]
         if task.get("deferred"):
             gate.update(reason="任务已延期，请保留原承诺", round=rd["round"], scope=rd["scope"],
                         next=f'核对接续条件并请本人确认 reopen {task["id"]} --round {rd["round"]}，再按新目标复审')
@@ -446,7 +447,21 @@ def resume_gate(flow, info, history):
             gate.update({key: history[key] for key in keys})
             gate.update(status="verified", next=f"本轮已收录在正式第{number}版。新工作请核对采用版、修订目标并另开轮次")
             return gate
-        flow.rules(obj)
+        if "intent" in task:
+            next_step = "核实当前需求授权，仅确认变更或缺失的权限"
+            info["intent"] = life["get"](flow.model["receipts"], task["intent"])["result"]["terms"]
+            life["intents"]()["verify"](flow, task)
+            if task.get("minor", {}).get("receipt") == task["intent"] and not rd:
+                next_step = "核对勘误原件与自检证据"
+                life["verify_correction"](flow, task)
+                gate.update({key: history[key] for key in keys})
+                gate.update(status="verified", next=history["next"])
+                return gate
+            next_step = "请独立核对当前授权、目标达成、状态机和前后端逻辑"
+        target = flow.rules(obj)
+        if "intent" in task:
+            review = life["latest"](target["reviews"], "requirements")
+            life["intents"]()["check_goal"](review["report"], target, task["intent"])
         next_step = "请准备本轮范围、用例和方案"
         if not rd and info.get("solutions"):
             last = info["solutions"][-1]
@@ -463,6 +478,9 @@ def resume_gate(flow, info, history):
         require(rd, next_step)
         gate.update(round=rd["round"], scope=rd["scope"])
         next_step = "请按暂停原因核对本轮范围、用例、方案、本人决定和前置交付"
+        if rd.get("stop") == "plan" and rd.get("intent") == task.get("intent"):
+            next_step = history["next"]
+            raise ValueError("本轮只授权方案和用例，未授权开发")
         flow.execution(task, rd["round"])
         prior_fix = task["dispatches"][rd["priorFix"]["request"]] if rd.get("priorFix") else {}
         recheck = "请按暂停原因核对当前版本，补齐原件并复验后重新接续"
@@ -689,7 +707,8 @@ def assignment(flow, args):
         return {"id": key, "kind": "requirement", "receipt": receipt}
     if command == "link":
         task = by_id(model["tasks"], args.task)
-        require(args.baseline or args.requirement or args.feature or args.new_requirement,
+        require(("intent" in task) == (args.data is not None), "历史任务沿用原决定，新版任务请明确确认变更后的范围")
+        require(args.data is not None or args.baseline or args.requirement or args.feature or args.new_requirement,
                 "请指定新关联的固定版本或当时的系统基线")
         observed = {}
     else:
@@ -724,15 +743,44 @@ def assignment(flow, args):
               "new": args.new_requirement, "baseline": args.baseline, "features": args.feature}
     hint = ("新建" if args.new_requirement else "补充") + (life["display"](owner["title"]) + " " + owner["id"]
             + " 正式版" + str(base)) if owner else "独立任务"
-    receipt = flow.decision(command, task, str(base), 0, params, hint, {"sha256": digest(params)})
+    extra = {}
+    correcting = False
+    if base == 0:
+        args = deepcopy(args)
+        args.requirement = None
+    if args.data is not None:
+        updated = deepcopy(task)
+        add_context(updated, args)
+        data = {"terms": args.data, "association": hint, "context": len(updated["contexts"]), "base": base,
+                "requirement": params["requirement"], "previous": task.get("intent")}
+        if command == "link":
+            old = life["intents"]()["recorded"](model, task, task["intent"])
+            if data["base"] == old["base"] and data["requirement"] == old["requirement"]:
+                data["association"] = old["association"]
+            same_context = all(data[k] == old[k] for k in ("context", "base", "requirement"))
+            if same_context and data["terms"] == old["terms"]:
+                receipt, question = life["intents"]()["resume"](flow, task, old)
+                return {"id": task["id"], "kind": "task", "context": len(task["contexts"]) or None,
+                        "requirement": params["requirement"], "receipt": receipt, "question": question}
+            correcting = same_context and all(data["terms"].get(k) == old["terms"][k] for k in ("scope", "environment"))
+        receipt, question = life["intents"]()["decide"](flow, updated, data)
+        extra = {"question": question}
+    else:
+        receipt = flow.decision(command, task, str(base), 0, params, hint, {"sha256": digest(params)})
     if command == "link" and receipt["id"] in flow.replayed:
         return {"id": task["id"], "kind": "task", "context": receipt.get("context"),
                 "requirement": params["requirement"], "receipt": receipt}
     if command == "link":
-        life["protect_round"](task, flow.project)
+        if correcting:
+            life["protect_correction"](flow, prior, task)
+        else:
+            life["protect_round"](task, flow.project)
     if command == "open":
         earlier = life["find"](model["tasks"], task["id"])
         if earlier:
+            require(("intent" in earlier) == (args.data is not None)
+                    and (args.data is None or earlier["intent"] == receipt["id"]),
+                    "不能覆盖原任务的授权，请按原决定续接或只确认差异")
             require(all(r["id"] == receipt["id"] for r in model["receipts"]
                         if r["action"] == "open" and r["object"] == task["id"]),
                     "相同任务的初始登记内容冲突，变更依据请用 link")
@@ -746,14 +794,13 @@ def assignment(flow, args):
         owner.setdefault("references", []).append({"task": task["id"], "context": len(task["contexts"]),
                                                     "receipts": refs, "adopted": base, "decision": receipt["id"]})
     task["requirement"] = params["requirement"]
-    if base == 0:
-        args = deepcopy(args)
-        args.requirement = None
     add_context(task, args)
-    if command == "link":
+    if args.data is not None:
+        task["intent"] = receipt["id"]
+    elif command == "link":
         receipt["context"] = len(task["contexts"]) or None
     return {"id": task["id"], "kind": "task", "context": len(task["contexts"]) or None,
-            "requirement": params["requirement"], "receipt": receipt}
+            "requirement": params["requirement"], "receipt": receipt, **extra}
 
 
 def mutate(flow, args):
@@ -836,7 +883,8 @@ def execute(args):
         if args.command == "solutions":
             require(args.revision is None or args.task, "指定技术方案版次时请同时指定所属对象")
             entries, requests = [], []
-            items = [life["owner"](model, life["subject"](model, args.task))] if args.task else [
+            selected = life["subject"](model, args.task) if args.task else None
+            items = [life["owner"](model, selected)] if selected else [
                 *model["requirements"], *model["tasks"]]
             for item in items:
                 editions = item.get("solutions", [])
@@ -847,7 +895,8 @@ def execute(args):
                     editions = [life["solutions"]()["revision"](item, args.revision)]
                 for sol in reversed(editions):
                     entries.append({"object": item["id"], "title": item["title"],
-                                    **life["solutions"]()["describe"](item, sol)})
+                                    **life["solutions"]()["describe"](item, sol, model=model,
+                                                                     task=selected if selected and "contexts" in selected else None)})
             return {"solutions": entries, "solutionRequests": requests,
                     "basis": "离线历史，采用或开工前须核对原件、版本和本人决定",
                     **paths, "projectRevision": model["revision"]}
@@ -974,6 +1023,7 @@ def cli():
             for flag in ("environment", "role", "baseline"):
                 p.add_argument("--" + flag, required=True)
         if name in ("open", "link"):
+            p.add_argument("--data", help="本人确认的业务结果、反例和停止点 JSON，- 表示标准输入")
             p.add_argument("--new-requirement", help="人工确认同时新建的需求名称")
             for flag in ("requirement", "feature"):
                 p.add_argument("--" + flag, action="append", help="可重复：固定的标识@修订；省略沿用上一上下文")
@@ -989,8 +1039,8 @@ def cli():
     p = cmds.add_parser("upgrade", help="获准后将项目全景保存在新版结构")
     p.add_argument("--preview", action="store_true")
     for name, usage in (("draft", "修订需求或独立目标草案"), ("prepare", "启动经审目标的新交付轮次"),
-                        ("dispatch", "查重、核权并登记原生委派与收讫"), ("approve", "核对人工②或③"),
-                        ("revise", "退回用例或方案，重新委派"), ("archive", "核对人工④并按对象归档"),
+                        ("dispatch", "查重、核权并登记原生委派与收讫"), ("approve", "核验授权和工程审核，保留指定人审"),
+                        ("revise", "退回用例或方案，重新委派"), ("archive", "核对单独授权并按对象归档"),
                         ("defer", "保留承诺和接续条件，明确延期"), ("reopen", "按新范围恢复延期任务"),
                         ("minor", "记录已授权的局部改字与自检")):
         p = cmds.add_parser(name, help=usage, description=usage)

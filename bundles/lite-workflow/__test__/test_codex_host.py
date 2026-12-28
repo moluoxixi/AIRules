@@ -121,6 +121,19 @@ class TestDesktop(unittest.TestCase):
         with self.assertRaises(ValueError):
             host.require_decision(self.project, CONFIRM, previous=ref)
 
+    def test_status_question_neither_withdraws_nor_grants_a_decision(self):
+        ref = host.require_decision(self.project, CONFIRM)
+        for text in ("现在进度怎么样？", "进度如何?", "到哪一步了"):
+            self.rows = [decision(text, "status"), decision(CONFIRM)]
+            self.assertEqual(host.require_decision(self.project, CONFIRM, previous=ref), ref)
+        for text in ("先停下，现在进度怎么样？", "进度如何？\n不要再改", "进度如何？改成跨店可用", "好的"):
+            self.rows = [decision(text, "status"), decision(CONFIRM)]
+            with self.assertRaises(ValueError):
+                host.require_decision(self.project, CONFIRM, previous=ref)
+        self.rows = [decision("进度如何？")]
+        with self.assertRaises(ValueError):
+            host.require_decision(self.project, CONFIRM)
+
     def test_large_histories_still_check_late_conflicts_and_withdrawals(self):
         self.bound_event()
         self.per_page = 100
@@ -272,7 +285,7 @@ class TestDesktop(unittest.TestCase):
             flow = project["life"]["Workflow"](model, self.project, {}, preview=True)
             args = SimpleNamespace(command=command, key=task, title="撤销", task=task, source="本人要求",
                                    detail=None, requirement=[f"{key}@{version}"], new_requirement=None,
-                                   baseline=None, feature=None)
+                                   baseline=None, feature=None, data=None)
             result = project["assignment"](flow, args)
             line, = flow.sentences
             self.assertEqual(line[-17:-1], result["receipt"]["id"][8:24])
@@ -447,6 +460,8 @@ class TestDesktop(unittest.TestCase):
 
     def test_other_generated_actions_can_accompany_a_decision_but_not_replace_it(self):
         hints = {
+            "intent": "开发至交付 本地 PC 独立任务",
+            "renew": "开发至交付 本地 PC 独立任务",
             "open": "新建撤销订单 R1 正式版0", "link": "补充暂停执行 R1 正式版1",
             "register": "待审草案 Cancel-order.md", "upgrade": "当前项目修订4",
             "prd": "目标1 设计撤回授权", "ui": "目标1 设计Cancel.v1",
@@ -459,11 +474,16 @@ class TestDesktop(unittest.TestCase):
         lines = approvals()
         for action, hint in hints.items():
             number = int(action in {"task", "defer", "reopen", "minor"})
-            lines.append(LIFE["sentence"](action, "T1", "撤销", "1", number, {}, hint)[0])
+            task = "T2" if action == "renew" else "T1"
+            lines.append(LIFE["sentence"](action, task, "撤销", "1", number, {}, hint)[0])
         self.rows = [decision("\n".join([CONFIRM, *lines]))]
         for line in [CONFIRM, *lines]:
             with self.subTest(line=line):
                 self.assertEqual(host.require_decision(self.project, line)["item"], "m1")
+        old = LIFE["sentence"]("renew", "T1", "撤销", "1", 0, {}, hints["renew"])[0]
+        self.rows.append(decision(old, "old"))
+        with self.assertRaises(ValueError):
+            host.require_decision(self.project, old)
         for change in ("确认不归档任务", "确认暂停归档任务", "确认归档任务 不"):
             self.rows = [decision("\n".join(lines).replace("确认归档任务", change))]
             with self.assertRaises(ValueError):
@@ -555,6 +575,15 @@ class TestDesktop(unittest.TestCase):
         ref = host.require_decision(self.project, CONFIRM)
         self.assertEqual(ref["sha256"], sha256(CONFIRM.encode()).hexdigest())
         self.assertEqual(host.require_decision(self.project, CONFIRM, previous=ref), ref)
+        line = LIFE["sentence"]("intent", "T1", "撤回", "0", 0, {}, "开发至交付 隔离环境 电脑 独立任务")[0]
+        self.rows = [answer(answer=line), tool, ask]
+        with patch.dict(question, options=[line, "只确认理解"]):
+            self.assertEqual(host.require_decision(self.project, line, question=title)["item"], "m1")
+            with self.assertRaises(ValueError):
+                host.require_decision(self.project, line, question="仅讨论，不改代码？")
+            self.rows = [answer(answer="只确认理解"), ask]
+            with self.assertRaises(ValueError):
+                host.require_decision(self.project, line, question=title)
         for rows in ([reply], [ask, reply], [reply, {**ask, "turnId": "old"}],
                      [answer("m2"), reply, ask], [reply, decision("别动", "m2"), ask],
                      [reply, ask, {**ask, "item": {**event, "id": "call_two"}}],

@@ -5,6 +5,48 @@ import test_lifecycle as base
 
 
 class SolutionTests(base.LifecycleFixture):
+    def test_shared_design_respects_the_authorizing_task_and_requested_review(self):
+        self.register()
+        for key in ("T1", "T2"):
+            self.approved("open", "--key", key, "--title", "撤回接口", "--source", "spec.md",
+                          "--requirement", "R17@0", data=self.terms(review=["solution"] if key == "T2" else []))
+        self.cmd("draft", "T1", "--revision", 0, data=self.target)
+        audit = self.goal_review()
+        audit["goal"]["intents"].append(self.model()["tasks"][1]["intent"])
+        self.stage("requirements", audit)
+        self.reject("prepare", "T2", "--round", 1, data=self.params, message="指定技术方案")
+        decision = next(line for line in self.auth if "需求并授权" in line and "T1" in line)
+        ref = self.auth.pop(decision)
+        self.reject("dispatch", "R17", "architecture", "--request", "A1", "--action", "open",
+                    "--round", 1, message="本人决定")
+        self.auth[decision] = ref
+        self.design_solution()
+        self.review_solution()
+        self.params["solution"] = 1
+        self.cmd("prepare", "T1", "--round", 1, data=self.params)
+        self.reject("prepare", "T2", "--round", 1, data=self.params, message="技术方案采用")
+        self.assertEqual(self.cmd("solutions", "T2")["solutions"][0]["status"], "待本人选择")
+        self.approved("approve", "R17", "solution", "--revision", 1)
+        self.cmd("prepare", "T2", "--round", 1, data=self.params)
+        first, second = self.model()["tasks"]
+        self.assertIn("solutionProof", first["rounds"][0])
+        self.assertIn("solutionReceipt", second["rounds"][0])
+
+    def test_intent_pins_reviewed_solution_only_for_the_authorized_round(self):
+        self.start_intent()
+        self.design_solution("T1")
+        self.params["solution"] = 1
+        self.reject("prepare", "T1", "--round", 1, data=self.params)
+        self.review_solution("T1")
+        self.assertEqual(self.cmd("solutions", "T1")["solutions"][0]["status"], "已独立通过")
+        self.plan_round()
+        self.assertEqual(len(self.auth), 1)
+        self.assertNotIn("approval", self.model()["tasks"][0]["solutions"][0])
+        self.deliver()
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+        self.file("方案1.md", "未审核的新内容")
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "paused")
+
     def report(self, n=1):
         return dict(version=f"v{n}", detail="撤回的并发处理", baseline=["pc@123"],
                     options=[dict(id="A", title="覆盖更新", benefit="改动少", cost="需要人工恢复",

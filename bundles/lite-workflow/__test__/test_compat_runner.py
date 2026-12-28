@@ -497,7 +497,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
         calls = {call.args[0]: call for call in stage.call_args_list}
         self.assertEqual(len(matrix.PYTHON_SUITES), 16)
         counts = dict(matrix.PYTHON_SUITES)
-        self.assertEqual(counts["test_lifecycle.py"] + counts["test_archive.py"], 170)
+        self.assertEqual(counts["test_lifecycle.py"] + counts["test_archive.py"], 179)
         self.assertEqual(len(calls), stage.call_count)
         vitest = [calls.pop(name) for name in (
             "existing_vitest", "atlas_vitest", "lifecycle_vitest", "workflow_vitest", "assets_vitest",
@@ -526,7 +526,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
                                if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"))
                 declared_total += declared
                 self.assertEqual(minimum, declared)
-        self.assertEqual(declared_total, 851)
+        self.assertEqual(declared_total, 865)
 
     def test_groups_partition_every_file_and_keep_every_deadline(self):
         self.runner.args.python_only = False
