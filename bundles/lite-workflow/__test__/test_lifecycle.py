@@ -24,6 +24,7 @@ DUAL = {k: {**PASS, "coverage": {c: "已逐项核对原文" for c in checks}}
                           ("logic", ("trigger", "authority", "write", "readback", "feedback", "recovery")))}
 WITHDRAWN = {"申请状态": "已撤回", "写入": "待审改撤回", "界面提示": "列表显示撤回", "通知次数": 1}
 DENIED = {"申请状态": "待审", "写入": "无变更", "界面提示": "拒绝跨店", "通知次数": 0}
+CLOSED = {"界面提示": "已关闭", "写入": "无变更"}
 
 
 def brief(values):
@@ -195,7 +196,8 @@ class LifecycleFixture(unittest.TestCase):
             raise ValueError("缺本人决定")
         if archived:
             self.assertTrue(previous and sentence.startswith(("确认采用用例 ", "确认按方案开工 ", "确认归档整项需求 ",
-                                                              "确认采用技术方案 ", "确认需求并授权 ", "确认继续原授权 ")))
+                                                              "确认采用技术方案 ", "确认需求并授权 ", "确认继续原授权 ",
+                                                              "确认延期任务 ")))
             self.prior(project, ref["thread"])
         if ref["thread"] != self.host["main_thread"](project) and not archived:
             raise ValueError("须核实当前主会话决定")
@@ -310,7 +312,7 @@ class LifecycleFixture(unittest.TestCase):
         return self.cmd("dispatch", key, stage, "--round", self.round, "--request", request or "q" + str(self.n),
                         "--action", action, *more, data=data)
 
-    def create(self, key, stage, report, more=()):
+    def create(self, key, stage, report, more=(), *, pending=False):
         self.n += 1
         row = self.dispatch(key, stage, more=more)
         self.assertEqual(row["effect"], "create")
@@ -341,7 +343,8 @@ class LifecycleFixture(unittest.TestCase):
                                 "isolation": "fork_turns=none", "role": row["template"]["role"],
                                 "created": self.creation(row),
                                 "answer": {**row["template"], "report": deepcopy(report)}}
-        self.dispatch(key, stage, action="created", more=("--thread", thread))
+        if not pending:
+            self.dispatch(key, stage, action="created", more=("--thread", thread))
         return row
 
     def creation(self, opened):
@@ -388,6 +391,9 @@ class LifecycleFixture(unittest.TestCase):
 
     def goal_review(self):
         return {**DUAL, "goal": {**PASS, "intents": [self.model()["tasks"][0]["intent"]],
+                                 "expectations": {rule: brief(DENIED if "跨店" in rule else
+                                                              CLOSED if "关闭" in rule else WITHDRAWN)
+                                                  for rule in self.target["acceptance"]},
                                  "coverage": {rule: "对照本人决定核对写入及回读" for rule in self.target["acceptance"]}}}
 
     def plan_round(self, key="T1", authorize=True):
@@ -450,6 +456,210 @@ class LifecycleFixture(unittest.TestCase):
 
 
 class LifecycleTest(LifecycleFixture):
+    def test_ui_delta_reuses_only_coverage_and_rechecks_the_original_review(self):
+        self.register()
+        self.approved("open", "--key", "T1", "--title", "撤回", "--source", "spec.md",
+                      "--requirement", "R17@0", data=self.terms())
+        self.target["changes"] = [dict(title="撤回", detail="允许审核前撤回", source="spec.md", scope="PC",
+                                       role="申请人", baseline="pc@123", environment="本地隔离", task="T1")]
+        self.cmd("draft", "T1", "--revision", 0, data=self.target)
+        self.stage("requirements", self.goal_review())
+        new_ui = self.file("layout.html", '<button class="primary">撤回</button>')
+        self.stage("ui", {"version": "u2", "detail": "强调撤回按钮", **new_ui})
+        self.cmd("draft", "T1", "--revision", 1,
+                 data=dict(self.target, ui={"version": "u2", "source": "layout.html"}))
+        opened = self.create("T1", "requirements", {}, more=("--owner", "t2", "--owner-role", "lw-ui"))
+        delta = opened["uiReview"]
+        for key in ("state", "logic", "goal"):
+            self.assertNotIn("verdict", delta[key])
+            delta[key].update(PASS, basis="只变更按钮样式，核对交互、权限与反馈无变更")
+        answer = self.threads["t3"]["answer"]
+        answer["report"] = delta
+        args = ("dispatch", "T1", "requirements", "--request", "q3", "--round", 1, "--action", "collect")
+        self.reject(*args, message="表现层")
+        delta["uiDelta"]["presentationOnly"] = True
+        with patch.dict(delta["goal"]["expectations"], {CASE["rule"]: brief(DENIED)}):
+            self.reject(*args, message="业务预期")
+        self.receive(self.cmd(*args))
+        self.assertEqual(self.cmd(*args)["effect"], "advance")
+        self.assertIn("原型局部复审", self.snapshot()["handbook.html"].decode())
+        self.plan_round()
+        with patch.dict(self.threads["t1"]["answer"], report=DUAL):
+            self.reject("approve", "T1", "both", "--round", 1, message="回执失效")
+        self.deliver()
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+
+    def test_ui_delta_cannot_span_a_changed_product_rule(self):
+        self.start_intent()
+        self.file("new-ui.html", "<button>撤回</button>")
+        self.cmd("draft", "T1", "--revision", 1,
+                 data=dict(self.target, detail="增加代理撤回权限", ui={"version": "u2", "source": "new-ui.html"}))
+        report = {**self.goal_review(), "uiDelta": {"base": "old", "presentationOnly": True}}
+        self.assertNotIn("uiReview", self.create("T1", "requirements", report))
+        with self.assertRaisesRegex(ValueError, "完整审核"):
+            self.dispatch("T1", "requirements", action="collect")
+
+    def test_collect_reads_originals_preserves_author_ack_and_recovers_once(self):
+        self.start_intent()
+        self.cmd("prepare", "T1", "--round", 1, data=self.params)
+        def collect(stage, report, *, author=False):
+            self.create("T1", stage, report, pending=author)
+            thread = "t" + str(self.n)
+            args = ("dispatch", "T1", stage, "--round", 1, "--request", "q" + str(self.n), "--action", "collect")
+            self.reject(*args, "--thread", "wrong")
+            self.reject(*args, data=report, message="不接受")
+            if author:
+                self.reject(*args, message="created")
+                result = self.cmd(*args, "--thread", thread)
+                self.assertEqual(result["effect"], "relay")
+                self.assertEqual(result["targets"], [result["request"]["owner"]])
+                self.assertEqual(self.cmd(*args)["effect"], "relay")
+                self.receive(result)
+            result = self.cmd(*args)
+            self.assertEqual(result["effect"], "advance")
+            self.assertEqual(len(result["request"]["acks"]), 2 if author else 1)
+            before = self.snapshot()
+            self.assertEqual(self.cmd(*args)["effect"], "ignore")
+            self.assertEqual(before, self.snapshot())
+        collect("plan", self.plan)
+        collect("design", self.design)
+        collect("cases", PASS, author=True)
+        self.cmd("approve", "T1", "both", "--round", 1)
+        collect("develop", self.code())
+        collect("pre", PASS, author=True)
+        collect("test", self.observations())
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+
+    def test_collect_never_replaces_an_unavailable_or_ambiguous_original(self):
+        self.start_intent()
+        self.cmd("prepare", "T1", "--round", 1, data=self.params)
+        self.create("T1", "plan", self.plan, pending=True)
+        args = ("dispatch", "T1", "plan", "--round", 1, "--request", "q2", "--action", "collect")
+        self.reject(*args, "--thread", "t2", message="created")
+        self.dispatch("T1", "plan", action="created", more=("--thread", "t2"))
+        self.threads["t2"]["status"] = "active"
+        self.reject(*args)
+        self.threads["t2"]["status"] = "completed"
+        answer = self.threads["t2"]["answer"]
+        with patch.dict(answer, version="different"):
+            self.reject(*args, message="唯一匹配")
+        with patch.dict(self.host, require_terminal=lambda *a, **kw: dict(status="completed", answers=[
+                json.dumps(answer), json.dumps(dict(answer, report=dict(self.plan, version="other")))])):
+            self.reject(*args, message="唯一匹配")
+        self.assertEqual(self.cmd(*args)["effect"], "advance")
+
+    def test_intent_expected_facts_override_a_mistaken_pass_and_blocking_gaps(self):
+        denial = "跨店撤回必须拒绝，单据保持待审且无通知"
+        self.target["acceptance"].append(denial)
+        self.start_intent(counterexamples=[denial])
+        case = dict(CASE, id="C2", rule=denial, precondition="跨店")
+        self.design["cases"].append(case)
+        self.plan_round(authorize=False)
+        approve = ("approve", "T1", "both", "--round", 1)
+        self.reject(*approve, message="业务预期不符")
+        for i, change in enumerate(({"通知次数": False}, {}, {}), 1):
+            self.cmd("revise", "T1", "cases", "--round", 1, "--generation", i)
+            case["expected"] = brief({**DENIED, **change})
+            self.stage("design", dict(self.design, version="c" + str(i + 1),
+                                      gaps=["拒绝后未验回读"] if i == 2 else [], excluded=["未授权生产切换"]))
+            self.stage("cases", PASS)
+            if i < 3:
+                self.reject(*approve, message="业务预期" if i == 1 else "缺口")
+        self.cmd(*approve)
+        self.assertEqual(self.model()["tasks"][0]["rounds"][0]["expectations"][denial], brief(DENIED))
+
+    def test_intent_passing_review_needs_independent_expected_facts(self):
+        self.approved("open", "--key", "T1", "--title", "撤回", "--source", "spec.md", data=self.terms())
+        self.cmd("draft", "T1", "--revision", 0, data=self.target)
+        audit = self.goal_review()
+        del audit["goal"]["expectations"]
+        self.create("T1", "requirements", audit)
+        with self.assertRaisesRegex(ValueError, "业务预期"):
+            self.dispatch("T1", "requirements", action="receipt", data=audit)
+
+    def test_intent_two_tasks_on_one_endpoint_and_a_shared_clause(self):
+        self.register()
+        first, second, shared = CASE["rule"], "撤回记录查询", "列表同步"
+        for k, rule in (("T1", first), ("T2", second)):
+            self.approved("open", "--key", k, "--title", rule, "--source", "spec.md", "--requirement", "R17@0",
+                          data=self.terms(acceptance=[rule, shared]))
+        self.target.update(acceptance=[first, second, shared])
+        draft = ("draft", "T1", "--revision", 0)
+        for bad in ({first: ["T2"]}, {shared: ["T1"]}, {first: ["T1", "T1"]}, {second: ["unknown"]}):
+            self.reject(*draft, data=dict(self.target, acceptanceTasks=bad))
+        self.cmd(*draft, data=self.target)
+        self.cmd(*draft, data=self.target)
+        self.assertEqual(self.model()["requirements"][0]["drafts"][0]["acceptanceTasks"],
+                         {first: ["T1"], second: ["T2"], shared: ["T1", "T2"]})
+        audit = self.goal_review()
+        audit["goal"]["intents"].append(self.model()["tasks"][1]["intent"])
+        self.stage("requirements", audit)
+        for k, rule in (("T1", first), ("T2", second)):
+            for wrong in ([rule], [first, second, shared]):
+                self.reject("prepare", k, "--round", 1, data={**self.params, "acceptance": wrong})
+            self.cmd("prepare", k, "--round", 1, data=self.params)
+        self.assertEqual([t["rounds"][0]["acceptance"] for t in self.model()["tasks"]],
+                         [[first, shared], [second, shared]])
+        self.design["cases"].append(dict(CASE, rule=shared, id="C2"))
+        self.plan_round()
+        self.stage("develop", self.code())
+        self.stage("pre", PASS)
+        test = self.observations()
+        test["observations"].append(dict(test["observations"][0], case="C2"))
+        self.stage("test", test)
+        self.reject("archive", "R17", "requirement", "--revision", 1, "--preview")
+        self.approved("defer", "T2", "--round", 1, "--reason", "查询稍后", "--next", "核对查询")
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 1)
+        release = self.model()["requirements"][0]["versions"][0]["delivery"]
+        self.assertEqual([r["task"] for r in release["tasks"]], ["T1"])
+        self.assertEqual(release["deferred"][0]["acceptance"], [second, shared])
+
+    def test_intent_integration_skips_local_behavior_but_test_still_needs_it(self):
+        local = "仅电脑端关闭撤回提示"
+        self.params.update(scope=["PC", "服务端"], integration="required")
+        self.target.update(scope=self.params["scope"], acceptance=[CASE["rule"], local], acceptanceScope={local: ["PC"]})
+        self.design["cases"].append(dict(CASE, id="C2", rule=local, steps="Esc", expected=brief(CLOSED)))
+        self.start_intent(acceptance=self.target["acceptance"], acceptanceScope=self.target["acceptanceScope"])
+        self.reject("prepare", "T1", "--round", 1, data=dict(self.params, integration="single"), message="多端必须联调")
+        self.plan_round()
+        self.stage("develop", self.code())
+        self.stage("pre", PASS)
+        for stage, proof in (("integration", self.observations()), ("post", PASS)):
+            opened = self.stage(stage, proof)
+            self.assertEqual(opened["integrationCases"], [("C1", "PC"), ("C1", "服务端")])
+        report = self.observations()
+        report["observations"].append(dict(self.proof, case="C2", scope="PC", input="Esc", at=AT,
+                                           environment="本地隔离", mode="actual", verdict="pass", **outcome(CLOSED)))
+        self.create("T1", "test", report)
+        report = self.threads["t" + str(self.n)]["answer"]["report"]
+        with patch.dict(report, observations=report["observations"][:-1]), self.assertRaisesRegex(ValueError, "未覆盖"):
+            self.dispatch("T1", "test", action="receipt", data=report)
+        self.dispatch("T1", "test", action="receipt", data=report)
+        self.dispatch("T1", "test", action="ack")
+        result = self.cmd("resume", "T1")
+        self.assertEqual((result["status"]["status"], result["gate"]["status"]), ("delivered", "verified"))
+
+    def test_intent_explicitly_separate_local_checks_need_no_invented_cross_endpoint_requests(self):
+        self.register()
+        local = "电脑端关闭提示"
+        self.params.update(scope=["PC", "手机"])
+        self.target.update(scope=self.params["scope"], acceptance=[CASE["rule"], local],
+                           acceptanceScope={CASE["rule"]: ["手机"], local: ["PC"]})
+        self.approved("open", "--key", "T1", "--title", "本地操作", "--source", "spec.md", "--requirement", "R17@0",
+                      data=self.terms(acceptance=self.target["acceptance"], acceptanceScope=self.target["acceptanceScope"]))
+        self.cmd("draft", "T1", "--revision", 0, data=self.target)
+        self.stage("requirements", self.goal_review())
+        self.design["cases"].append(dict(CASE, id="C2", rule=local, steps="Esc", expected=brief(CLOSED)))
+        self.plan_round()
+        self.stage("develop", self.code())
+        self.stage("pre", PASS)
+        report = self.observations()
+        report["observations"][0].update(case="C2", input="Esc", **outcome(CLOSED))
+        self.stage("test", report)
+        self.stage("archive-requirement", DUAL, "R17")
+        self.approved("archive", "R17", "requirement", "--revision", 1)
+
     def test_intent_one_question_binds_original_results_and_stop(self):
         args = ("open", "--key", "T1", "--title", "撤回接口", "--source", "spec.md", "--new-requirement", "订单")
         terms = self.terms(counterexamples=["跨店拒绝且无写入"])
@@ -502,17 +712,111 @@ class LifecycleTest(LifecycleFixture):
     def test_intent_plan_stop_and_changed_scope_require_a_real_delta(self):
         self.start_intent(stop="plan")
         self.plan_round(authorize=False)
+        gate = self.cmd("resume", "T1")["gate"]
+        self.assertEqual((gate["status"], gate["development"]), ("planned", "未开始"))
+        self.cmd("approve", "T1", "cases", "--round", 1)
         self.reject("approve", "T1", "both", "--round", 1, message="开发")
         self.reject("dispatch", "T1", "develop", "--round", 1, "--request", "early", "--action", "open")
         self.reject("link", "T1", data=self.terms())
         change = self.permit("link", "T1", data=self.terms())
         self.assertNotIn(self.terms()["goal"], change["selected"]["question"])
-        self.cmd("link", "T1", data=self.terms())
-        self.reject("approve", "T1", "both", "--round", 1)
-        self.reject("prepare", "T1", "--round", 2, data=self.params)
+        before = self.model()["tasks"][0]["rounds"][0]
+        self.assertEqual(self.cmd("link", "T1", data=self.terms())["continuedRound"], 1)
+        self.cmd("prepare", "T1", "--round", 1, data=self.params)
+        self.cmd("approve", "T1", "both", "--round", 1)
+        after = self.model()["tasks"][0]["rounds"][0]
+        self.assertEqual(before["intent"], after["planningIntent"])
+        self.assertEqual(before["checks"]["cases"], after["checks"]["cases"])
+        self.assertEqual(before["reviews"], after["reviews"])
+        self.deliver()
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+
+    def test_intent_plan_allows_manual_case_review_and_checks_stale_materials(self):
+        self.start_intent(stop="plan", review=["cases", "start"])
+        self.plan_round(authorize=False)
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "paused")
+        self.approved("approve", "T1", "cases", "--round", 1)
+        self.reject("approve", "T1", "start", "--round", 1, "--preview", message="未授权开发")
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "planned")
+        self.file("cases.md", "用例原件已变化")
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "paused")
+        self.approved("link", "T1", data=self.terms(review=["cases", "start"]))
+        args = ("approve", "T1", "both", "--round", 1)
+        self.reject(*args, "--preview")
+        self.file("cases.md", "测试申请人撤回")
+        preview = self.permit(*args)
+        self.assertEqual(len(preview["decisions"]), 1)
+        self.assertIn("开工", preview["decisions"][0])
+        self.cmd(*args)
+        self.deliver()
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+
+    def test_intent_plan_changes_to_scope_or_business_must_not_inherit_approval(self):
+        self.start_intent(stop="plan")
+        self.plan_round(authorize=False)
+        self.approved("link", "T1", data=self.terms(constraints=["允许受托门店"]))
+        self.reject("approve", "T1", "both", "--round", 1, message="授权已变化")
+        self.reject("prepare", "T1", "--round", 2, data=self.params, message="独立核对")
+        self.assertNotIn("planningIntent", self.model()["tasks"][0]["rounds"][0])
+
+    def test_intent_defer_and_resume_keep_open_and_rechecking_defects(self):
+        self.start_intent()
+        self.plan_round()
+        self.stage("develop", self.code())
+        self.stage("pre", self.defect("B1"))
+        defer = ("defer", "T1", "--round", 1, "--reason", "优先级调整", "--next", "下周继续")
+        self.reject(*defer, message="本人决定")
+        for state in ("open", "recheck"):
+            before = self.model()["tasks"][0]
+            self.approved(*defer)
+            gate = self.cmd("resume", "T1")["gate"]
+            self.assertEqual(gate["pendingBugs"], {"B1": state})
+            altered = self.model()
+            del altered["tasks"][0]["deferred"]["checkpoint"]
+            with self.assertRaisesRegex(ValueError, "延期依据"):
+                self.tools["validate"](altered)
+            altered = self.model()
+            altered["tasks"][0]["bugs"][0]["status"] = "closed"
+            with self.assertRaisesRegex(ValueError, "延期后候选"):
+                self.tools["validate"](altered)
+            self.reject("approve", "T1", "both", "--round", 1, message="延期")
+            self.reject("link", "T1", "--preview", data=self.terms(scope=["PC", "服务端"]), message="恢复")
+            self.reject("archive", "T1", "task", "--round", 1, "--preview")
+            self.approved("reopen", "T1", "--round", 1)
+            self.assertEqual(self.model()["tasks"][0], before)
+            if state == "open":
+                self.stage("fix", lambda: {**self.code(value="fixed"), "rootCause": "遗漏权限检查", "fixedAt": AT},
+                           more=("--bug", "B1"))
+        self.stage("pre", PASS)
+        self.stage("test", {**self.observations(), "regression": "回归跨店拒绝", "retested": ["B1"]})
+        self.assertEqual(self.model()["tasks"][0]["bugs"][0]["status"], "closed")
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+
+    def test_intent_scope_adjustment_keeps_original_defect_and_candidate(self):
+        self.start_intent()
+        self.plan_round()
+        self.stage("develop", self.code())
+        self.stage("pre", self.defect("B1"))
+        self.reject("link", "T1", "--preview", data=self.terms(scope=["服务端"]), message="受影响端")
+        self.reject("link", "T1", "--preview", data=self.terms(environment="生产"), message="环境")
+        self.params.update(scope=["PC", "服务端"], integration="required")
+        self.target.update(scope=self.params["scope"])
+        self.approved("link", "T1", data=self.terms())
+        self.cmd("draft", "T1", "--revision", 1, data=self.target)
         self.round = 2
         self.stage("requirements", self.goal_review())
+        self.reject("prepare", "T1", "--round", 2, data={**self.params, "baseline": ["other"]}, message="原范围")
         self.plan_round()
+        self.assertEqual(self.model()["tasks"][0]["rounds"][-1]["priorDefects"]["bugs"], ["B1"])
+        self.stage("develop", self.code())
+        self.stage("pre", self.defect("B1"))
+        self.stage("fix", lambda: {**self.code(value="fixed"), "rootCause": "校验遗漏", "fixedAt": AT},
+                   more=("--bug", "B1"))
+        self.stage("pre", PASS)
+        self.stage("integration", self.observations())
+        self.stage("post", PASS)
+        self.stage("test", {**self.observations(), "regression": "联调回归", "retested": ["B1"]})
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
 
     def test_intent_rule_change_preserves_open_defects_and_original_scope(self):
         self.start_intent()
@@ -2390,6 +2694,13 @@ class LifecycleTest(LifecycleFixture):
                         files=self.code(value="partial")["files"])
         self.file("partial.json", json.dumps(original))
         self.dispatch("T1", "fix", request=first["id"], action="stopped", more=("--progress", "partial.json"))
+        paused = self.model()["tasks"][0]
+        self.approved("defer", "T1", "--round", 1, "--reason", "设备", "--next", "按原批次补读回")
+        self.file("partial.json", json.dumps(original) + " ")
+        self.reject("reopen", "T1", "--round", 1, "--preview", message="原件已变化")
+        self.file("partial.json", json.dumps(original))
+        self.approved("reopen", "T1", "--round", 1)
+        self.assertEqual(self.model()["tasks"][0], paused)
         opened = self.dispatch("T1", "fix", request="a1", action="retry", more=("--previous", first["id"]))
         for index in range(1, 4):
             old, name = "a" + str(index), "a" + str(index + 1)

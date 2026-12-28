@@ -71,7 +71,8 @@ def binding(flow, item, stage, number, *, settling=False):
         report = life["latest"](draft["reviews"], "requirements")["report"]
         if "goal" in report:
             for task, rid in life["intents"]()["reviewed_tasks"](flow.model, item, draft, report):
-                require(task["intent"] == rid, "需求授权已变化，请独立复核目标后再设计")
+                require(life["intents"]()["reviewed_id"](flow.model, task["intent"], report) == rid,
+                        "需求授权已变化，请独立复核目标后再设计")
                 life["intents"]()["verify"](flow, task)
         elif "intent" in item:
             raise ValueError("请独立复核本人授权和目标达成情况")

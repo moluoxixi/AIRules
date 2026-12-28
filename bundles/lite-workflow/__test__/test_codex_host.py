@@ -123,16 +123,22 @@ class TestDesktop(unittest.TestCase):
 
     def test_status_question_neither_withdraws_nor_grants_a_decision(self):
         ref = host.require_decision(self.project, CONFIRM)
-        for text in ("现在进度怎么样？", "进度如何?", "到哪一步了"):
+        for text in ("现在进度怎么样？", "进度如何?", "到哪一步了", "进度呢？", "现在做到哪了？",
+                     "进度怎么样了？", "还要多久？", "做完了吗？", "给我看一下当前进度", "为什么这样设计？", "继续"):
             self.rows = [decision(text, "status"), decision(CONFIRM)]
             self.assertEqual(host.require_decision(self.project, CONFIRM, previous=ref), ref)
-        for text in ("先停下，现在进度怎么样？", "进度如何？\n不要再改", "进度如何？改成跨店可用", "好的"):
+        for text in ("先停下，现在进度怎么样？", "进度如何？\n不要再改", "进度如何？改成跨店可用", "好的",
+                     "继续，但只改前端", "做完了吗？先停下", "为什么这样设计？不要改了", "解释一下，先别开发"):
             self.rows = [decision(text, "status"), decision(CONFIRM)]
             with self.assertRaises(ValueError):
                 host.require_decision(self.project, CONFIRM, previous=ref)
-        self.rows = [decision("进度如何？")]
-        with self.assertRaises(ValueError):
-            host.require_decision(self.project, CONFIRM)
+        for text in ("进度如何？", "继续", "为什么这么做？"):
+            self.rows = [decision(text)]
+            with self.assertRaises(ValueError):
+                host.require_decision(self.project, CONFIRM)
+            self.rows = [decision(text, "later"), decision("停一下", "stop"), decision(CONFIRM)]
+            with self.assertRaises(ValueError):
+                host.require_decision(self.project, CONFIRM, previous=ref)
 
     def test_large_histories_still_check_late_conflicts_and_withdrawals(self):
         self.bound_event()
@@ -576,6 +582,23 @@ class TestDesktop(unittest.TestCase):
         self.assertEqual(ref["sha256"], sha256(CONFIRM.encode()).hexdigest())
         self.assertEqual(host.require_decision(self.project, CONFIRM, previous=ref), ref)
         line = LIFE["sentence"]("intent", "T1", "撤回", "0", 0, {}, "开发至交付 隔离环境 电脑 独立任务")[0]
+        first = {"turnId": "t1", "item": {**event, "id": "call_first",
+                                          "questions": [dict(title="确认撤回？", options=[line])]}}
+        token = json.dumps(["request_user_input_async", "call_first", 0])
+        original = answer("m0", questionItemId=token, question="确认撤回？", answer=line)
+        self.rows = [original, first]
+        earlier = host.require_decision(self.project, line, question="确认撤回？")
+        self.rows = [reply, ask, tool, original, first]
+        self.assertEqual(host.require_decision(self.project, CONFIRM), ref)
+        self.assertEqual(host.require_decision(self.project, line, previous=earlier, question="确认撤回？"), earlier)
+        self.assertEqual(host.require_decision(self.project, line, previous=earlier, question="确认撤回？",
+                                               archived=True), earlier)
+        self.rows.append(dict(turnId="t1", item=dict(type="userMessage", id="initial", content=[{"type": "image"}])))
+        self.assertEqual(host.require_decision(self.project, CONFIRM, previous=ref), ref)
+        self.assertEqual(host.require_decision(self.project, line, previous=earlier, question="确认撤回？"), earlier)
+        self.rows = [reply, first, original, ask]
+        with self.assertRaises(ValueError):
+            host.require_decision(self.project, CONFIRM)
         self.rows = [answer(answer=line), tool, ask]
         with patch.dict(question, options=[line, "只确认理解"]):
             self.assertEqual(host.require_decision(self.project, line, question=title)["item"], "m1")

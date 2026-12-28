@@ -88,8 +88,13 @@ def reviews(rows, *, plan=None, blockers=()):
         body = [f'<p>{escape(row["role"])} · {escape(row["receipt"]["thread"])} · {escape(row["recordedAt"])}</p>',
                 f'<p>请求 {escape(row["request"])} · 版本 <code>{escape(row["version"])}</code></p>']
         if row["stage"] in workflow()["PRODUCT"]:
+            if "uiDelta" in report:
+                body.append("<p>原型局部复审 · 业务依据沿用上一版独审</p>")
             if "goal" in report:
                 goal = report["goal"]
+                if goal.get("expectations"):
+                    body.append(details("独审业务预期", ["<p>" + escape(k + " · " + v) + "</p>"
+                                                        for k, v in goal["expectations"].items()]))
                 label = "通过" if workflow()["assessment"](goal) else "未通过"
                 body.append(f'<p><strong>目标达成 · {label}</strong> {escape(goal["basis"])}</p>')
                 body.extend('<p>待解决 · ' + escape(issue) + '</p>' for issue in goal["issues"])
@@ -203,6 +208,8 @@ def lifecycle(item, key, model, offline_notice, legacy, task_summary, *, progres
                      '</p><p>验收条件 · ' + escape("、".join(draft["acceptance"])) + '</p>')
         for criterion, scopes in draft.get("acceptanceScope", {}).items():
             parts.append("<p>适用端 · " + escape(criterion + " · " + "、".join(scopes)) + "</p>")
+        for rule, keys in draft.get("acceptanceTasks", {}).items():
+            parts.append("<p>验收任务 · " + escape(rule + " · " + "、".join(keys)) + "</p>")
         for k, label in (("prd", "需求说明"), ("ui", "原型")):
             if k in draft:
                 parts.append("<p>" + label + " · " + escape(draft[k]["version"]) + "</p>")

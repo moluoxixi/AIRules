@@ -82,13 +82,13 @@ Bundle initialization adds project instructions and hooks as needed. The native 
 
 ## `lite-workflow`
 
-Use `$requirement-flow` to open a read-only business map in Codex. Follow a feature to its product documents, implementation and test results for each client. Use `$requirement-task` to pick up a task at its recorded version. For exploration, design or delivery, [`$lite-workflow`](bundles/lite-workflow/skills/lite-workflow/SKILL.md) lets the project lead coordinate nine specialist roles as needed. The lead restates each new request once and waits for you to confirm the expected outcomes, key counterexamples, ownership and scope. Separate reviewers check designs, test cases and code. Work stops at delivery. You can request additional reviews. Existing tasks retain their original approval requirements.
+Use `$requirement-flow` to open a read-only business map in Codex. Follow a feature to its product documents, implementation and test results for each client. Use `$requirement-task` to pick up a task at its recorded version. For exploration, design or delivery, [`$lite-workflow`](bundles/lite-workflow/skills/lite-workflow/SKILL.md) lets the project lead coordinate nine specialist roles as needed. The lead restates each new request once and waits for you to confirm the expected outcomes, key counterexamples, ownership and scope. Separate reviewers check business outcomes, test cases and code. You can approve test cases before granting permission to implement. If only that permission changes, valid reviews carry forward. Work stops at delivery. You can request additional reviews. Existing tasks retain their original approval requirements.
 
 [Explore the LW architecture diagrams](bundles/lite-workflow/README.md#协作架构) (in Chinese) to see the role handoffs, design review and authorization to start development.
 
 ### Install
 
-LW 0.27.0 is experimental.
+LW 0.28.0 is experimental.
 
 ```bash
 mkdir -p .agents

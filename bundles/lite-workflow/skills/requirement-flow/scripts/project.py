@@ -430,6 +430,9 @@ def resume_gate(flow, info, history):
         if task.get("deferred"):
             gate.update(reason="任务已延期，请保留原承诺", round=rd["round"], scope=rd["scope"],
                         next=f'核对接续条件并请本人确认 reopen {task["id"]} --round {rd["round"]}，再按新目标复审')
+            if task["deferred"].get("checkpoint"):
+                gate["pendingBugs"] = task["deferred"]["checkpoint"]["bugs"]
+                gate["next"] = f'请本人确认 reopen {task["id"]} --round {rd["round"]}，核实原候选和原批次后继续修复、复验'
             return gate
         release = life["prior_release"](obj, task, rd)
         if release and rd["target"] != life["target_version"](obj):
@@ -461,7 +464,8 @@ def resume_gate(flow, info, history):
         target = flow.rules(obj)
         if "intent" in task:
             review = life["latest"](target["reviews"], "requirements")
-            life["intents"]()["check_goal"](review["report"], target, task["intent"])
+            rid = life["intents"]()["reviewed_id"](flow.model, task["intent"], review["report"])
+            life["intents"]()["check_goal"](review["report"], target, rid)
         next_step = "请准备本轮范围、用例和方案"
         if not rd and info.get("solutions"):
             last = info["solutions"][-1]
@@ -479,8 +483,27 @@ def resume_gate(flow, info, history):
         gate.update(round=rd["round"], scope=rd["scope"])
         next_step = "请按暂停原因核对本轮范围、用例、方案、本人决定和前置交付"
         if rd.get("stop") == "plan" and rd.get("intent") == task.get("intent"):
+            next_step = "请核对方案原件和当前基线，未授权开发"
+            flow.round(task, rd["round"])
+            flow.prerequisites(task, rd)
+            life["solutions"]()["verify_plan"](flow, task, rd)
+            if "cases" in rd:
+                next_step = "请核对用例原件、审核结论和需本人确认的事项"
+                flow.planning(task, rd, "cases")
+                gate["cases"] = "已独立审核"
+                if life["human_review"](rd, "cases"):
+                    next_step = "请本人确认用例，不授权开发"
+                    flow.approve(task, rd, "cases", recheck=True)
+                    gate["cases"] = "本人已采用"
+            if "plan" in rd:
+                next_step = "请核对实施方案原件和阻塞项，未授权开发"
+                flow.planning(task, rd, "start")
+                gate["plan"] = "已核实"
+            if "cases" in gate and "plan" in gate:
+                gate.update(status="planned", next="方案与用例已完成，未授权开发，到此停止")
+                return gate
             next_step = history["next"]
-            raise ValueError("本轮只授权方案和用例，未授权开发")
+            raise ValueError("仅授权方案和用例，尚未全部完成，未授权开发")
         flow.execution(task, rd["round"])
         prior_fix = task["dispatches"][rd["priorFix"]["request"]] if rd.get("priorFix") else {}
         recheck = "请按暂停原因核对当前版本，补齐原件并复验后重新接续"
@@ -771,7 +794,15 @@ def assignment(flow, args):
         return {"id": task["id"], "kind": "task", "context": receipt.get("context"),
                 "requirement": params["requirement"], "receipt": receipt}
     if command == "link":
-        if correcting:
+        require(not task.get("deferred", {}).get("checkpoint"), "请先恢复延期任务，核对原候选和缺陷")
+        outstanding = [b for b in task.get("bugs", []) if b["status"] != "closed"]
+        if args.data is not None and outstanding and not any(b["status"] == "fixing" for b in outstanding):
+            require(same_context and data["terms"]["environment"] == old["terms"]["environment"],
+                    "未完缺陷须保留原归属、基线和环境")
+            require(all(b["scope"] in data["terms"]["scope"] for b in outstanding),
+                    "未完缺陷的受影响端不可移除，请先修复或保留缺陷延期")
+            life["protect_round"](task, flow.project, preserve_open=True)
+        elif correcting:
             life["protect_correction"](flow, prior, task)
         else:
             life["protect_round"](task, flow.project)
@@ -796,6 +827,13 @@ def assignment(flow, args):
     task["requirement"] = params["requirement"]
     add_context(task, args)
     if args.data is not None:
+        rd = life["delivered"](task)
+        if (command == "link" and rd and rd.get("stop") == "plan" and rd["intent"] == task["intent"]
+                and life["intents"]()["extends_plan"](old, data)):
+            # Preserve the original scope of the design and case receipts. Start and
+            # every subsequent execution still require the newly verified decision.
+            rd.update(planningIntent=rd["intent"], intent=receipt["id"], stop="delivery")
+            extra["continuedRound"] = rd["round"]
         task["intent"] = receipt["id"]
     elif command == "link":
         receipt["context"] = len(task["contexts"]) or None
@@ -1056,7 +1094,7 @@ def cli():
         if name == "dispatch":
             p.add_argument("stage", choices=list(life["ROLES"]))
             p.add_argument("--request", required=True, help="本任务内唯一的原请求标识")
-            p.add_argument("--action", required=True, choices=("open", "proxy-open", "created", "receipt", "ack", "inspect",
+            p.add_argument("--action", required=True, choices=("open", "proxy-open", "created", "collect", "receipt", "ack", "inspect",
                            "unknown", "uncreated", "proxy", "stopped", "retry", "summarize"))
             for key in ("owner", "owner-role", "thread", "previous", "progress"):
                 p.add_argument("--" + key)

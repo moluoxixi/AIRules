@@ -1,4 +1,5 @@
 """Bind native dispatch events to the adopted scope and verified original answers."""
+from copy import copy
 from datetime import datetime, timezone
 from hashlib import sha256
 from itertools import chain
@@ -8,7 +9,8 @@ from runpy import run_path
 
 
 HERE = Path(__file__).resolve().parent
-transition = run_path(str(HERE / "dispatch.py"))["transition"]
+actions = run_path(str(HERE / "dispatch.py"))
+transition = actions["transition"]
 assertions = run_path(str(HERE / "atlas_assertion.py"))
 life = run_path(str(HERE / "lifecycle.py"))
 require, fields, text_fields, words = (life[k] for k in ("require", "fields", "text_fields", "words"))
@@ -98,13 +100,40 @@ def checks(report, rd):
         seen.add(case["id"])
     require(set(c["rule"] for c in cases) == set(rd["acceptance"]), "用例未覆盖本轮所有验收条件")
     life["string_list"](report.get("gaps"))
+    life["string_list"](report.get("excluded", []))
     tdd_entries(report, rd)
+
+
+def business_checks(rd):
+    """A passing case review cannot override independent business facts."""
+    design = rd["cases"]
+    if "expectations" in rd or not rd.get("delivery"):
+        require(not design["gaps"], "用例仍有影响验收的缺口，请退回修订：" + "、".join(design["gaps"]))
+    if "expectations" not in rd:
+        return
+    for case in design["cases"]:
+        expected = rd["expectations"].get(case["rule"])
+        require(expected and assertions["matches_detail"](assertions["stated"](expected),
+                                                          assertions["stated"](case["expected"])),
+                "用例与需求独审的业务预期不符，请退回修订：" + case["id"] + " · " + case["rule"])
 
 
 def applicable(rd, mapping=None):
     mapping = rd.get("acceptanceScope", {}) if mapping is None else mapping
     return {(case["id"], part) for case in rd["cases"]["cases"] for part in rd["scope"]
             if part in mapping.get(case["rule"], rd["scope"])}
+
+
+def integration_pairs(rd, pairs):
+    """Keep cross-endpoint obligations. A separately required integration still needs evidence."""
+    if rd["integration"] != "required":
+        return set()
+    if "expectations" not in rd:
+        return pairs
+    parts = {}
+    for cid, part in pairs:
+        parts.setdefault(cid, set()).add(part)
+    return {(cid, part) for cid, part in pairs if len(parts[cid]) > 1} or pairs
 
 
 def proof_document(task, rd, review, key, entry):
@@ -314,6 +343,9 @@ def check_carry(task, rd, observations=None, stage="test"):
                         "跨轮待复验缺陷缺少原用例、条件、步骤或预期：" + cid)
         if observations is not None:
             for original in failures:
+                if (stage == "integration" and record["stage"] == "test"
+                        and (original["case"], original["scope"]) not in integration_pairs(rd, applicable(rd))):
+                    continue  # A local-only test failure is still mandatory in independent retesting.
                 labels = [b["id"] for b in report["bugs"] if b["scope"] == original["scope"]]
                 missing = [original["scope"], original["case"]] + (labels if len(labels) == 1 else [])
                 require(any(o["mode"] == "actual" and o["verdict"] == "pass"
@@ -327,11 +359,13 @@ def historical_result(task, rd):
     """Offline display may downgrade a legacy claim, never authenticate it."""
     try:
         checks(rd["cases"], rd)
-        required = applicable(rd)
+        business_checks(rd)
+        allowed = applicable(rd)
         for stage in (("integration", "test") if rd["integration"] == "required" else ("test",)):
             report = latest(rd["reviews"], stage)["report"]
             rows = report["observations"]
-            if not required or not assessment(report) or {(o["case"], o["scope"]) for o in rows} != required:
+            required = integration_pairs(rd, allowed) if stage == "integration" else allowed
+            if not required or not assessment(report) or not required <= {(o["case"], o["scope"]) for o in rows} <= allowed:
                 return False
             if not all(historical_source(o) and o["verdict"] == "pass" and o["environment"] == rd["environment"]
                        and observed_result(rd, stage, o) for o in rows):
@@ -354,15 +388,17 @@ def original_record(project, row):
 
 
 def real_checks(project, report, rd, stage, task, review, mapping=None):
+    business_checks(rd)
     observations = life["common"]["object_list"](report, "observations")
-    required = applicable(rd, mapping)
+    allowed = applicable(rd, mapping)
+    required = integration_pairs(rd, allowed) if stage == "integration" else allowed
     seen = set()
     for row in observations:
         text_fields(row, "case", "scope", "environment", "input", "expected", "actual", "verdict", "at", "mode")
         require(row["verdict"] in ("pass", "fail", "untested") and row["mode"] in ("actual", "mock"),
                 "实测、模拟、未测须分别记录")
         key = (row["case"], row["scope"])
-        require(row["environment"] == rd["environment"] and key in required,
+        require(row["environment"] == rd["environment"] and key in allowed,
                 "验证环境、用例或适用端与本轮授权不符")
         if row["verdict"] == "pass":
             require(row["mode"] == "actual", "模拟不能替代真实执行")
@@ -375,7 +411,7 @@ def real_checks(project, report, rd, stage, task, review, mapping=None):
         require(row["kind"] not in labels, "部署和业务验收需按本次事实分别登记")
         labels.add(row["kind"])
     if assessment(report):
-        require(required and seen == required
+        require(required and required <= seen
                 and all(o["verdict"] == "pass" for o in observations), "未覆盖全部用例、端或仍有失败")
         check_carry(task, rd, observations, stage)
         if stage == "test":
@@ -446,10 +482,13 @@ def check_report(flow, row, report, rd, task):
     require(isinstance(report, dict), "请提供完整的结构化原始结论")
     if stage in life["PRODUCT"]:
         goal = stage == "requirements" and "intent" in task
-        fields(report, ["state", "logic"], ["goal"] if goal else [])
+        fields(report, ["state", "logic"], (["goal"] if goal else []) + (["uiDelta"] if stage == "requirements" else []))
+        if "uiDelta" in report:
+            item = life["owner"](flow.model, task)
+            life["ui_review"](flow.model, item, life["current"](item), report, flow=flow)
         if goal:
             target = life["current"](life["owner"](flow.model, task))
-            life["intents"]()["check_goal"](report, target, task["intent"])
+            life["intents"]()["check_goal"](report, target, task["intent"], submitting=True)
         life["dual"](report)
     elif stage in life["SOLUTION"]:
         life["solutions"]()["check_report"](stage, report)
@@ -518,6 +557,8 @@ def check_report(flow, row, report, rd, task):
 
 def development_key(task, rd, part=None):
     basis = [scope_key(task, rd), rd["plan"], rd["cases"], rd["generation"]]
+    if "planningIntent" in rd:
+        basis.append(rd["intent"])
     if rd.get("dependencies"):
         basis.append(rd.get("dependencyProof"))
     key = digest(basis)
@@ -1813,6 +1854,35 @@ def repair_start(flow, task, rd, args, row, *, issuing):
     row["batch"] = batch
 
 
+def collect(flow, task, args, row):
+    """One locked write. Never create a child or acknowledge on behalf of its author."""
+    require(row and args.data is None and args.by == "main", "collect 只核收原单，不接受转述或代发起人收讫")
+    step = copy(args)
+    if row["state"] == "pending":
+        require(args.thread and row["stage"] in actions["REVIEWS"], "须先用 created 登记执行者，只有只读审核可合并核收")
+        step.action = "created"
+        row = dispatch(flow, task, step)["request"]
+    require(not args.thread or args.thread == row.get("executor"), "执行会话与原单不符")
+    if row["state"] == "running":
+        result = child(flow, row, row["executor"], history=True, check="require_terminal")
+        require(result["status"] in ("completed", "cancelled", "failed") and not result.get("unresolvedStart"),
+                "独立会话未结束或创建仍待核实，请查原单")
+        reports = {}
+        for text in result["answers"]:
+            value = flow.host["_answer_payload"](text)
+            if isinstance(value, dict) and value == life["envelope"](row, value.get("report")):
+                reports[digest(value)] = value["report"]
+        require(len(reports) == 1, "缺少唯一匹配回执，请查原单，不得重派")
+        step.action, step.data = "receipt", next(iter(reports.values()))
+        result = dispatch(flow, task, step)
+        if result["effect"] != "relay":
+            return result
+        row = result["request"]
+    step.action = "ack" if row["state"] == "delivering" else "inspect"
+    step.data = None
+    return dispatch(flow, task, step)
+
+
 def dispatch(flow, task, args):
     records = task.setdefault("dispatches", {})
     action = args.action
@@ -1821,6 +1891,8 @@ def dispatch(flow, task, args):
     row = records.get(args.request)
     if row:
         require(row["stage"] == stage and row["round"] == args.round, "原委派阶段或轮次不一致")
+    if action == "collect":
+        return collect(flow, task, args, row)
     role = ROLES[stage]
     main = flow.host["main_thread"](flow.project)
     if action == "summarize":
@@ -2075,9 +2147,22 @@ def dispatch(flow, task, args):
                 "此请求号和版本已绑定其他任务，请另选新请求号")
         marker, name = creation_marker(updated)
         out.update(template=life["envelope"](updated, {}), marker=marker, taskName=name)
+        if stage == "requirements":
+            item = life["owner"](flow.model, task)
+            try:
+                partial = life["ui_review"](flow.model, item, life["current"](item), flow=flow)
+                if ("intent" not in task and "goal" not in partial or
+                        task.get("intent") in partial.get("goal", {}).get("intents", [])):
+                    out["uiReview"] = partial
+            except (ValueError, OSError):
+                pass  # Full review remains available if the prior evidence cannot be authenticated.
         if "intent" in task:
             out["intent"] = {"id": task["intent"], "original": task["detail"],
                              **life["get"](flow.model["receipts"], task["intent"])["result"]["terms"]}
+        if rd and "expectations" in rd:
+            out["expectations"] = rd["expectations"]
+            if stage in ("integration", "post"):
+                out["integrationCases"] = sorted(integration_pairs(rd, applicable(rd)))
         if stage == "architecture-review":
             out["solution"] = life["solutions"]()["author_for"](task, args.round)["report"]
         if rd and "solution" in rd:
