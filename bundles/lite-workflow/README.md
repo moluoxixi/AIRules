@@ -16,6 +16,28 @@
 | 开始开发 | 「用 `$lite-workflow` 做撤回功能，先查相似需求，到需要我决定时停下。」 |
 | 只总结经验 | 明确调用 `lw-experience` 并指定任务或问题。默认在对话里交付，保存另选范围。 |
 
+## 根据实际工作选择步骤
+
+仍然只用一个 LW 入口。新任务先把目标、关键反例、允许范围和停止点合成一题，等你答复。局部小修保留自检。即使只有一行改动，涉及权限、状态或接口也要独立审核和测试。产品稿已有就逐条校验，缺稿就按已确认范围补写。技术方案与用例默认由团队独立审核。权限、业务结果或范围改变时只问差异。
+
+同仓多人开发可以各用一个 worktree，指定开发者逐项合入集成分支。独立审核和实测对准最终候选。跨端联调用共同操作标识，独立测试另跑新操作。详见[场景入口](skills/lite-workflow/SKILL.md)与[并行开发](skills/lite-workflow/references/parallel.md)。
+
+### 补充自己的工作流
+
+可以直接说“给本项目加一个退款流程，每次重试前先查原申请，回调重复时只能记一次账”。也可以在项目的 `.airules/lite-workflow/workflows/` 或个人的 `~/.airules/lite-workflow/workflows/` 放普通 Markdown。
+
+```markdown
+# 退款核对
+
+## 触发条件
+退款、重复支付回调
+
+## 验收
+先查原申请。重放回调后核对订单与账务，只能入账一次。
+```
+
+新任务按实际场景读取适用内容。可以补充步骤、验收和可选做法。相同内容去重，同名差异显式核对。自定义文件不能代替授权或关掉独审。安装、升级和卸载都保留用户文件。详见[编写和冲突处理](skills/lite-workflow/references/workflows.md)。
+
 ## 先看方案，稍后开发
 
 你可以先要求「只做方案和用例，用例交我看」。采用用例后仍停在开发前。随后只增加开发许可时，负责人核实原件并沿用有效审核。业务范围变更只确认差异。已有缺陷可以保留现场延期，恢复后继续原批次。
@@ -44,7 +66,7 @@
 
 例如，讨论门店改期时补充一句「现在要允许跨店改期」。负责人会请相关岗位重新核对权限和名额，说明哪些建议仍然适用、哪些需要调整。只做方案时，可以在评审后停下，选定和归档方案后也可以暂不开工。
 
-以下四张图及交互版为 0.25.0 的历史架构示意，仅供理解和追溯；当前 0.28.0 的权限、角色与真实宿主验收，以本套装正式规则和 [VERIFICATION.md](VERIFICATION.md) 为准，图稿不是实际双宿主测试证据。
+以下四张图及交互版为 0.25.0 的历史架构示意，仅供理解和追溯；当前 0.29.0 的权限、角色与真实宿主验收，以本套装正式规则和 [VERIFICATION.md](VERIFICATION.md) 为准，图稿不是实际双宿主测试证据。
 
 ![LW 协作总览，主会话协调产品与体验、架构与开发、验证与修复三个方向的九个岗位](../../tasks/archive/2026-12-24-pre-v3/lite-workflow-architecture/overview.svg)
 
@@ -140,7 +162,7 @@
 
 ### 在目标项目中安装
 
-**0.28.0 为试用版。** 见[安装和项目编排验证](VERIFICATION.md)。从可信发布方取得完整独立包，在已有项目根目录用 Node.js 安装。默认只装 Codex。安装随包资产可以离线完成。缺省记忆为 Hindsight，个人模式加 `--memory basic-memory`。统一使用 [Ego Browser](../../capabilities/ego-browser/skills/ego-browser/SKILL.md) 复现缺陷与验收界面。
+**0.29.0 为试用版。** 见[安装和项目编排验证](VERIFICATION.md)。从可信发布方取得完整独立包，在已有项目根目录用 Node.js 安装。默认只装 Codex。安装随包资产可以离线完成。缺省记忆为 Hindsight，个人模式加 `--memory basic-memory`。统一使用 [Ego Browser](../../capabilities/ego-browser/skills/ego-browser/SKILL.md) 复现缺陷与验收界面。
 
 ```bash
 mkdir -p .agents
@@ -161,7 +183,7 @@ node .agents/lite-workflow/install.mjs verify
 | `.claude/skills/`、`.claude/commands/`、`.claude/agents/` | Claude Code 默认 45 个技能（含 11 个公共技能）、2 个手动命令和 9 个 Agent |
 | `.agents/skills/` | Codex 默认 45 个技能（含 11 个公共技能）和 2 个仅手动调用的命令 |
 | `.codex/agents/` | 9 个 Agent 的 TOML 文件 |
-| `.airules/lite-workflow/` | 用户自定义源，第一次增加方法时创建 |
+| `.airules/lite-workflow/` | 用户自定义的 workflows 与 skills，按需创建 |
 | `.airules/lite-workflow.runtime/` | 两端共用的编排脚本、运行库、宿主布局和本版岗位与条件数据，由安装器管理 |
 | `.airules/lite-workflow.json` | 套装版本、受管文件摘要和安装时新建的目录 |
 

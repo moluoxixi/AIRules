@@ -332,6 +332,8 @@ class LifecycleFixture(unittest.TestCase):
             for i, obs in enumerate(report["observations"]):
                 # Anchor synthetic evidence to the opening record so parallel tests cannot cross a wall-clock boundary.
                 obs["at"] = execution_at
+                if task["rounds"][-1].get("linkedOperations"):
+                    obs.setdefault("operation", f"{stage}-{self.n}-{obs['case']}")
                 proof = document(task, task["rounds"][-1], row["template"], obs)
                 obs.update(self.file(f"evidence-{key}-{self.n}-{i}.json", json.dumps(proof)))
             for i, milestone in enumerate(report.get("milestones", [])):
@@ -480,8 +482,8 @@ class LifecycleTest(LifecycleFixture):
         delta["uiDelta"]["presentationOnly"] = True
         with patch.dict(delta["goal"]["expectations"], {CASE["rule"]: brief(DENIED)}):
             self.reject(*args, message="业务预期")
-        self.receive(self.cmd(*args))
         self.assertEqual(self.cmd(*args)["effect"], "advance")
+        self.assertEqual(self.cmd(*args)["effect"], "ignore")
         self.assertIn("原型局部复审", self.snapshot()["handbook.html"].decode())
         self.plan_round()
         with patch.dict(self.threads["t1"]["answer"], report=DUAL):
@@ -499,7 +501,7 @@ class LifecycleTest(LifecycleFixture):
         with self.assertRaisesRegex(ValueError, "完整审核"):
             self.dispatch("T1", "requirements", action="collect")
 
-    def test_collect_reads_originals_preserves_author_ack_and_recovers_once(self):
+    def test_clean_review_collect_checks_author_but_does_not_wake_them(self):
         self.start_intent()
         self.cmd("prepare", "T1", "--round", 1, data=self.params)
         def collect(stage, report, *, author=False):
@@ -511,13 +513,12 @@ class LifecycleTest(LifecycleFixture):
             if author:
                 self.reject(*args, message="created")
                 result = self.cmd(*args, "--thread", thread)
-                self.assertEqual(result["effect"], "relay")
-                self.assertEqual(result["targets"], [result["request"]["owner"]])
-                self.assertEqual(self.cmd(*args)["effect"], "relay")
-                self.receive(result)
-            result = self.cmd(*args)
+                self.assertTrue(result["request"]["mainOnly"])
+                self.assertEqual(result["targets"], [])
+            else:
+                result = self.cmd(*args)
             self.assertEqual(result["effect"], "advance")
-            self.assertEqual(len(result["request"]["acks"]), 2 if author else 1)
+            self.assertEqual(list(result["request"]["acks"]), ["main"])
             before = self.snapshot()
             self.assertEqual(self.cmd(*args)["effect"], "ignore")
             self.assertEqual(before, self.snapshot())
@@ -529,6 +530,24 @@ class LifecycleTest(LifecycleFixture):
         collect("pre", PASS, author=True)
         collect("test", self.observations())
         self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+
+    def test_collect_failed_review_still_delivers_to_the_actual_author(self):
+        self.start_intent()
+        self.cmd("prepare", "T1", "--round", 1, data=self.params)
+        self.stage("plan", self.plan)
+        self.stage("design", self.design)
+        opened = self.create("T1", "cases", dict(PASS, verdict="fail", kind="revision", issues=["撤回边界"]))
+        launch = opened["launch"]
+        self.assertEqual(launch["fork_turns"], "none")
+        self.assertEqual(launch["argv"][-5:], ["--request", opened["request"]["id"],
+                                              "--version", opened["request"]["version"], "lw-tester"])
+        waiting = self.dispatch("T1", "cases", action="collect")
+        self.assertEqual(waiting["effect"], "relay")
+        self.assertEqual(waiting["targets"], [opened["request"]["owner"]])
+        self.assertEqual(self.dispatch("T1", "cases", action="collect")["effect"], "relay")
+        self.receive(waiting)
+        self.assertEqual(self.dispatch("T1", "cases", action="collect")["effect"], "advance")
+        self.assertEqual(self.dispatch("T1", "cases", action="collect")["effect"], "ignore")
 
     def test_collect_never_replaces_an_unavailable_or_ambiguous_original(self):
         self.start_intent()
@@ -1168,6 +1187,129 @@ class LifecycleTest(LifecycleFixture):
         result = self.dispatch("T1", "develop", request=request, action="summarize", data=original)
         self.assertEqual(result["effect"], "advance")
         return result
+
+    def test_worktrees_unlock_only_merged_slices_then_verify_exact_integration(self):
+        def git(path, *arguments):
+            return subprocess.check_output(
+                ["git", "-c", "user.name=LW tests", "-c", "user.email=lw@example.invalid",
+                 "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + os.devnull, *arguments],
+                cwd=path, text=True).strip()
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        workers = Path(temporary.name).resolve()
+        git(self.root, "init", "-q", "-b", "integration")
+        git(self.root, "commit", "-qm", "baseline", "--allow-empty")
+        base = git(self.root, "rev-parse", "HEAD")
+        parts = []
+        for key in ("orders", "lists", "notify"):
+            path = workers / key
+            git(self.root, "worktree", "add", "-q", "-b", key, str(path))
+            parts.append(dict(id=key, branch=key, scope=["PC"], files=[key + ".py"], worktree=str(path)))
+        parts[-1]["after"] = ["orders"]
+        self.params.update(files=[p["files"][0] for p in parts], baseline=[base])
+        self.start_intent()
+        self.plan_round()
+        initial = dict(parts=parts, lead="orders", part="orders", git=dict(branch="integration", base=base))
+
+        def issue(key, data=None):
+            return self.dispatch("T1", "develop", request=key, data=data or {"part": key})
+
+        for changes in (dict(branch="lists"), dict(worktree=str(workers / "lists")),
+                        dict(after=["notify"]), dict(after=["unknown"]), dict(files=["lists.py"])):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                issue("orders", dict(initial, parts=[dict(parts[0], **changes), *parts[1:]]))
+        with self.assertRaisesRegex(ValueError, "未登记"):
+            issue("orders", dict(initial, parts=[dict(parts[0], worktree=str(workers / "absent")), *parts[1:]]))
+
+        def submit(key, opened):
+            path = workers / key
+            name = key + ".py"
+            content = "value = 1"
+            (path / name).write_text(content)
+            git(path, "add", name)
+            git(path, "commit", "-qm", key)
+            tip = git(path, "rev-parse", "HEAD")
+            report = dict(candidate=tip, before="缺少", after="可用", methods="本地检查", interface="无变化",
+                          data="本地数据", choices="沿用", files=[dict(source=name, sha256=sha(content))])
+            self.part_writer(opened, report)
+            reply = self.dispatch("T1", "develop", request=key, action="collect")
+            self.assertEqual(reply["effect"], "collected")
+            self.assertEqual(reply["merge"], dict(lead="orders", branch="integration", commit=tip))
+            self.assertNotIn("summary", reply)
+            return tip
+
+        repo = self.tools["life"]["dispatcher"]()["worktrees"]()
+        with self.assertRaisesRegex(ValueError, "分支"):
+            issue("orders", dict(initial, git=dict(branch="unknown", base=base)))
+        work = workers / "orders"
+        (work / "orders.py").write_text("work in progress")
+        with self.assertRaisesRegex(ValueError, "未核实"):
+            issue("orders", initial)
+        self.assertEqual(repo["check_writer"](self.root, initial, parts[0], retry=True), work)
+        (work / "outside.py").write_text("other work")
+        with self.assertRaisesRegex(ValueError, "未核实"):
+            repo["check_writer"](self.root, initial, parts[0], retry=True)
+        for file in ("outside.py", "orders.py"):
+            (work / file).unlink()
+        orders = issue("orders", initial)
+        self.assertEqual(orders["launch"]["worktree"], str(workers / "orders"))
+        lists = issue("lists")
+        with self.assertRaisesRegex(ValueError, "尚未交稿"):
+            issue("notify")
+        tip = submit("orders", orders)
+        with self.assertRaises(ValueError):
+            issue("notify")
+        git(self.root, "merge", "--no-ff", "-qm", "merge orders", tip)
+        with self.assertRaisesRegex(ValueError, "worktree"):
+            issue("notify")
+        git(workers / "notify", "merge", "--ff-only", "-q", git(self.root, "rev-parse", "HEAD"))
+        notify = issue("notify")
+        remaining = [submit("lists", lists), submit("notify", notify)]
+
+        def inspect():
+            return self.dispatch("T1", "develop", request="orders", action="inspect")
+
+        gate = self.cmd("resume", "T1")["gate"]
+        self.assertEqual(gate["merge"]["commit"], remaining[0])
+        self.assertIn("合入", gate["next"])
+        with self.assertRaisesRegex(ValueError, "尚未合入"):
+            self.dispatch("T1", "develop", request="orders", action="summarize", data={})
+        for commit in remaining:
+            pending = inspect()
+            self.assertEqual(pending["merge"]["commit"], commit)
+            self.assertNotIn("summary", pending)
+            git(self.root, "merge", "--no-ff", "-qm", "merge next", commit)
+        self.assertNotIn("merge", inspect())
+        gate = self.cmd("resume", "T1")["gate"]
+        self.assertNotIn("merge", gate)
+        self.assertIn("汇总", gate["next"])
+        summary = inspect()["summary"]
+        self.assertEqual(summary["summary"]["commit"], git(self.root, "rev-parse", "HEAD"))
+        self.assertEqual(len(summary["summary"]["parts"]), 3)
+        git(self.root, "commit", "-qm", "different integration", "--allow-empty")
+        with self.assertRaisesRegex(ValueError, "汇总"):
+            self.part_summary(summary, "orders")
+        self.part_summary(inspect()["summary"], "orders")
+        for part in parts:
+            git(self.root, "worktree", "remove", part["worktree"])
+        self.stage("pre", self.defect("B1"))
+
+        def repair():
+            result = self.code("orders", "fixed")
+            result["files"].extend(dict(source=k + ".py", sha256=sha("value = 1")) for k in ("lists", "notify"))
+            git(self.root, "commit", "-qm", "fix B1", "--", "orders.py")
+            return {**result, "candidate": git(self.root, "rev-parse", "HEAD"), "rootCause": "状态错误", "fixedAt": AT}
+
+        opened = self.stage("fix", repair, more=("--bug", "B1"))
+        self.assertEqual(opened["integrationBranch"], "integration")
+        git(self.root, "switch", "-qc", "other")
+        with self.assertRaisesRegex(ValueError, "分支"):
+            self.dispatch("T1", "pre", request="wrong-branch")
+        git(self.root, "switch", "-q", "integration")
+        self.stage("pre", PASS)
+        self.stage("test", {**self.observations(), "regression": "同店撤回", "retested": ["B1"]})
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
 
     def test_split_is_a_complete_frozen_partition_of_the_authorized_files_and_scope(self):
         self.split_round(authorize=False)
@@ -5559,6 +5701,7 @@ def check_repair_orders(owner, *, takeover, stopped, swap, old_draft=False):
 def load_tests(loader, tests, pattern):
     from suite_workers import isolated
     return isolated(tests, __name__, first=(
+        LifecycleTest.test_worktrees_unlock_only_merged_slices_then_verify_exact_integration,
         LifecycleTest.test_changed_dependency_settles_loaded_repair_once_in_either_creation_order,
         LifecycleTest.test_split_repair_after_changed_prerequisite,
         LifecycleTest.test_failed_stage_stops_at_actual_blocker_and_old_handbook_remains_readable,

@@ -61,7 +61,7 @@ orca bot set --environment local --bot 'LW 项目负责人' --model 'ccs-ai/gpt-
 
 ### 3.1 生成同版的安装内容
 
-以下命令由安装用的 AI 在完整套装目录执行，后续步骤沿用同一个临时目录。先查 npm 最新稳定版并固定本次使用的安装器版本。先确认分发源与本地 LW 0.28.0 和九岗位清单一致。候选版未同步时保留现有安装。升级时换成与套装匹配的安装器。先核对来源和版本，安装器会拉取套装并执行它声明的必需脚本。任一步失败先停，保留现有 Bot。
+以下命令由安装用的 AI 在完整套装目录执行，后续步骤沿用同一个临时目录。先查 npm 最新稳定版并固定本次使用的安装器版本。先确认分发源与本地 LW 0.29.0 和九岗位清单一致。候选版未同步时保留现有安装。升级时换成与套装匹配的安装器。先核对来源和版本，安装器会拉取套装并执行它声明的必需脚本。任一步失败先停，保留现有 Bot。
 
 ```sh
 set -eu
@@ -90,12 +90,13 @@ AIRULES="$LW_STAGE/cli/node_modules/.bin/airules"
 | `<岗位>/body.md` | 写入该 Bot 的 `SOUL.md` 一次。负责人只放简短指引，成员追加本岗位的触发条件。 |
 | `lead/lw/lead.md` | 负责人读取的职责，来自 `lite-workflow/references/lw-lead.md`。 |
 | `lead/lw/flow.md` | 正式流程与需求授权，来自 `lite-workflow/references/flow.md`。 |
+| `lead/lw/workflows.md`、`lead/lw/parallel.md` | 只在项目有自定义流程或多人并行时按需查阅。工作流索引用已获准项目内的同版 LW 脚本，不复制个人资料。 |
 | `<专业岗位>/lw/role.md` | 成员承接任务时读取的工作范围和原始岗位职责。 |
 | `<岗位>/lw/handoff.md` | 负责人和成员各自的派单、交接与回执规则。 |
 | `<岗位>/skills/` | 对应 Bot 的 `skills/`。每条触发规则必须能找到同名 `SKILL.md`。一起复制该技能的调用策略、附属文件及相对链接依赖，保留目录结构。 |
 | `<岗位>/.lw-orca.json` | 对应 Bot 根目录的维护清单。记录版本、岗位、受管正文、流程文件和技能文件的 SHA-256。 |
 
-负责人两份原件从临时项目按安装清单核验，并与本地套装逐字节比对。缺失、被修改或版本不符时停止。不要另写负责人模板，也不要把负责人加入岗位编排。
+负责人四份原件从临时项目按安装清单核验，并与本地套装逐字节比对。缺失、被修改或版本不符时停止。不要另写负责人模板，也不要把负责人加入岗位编排。
 
 岗位与 Skill 的对应关系来自安装器生成的触发条件。用 `.airules/lite-workflow.runtime/base.json` 的 `rules` 交叉核对，按 `.airules/lite-workflow.json` 的 `files` 取已校验的发布文件。保留 `agents/openai.yaml` 中的调用策略，岗位命中条件时按路径读取对应方法。不要另维护一张岗位映射表，也不要把 `x-lw` 原始头或技能正文塞进提示词。
 
@@ -148,7 +149,7 @@ AIRULES="$LW_STAGE/cli/node_modules/.bin/airules"
 | 检查 | 通过依据 |
 | --- | --- |
 | 配置 | 十个唯一身份、模型和群成员已核对。灵魂只含原有内容、短指引和本岗触发条件。相对链接可读，九份岗位流程保留源 TOML 职责，负责人职责和正式流程与同版原件一致，保留一次复述与本人授权、差异确认、独立审核、TDD 和修复规则。 |
-| 技能绑定 | 每条条件与岗位匹配，Skill、调用策略和引用资料均在正确位置，摘要一致。LW 0.28.0 默认版为 9 个岗位、24 个不同的 Skill、52 条触发条件。升级后按对应版本重新计算。 |
+| 技能绑定 | 每条条件与岗位匹配，Skill、调用策略和引用资料均在正确位置，摘要一致。LW 0.29.0 默认版为 9 个岗位、24 个不同的 Skill、52 条触发条件。升级后按对应版本重新计算。 |
 | 全员可达 | 一条无点名的请求首先由负责人接收。负责人点名后，九位成员各自真实回话。 |
 | 正常交接 | 负责人交给产品经理，产品经理给出归属建议并交回，负责人随复述请本人确认建议归属、结果和停止点。没有重复派单、越权登记或提前开工。 |
 | 方法咨询 | 日常称呼能找到正确成员。成员用例子解释，负责人收回结果后作答即停，不启动研发。 |
@@ -234,6 +235,7 @@ def shared_reference(filename):
 
 
 lead_refs = {"lw/lead.md": shared_reference("lw-lead.md"), "lw/flow.md": shared_reference("flow.md"),
+             "lw/workflows.md": shared_reference("workflows.md"), "lw/parallel.md": shared_reference("parallel.md"),
              "lw/handoff.md": (dispatch + "\n").encode()}
 base = json.loads(asset(".airules/lite-workflow.runtime/base.json"))
 base["requiredSkillFiles"]["grilling"] = ["agents/openai.yaml"]
@@ -353,7 +355,7 @@ print(len(base["rules"]), "个 Skill，合计", sum(map(len, routes.values())), 
 ## LW 协作
 
 先读[负责人职责](lw/lead.md)。简单解释、查进度可直接答。群里找人、评估方案或分析问题时，读[交接](lw/handoff.md)并主动点名相关岗位。追问改变规模等关键条件时重新点名，收齐意见再汇总。
-推进任务先读[流程](lw/flow.md)，派单和收回执按交接规则。正式执行、审核、复验各用全新独立会话。新需求复述一次，连同归属、反例和停止点明确提问并等待答复。方案和用例独立审核。交付即停。缺授权或证据时暂停并说明。
+推进任务先读[流程](lw/flow.md)。复述前按需核对[自定义工作流](lw/workflows.md)。同仓多人开发时查[并行集成](lw/parallel.md)。派单和收回执按交接规则。正式执行、审核、复验各用全新独立会话。新需求复述一次，连同归属、反例和停止点明确提问并等待答复。方案和用例独立审核。交付即停。缺授权或证据时暂停并说明。
 ```
 
 ### 专业成员

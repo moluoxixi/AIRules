@@ -51,13 +51,13 @@ WORKFLOW_BATCHES = [
 READER_SUITES = [
     ("test_evidence.py", 30), ("test_panorama.py", 17), ("test_second_projects.py", 6),
     ("test_reader.py", 101), ("test_ponytail.py", 43),
-    ("test_workflow_conflicts.py", 33), ("test_atlas.py", 126), ("test_codex_host.py", 73),
+    ("test_workflow_conflicts.py", 35), ("test_atlas.py", 126), ("test_codex_host.py", 73),
     ("test_lw_connect.py", 37),
 ]
 WORKFLOW_SUITES = [
-    ("test_lifecycle.py", 172), ("test_archive.py", 20), ("test_lw_dispatch.py", 14),
+    ("test_lifecycle.py", 174), ("test_archive.py", 20), ("test_lw_dispatch.py", 14),
     ("test_solutions.py", 22),
-    ("test_feature_scan.py", 21), ("test_project.py", 26), ("test_recovery.py", 44),
+    ("test_feature_scan.py", 21), ("test_project.py", 26), ("test_recovery.py", 45),
 ]
 PYTHON_SUITES = READER_SUITES + WORKFLOW_SUITES
 GROUPS = {

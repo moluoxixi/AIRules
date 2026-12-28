@@ -966,6 +966,41 @@ class RecoveryTest(unittest.TestCase):
         self.assertIn("测试 待复验 · 部署 待复验", page)
         self.assertIn("模拟部署", page)
 
+    def test_joint_business_operation_and_independent_test(self):
+        f = self.f
+        f.params.update(scope=["界面", "服务端"], integration="required")
+        f.target.update(scope=f.params["scope"])
+        f.start_intent()
+        f.plan_round()
+        f.stage("develop", f.code())
+        f.stage("pre", PASS)
+        for stage in ("integration", "test"):
+            report = f.observations()
+            for item in report["observations"]:
+                item.update(operation=stage + "-451", input="撤回申请 451", request="POST /requests/451/withdraw")
+            row = f.create("T1", stage, report)
+            task = self.task()
+            document = f.tools["life"]["dispatcher"]()["observation_document"]
+            def reject(changes):
+                bad = deepcopy(report)
+                obs = bad["observations"][-1]
+                obs.update(changes)
+                value = document(task, task["rounds"][-1], row["template"], obs)
+                obs.update(f.file("wrong.json", json.dumps(value)))
+                self.reject_report(stage, bad, "业务操作|独立实测")
+            reject({"operation": ""})
+            reject({"operation": "other-451"})
+            reject({"input": "撤回申请 452"})
+            if stage == "integration":
+                reject({"request": "POST /requests/452/withdraw"})
+                f.assertTrue(row["linkedOperations"])
+            else:
+                reject({"operation": "integration-451"})
+            self.answer(stage, report)
+            if stage == "integration":
+                f.stage("post", PASS)
+        self.assertEqual(f.cmd("resume", "T1")["gate"]["status"], "verified")
+
     def test_mixed_scope_checks_only_applicable_pairs_for_integration_and_test(self):
         f = self.f
         f.params.update(scope=["PC", "手机"], integration="required")
@@ -1064,7 +1099,7 @@ class RecoveryTest(unittest.TestCase):
         def observations(*, failed=False):
             report = f.observations()
             for o in report["observations"]:
-                o.update(input=o["scope"] + "跨店撤回", verdict="fail" if failed else "pass",
+                o.update(input="跨店撤回", verdict="fail" if failed else "pass",
                          **outcome(DENIED, WITHDRAWN if failed else DENIED))
             return report
 

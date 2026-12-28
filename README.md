@@ -88,7 +88,7 @@ node .agents/lite-workflow/install.mjs verify
 
 ### 安装
 
-LW 0.28.0 为试用版。
+LW 0.29.0 为试用版。
 
 ```bash
 mkdir -p .agents

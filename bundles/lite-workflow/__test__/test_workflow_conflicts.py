@@ -36,6 +36,64 @@ def snapshot(root):
     }
 
 
+class WorkflowCatalogTest(unittest.TestCase):
+    script = SCRIPT.parents[2] / "lite-workflow/scripts/workflows.py"
+    folder = ".airules/lite-workflow/workflows/"
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.project = self.root / "project"
+        self.home = self.root / "home"
+
+    def invoke(self, *args, ok=True):
+        proc = subprocess.run([sys.executable, "-B", str(self.script), "--project", str(self.project), *args],
+                              env=dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home),
+                                       PYTHONUTF8="1"), capture_output=True, encoding="utf-8")
+        self.assertEqual(proc.returncode == 0, ok, proc.stderr)
+        return json.loads(proc.stdout) if ok else proc.stderr
+
+    def test_custom_discovery_pins_bodies_and_does_not_override(self):
+        self.assertEqual(self.invoke(), dict(workflows=[], conflicts=[], errors=[]))
+        self.assertFalse(self.project.exists())
+        payment = "# 支付测试\n\n## 触发条件\n涉及支付、退款、订单金额变更。\n\n## 开发后\n验证回调次数"
+        project = write(self.project, self.folder + "payment.md", payment)
+        write(self.home, self.folder + "copy.md", payment)
+        write(self.home, self.folder + "other.md", payment.replace("验证回调次数", "核对金额"))
+        write(self.project, self.folder + "other.md", "# 每日报表\n## 触发条件\n每日导出\n## 操作\n脚本不执行")
+        write(self.project, self.folder + "empty.md", "# 空\n## 触发条件\n\n## 操作\n事项")
+        before = snapshot(self.root)
+        result = self.invoke("--task", "开发退款接口")
+        self.assertEqual([(e["scope"], e["hint"]) for e in result["workflows"]],
+                         [("project", True), ("user", True), ("project", False)])
+        self.assertNotIn("验证回调次数", str(result))
+        self.assertEqual(len(result["conflicts"]), 1)
+        self.assertEqual(len(result["errors"]), 1)
+        token = result["workflows"][0]["id"]
+        self.assertEqual(self.invoke("--read", token)["body"], payment)
+        self.assertEqual(before, snapshot(self.root))
+        project.unlink()
+        self.assertEqual(self.invoke("--read", token)["scope"], "user")
+        (self.home / self.folder / "copy.md").write_text(payment + "变更", encoding="utf-8")
+        self.invoke("--read", token, ok=False)
+        self.invoke("--read", "../other.md", ok=False)
+
+    def test_workflow_links_cannot_read_another_root(self):
+        source = write(self.root, "outside.md", "# 订单\n## 触发条件\n订单")
+        directory = self.project / self.folder
+        directory.mkdir(parents=True)
+        try:
+            (directory / "link.md").symlink_to(source)
+            self.home.mkdir()
+            (self.home / ".airules").symlink_to(self.project / ".airules", target_is_directory=True)
+        except OSError:
+            self.skipTest("当前环境不允许测试链接")
+        result = self.invoke("--task", "订单")
+        self.assertFalse(result["workflows"])
+        self.assertEqual(len(result["errors"]), 2)
+
+
 class WorkflowConflictScannerTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="airules-workflow-conflicts-")

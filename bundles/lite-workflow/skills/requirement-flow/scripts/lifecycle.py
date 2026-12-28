@@ -200,6 +200,12 @@ def dual(report):
     return all(verdicts.values())
 
 
+def clean_review(stage, report):
+    if stage == "requirements":
+        return dual(report)
+    return stage in ("architecture-review", "cases", "pre", "post") and assessment(report)
+
+
 def related_dispatches(model, item):
     # Both the requirement and every linked task can request review of the same draft.
     subjects = [item] if "contexts" in item else [item, *requirements(model, item)]
@@ -495,12 +501,13 @@ def next_step(task, rd, *, legacy=False):
         for part in rd["split"]["parts"]:
             row = requests.get(part["id"])
             if not row:
-                waiting.append(part["id"] + " 待实现")
+                deps = part.get("after", [])
+                waiting.append(part["id"] + (" 核对已合入的前置分工 " + "、".join(deps) if deps else " 待实现"))
             elif row.get("stale") or row.get("held"):
                 waiting.append(row["id"] + " 已暂停，请按新轮次复核")
             elif row["state"] != "done":
                 waiting.append(row["id"] + (" 待收讫" if row["state"] == "delivering" else " 待实现，请查原单"))
-        return "、".join(waiting) or f'两端已收齐，请指定开发者 {rd["split"]["lead"]} 核对版本与接口后汇总'
+        return "、".join(waiting) or f'各项已收齐，请指定开发者 {rd["split"]["lead"]} 核对版本与接口后汇总'
     for bug in task.get("bugs", []):
         if bug["status"] == "fixing":
             return "查原修复批次与实际写入，不重复派发"
@@ -1164,6 +1171,8 @@ def prepare(flow, task, args):
         rd["priorFix"] = {"round": old["round"], "request": prior["id"]}
     if "acceptanceScope" in target:
         rd["acceptanceScope"] = mapping
+    if rd["integration"] == "required" and len(rd["scope"]) > 1:
+        rd["linkedOperations"] = True
     dispatcher()["check_planned_retests"](task, rd)
     rd.update(approvals={}, reviews=[], generation={"plan": 1, "design": 1}, recordedAt=now())
     if "intent" in rd:
@@ -1306,7 +1315,7 @@ def scope_key(task, rd):
     scope = {k: rd[k] for k in ("object", "target", "revision", "context", "adopted", "round", "scope", "baseline",
                                "acceptance", "acceptanceScope", "reason", "environment", "integration",
                                "dependencies", "files", "priorDefects", "priorFix", "tdd", "solution", "solutionReceipt",
-                               "intent", "solutionProof", "expectations") if k in rd}
+                               "intent", "solutionProof", "expectations", "linkedOperations") if k in rd}
     if "priorFix" in rd and rd["target"] == task["rounds"][rd["priorFix"]["round"] - 1]["target"]:
         # In a same-target takeover this is the changed input that the new approvals must cover.
         scope["dependencyProof"] = rd["dependencyProof"]
@@ -1941,7 +1950,10 @@ def verify_record(model, record, version, stage, *, task=None, live=False):
             "独立派发或原件收讫未核实")
     receipt = row["receipt"]
     main = row.get("receivedBy", row["main"])
-    recipients = {main} if row["owner"] == row["main"] else {main, row["owner"]}
+    if row.get("mainOnly"):
+        require(row["via"] == "direct" and not row.get("stale") and clean_review(stage, record["report"]),
+                "只有直派且无遗留问题的独立审核可由主会话一次核收")
+    recipients = {main} if row["owner"] == row["main"] or row.get("mainOnly") else {main, row["owner"]}
     require(isinstance(row.get("acks"), dict)
             and row.get("isolation") in ("fork_turns=none", "fork_context=false", "desktop-new-thread")
             and row.get("executor") == receipt["thread"] and row["dispatcher"] == receipt["parent"]

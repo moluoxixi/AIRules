@@ -2,7 +2,9 @@
 
 本指南只供维护者按需查阅，不会安装到使用 LW 的项目中。日常任务从[主会话](skills/lite-workflow/SKILL.md)进入。用户只问设计、影响或预览时保持只读。
 
-如果用户要给已安装的某个项目增加方法，使用 [compose-agents](../../capabilities/agent-orchestration/skills/compose-agents/SKILL.md)。在那个项目维护 `.airules/lite-workflow/skills/<名称>/SKILL.md`。不要改本仓库或项目中的受管文件。
+调整任务步骤、验收或可选偏好，先看[自定义工作流](skills/lite-workflow/references/workflows.md)，不要把个人约定写入内置流程。
+
+如果用户要给已安装的某个项目增加岗位方法，使用 [compose-agents](../../capabilities/agent-orchestration/skills/compose-agents/SKILL.md)。在那个项目维护 `.airules/lite-workflow/skills/<名称>/SKILL.md`。不要改本仓库或项目中的受管文件。
 
 ## 先找唯一的修改位置
 

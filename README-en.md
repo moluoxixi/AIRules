@@ -88,7 +88,7 @@ Use `$requirement-flow` to open a read-only business map in Codex. Follow a feat
 
 ### Install
 
-LW 0.28.0 is experimental.
+LW 0.29.0 is experimental.
 
 ```bash
 mkdir -p .agents

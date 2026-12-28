@@ -53,6 +53,10 @@ it('installs the complete detached workflow, preserves extensions and protects c
     fs.cpSync(packed, dir, { recursive: true })
     assert.deepEqual(fs.readFileSync(path.join(dir, 'install.mjs')), fs.readFileSync(path.join(dir, 'airules-install.mjs')))
 
+    const custom = path.join(project, '.airules/lite-workflow/workflows/支付.md')
+    const sourceText = '# 支付核验\n## 触发条件\n退款\n## 验收\n核对回读'
+    fs.mkdirSync(path.dirname(custom), { recursive: true })
+    fs.writeFileSync(custom, sourceText)
     const installed = run(project)
     assert.equal(installed.status, 0, installed.stderr)
     assert.ok(!fs.existsSync(path.join(project, '.claude')))
@@ -72,6 +76,8 @@ it('installs the complete detached workflow, preserves extensions and protects c
       '.agents/skills/requirement-flow/reader/assets/vendor/parse5.cjs',
       '.agents/skills/requirement-flow/reader/assets/vendor/marked.umd.js',
       '.agents/skills/lite-workflow/scripts/role.py',
+      '.agents/skills/lite-workflow/scripts/workflows.py',
+      '.agents/skills/requirement-flow/scripts/worktrees.py',
       '.agents/skills/requirement-task/agents/openai.yaml',
     ])
       assert.ok(fs.existsSync(path.join(project, file)), file)
@@ -99,6 +105,8 @@ it('installs the complete detached workflow, preserves extensions and protects c
     const receipt = JSON.parse(fs.readFileSync(path.join(project, '.airules/lite-workflow.json'), 'utf8'))
     assert.deepEqual(receipt.hosts, ['claude', 'codex'])
     assert.equal(receipt.assets.skills.length, 34)
+    assert.equal(fs.readFileSync(custom, 'utf8'), sourceText)
+    assert.equal(Object.hasOwn(receipt.files, '.airules/lite-workflow/workflows/支付.md'), false)
     assert.equal(receipt.assets.agents.length, 9)
     assert.equal(receipt.assets.runtime, true)
     assert.ok(fs.existsSync(path.join(project, '.airules/lite-workflow.runtime/compose.mjs')))
@@ -158,6 +166,7 @@ it('installs the complete detached workflow, preserves extensions and protects c
     assert.equal(run(project, 'install', '--extensions').status, 0)
     assert.equal(run(project).status, 0)
     assert.equal(run(project, 'verify', '--extensions').status, 0)
+    assert.equal(fs.readFileSync(custom, 'utf8'), sourceText)
     for (const extension of ['code-review', 'test-design'])
       assert.ok(fs.existsSync(path.join(project, '.agents/skills', extension, 'SKILL.md')))
     assert.equal(run(project, 'verify').status, 0)
@@ -188,6 +197,7 @@ it('installs the complete detached workflow, preserves extensions and protects c
     assert.equal(fs.existsSync(path.join(project, '.claude/skills/requirement-flow')), false)
     assert.equal(fs.existsSync(path.join(project, '.agents/lite-workflow/install-state.json')), false)
     assert.equal(fs.existsSync(path.join(project, '.airules/lite-workflow.json')), false)
+    assert.equal(fs.readFileSync(custom, 'utf8'), sourceText)
   }
   finally {
     fs.rmSync(root, { recursive: true, force: true })

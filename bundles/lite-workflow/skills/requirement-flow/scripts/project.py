@@ -567,14 +567,21 @@ def resume_gate(flow, info, history):
                 next_step = "请先核收已派原单，按最新技术方案准备新一轮"
                 life["solutions"]()["check_current"](obj, rd)
             next_step = "请逐端核对原单、原件与文件内容，再由指定开发者汇总"
-            for row in writers.values():
-                if row["state"] == "done":
-                    report = dispatch["part_report"](task, rd, row, flow)
-                    dispatch["code_files"](flow.project, report, rd, part=row["part"])
+            if "git" in rd["split"]:
+                merge = dispatch["next_merge"](flow, task, rd, writers.values())
+                if merge:
+                    gate["merge"] = merge
+            else:
+                for row in writers.values():
+                    if row["state"] == "done":
+                        report = dispatch["part_report"](task, rd, row, flow)
+                        dispatch["code_files"](flow.project, report, rd, part=row["part"])
             gate["development"] = history["development"]
         next_step = history["next"]
         require(history["status"] != "blocked", next_step)
         gate.update(status="verified", next=history["next"])
+        if "merge" in gate:
+            gate["next"] = "请指定开发者核对并合入 merge.commit，再检查待合入的交稿"
         if prior_fix and not rd.get("candidate"):
             gate["next"] = repair_next(prior_fix)
         if gate["deployment"] == "未通过" or gate["acceptance"] == "未通过":
