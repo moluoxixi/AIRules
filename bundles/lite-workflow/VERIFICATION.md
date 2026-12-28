@@ -1,4 +1,4 @@
-# Lite Workflow 0.26.0 试用版验证范围
+# Lite Workflow 0.27.0 试用版验证范围
 
 ## 本版检查
 

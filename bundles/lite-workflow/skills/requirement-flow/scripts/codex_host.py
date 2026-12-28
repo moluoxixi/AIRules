@@ -42,7 +42,9 @@ START = rf"(?:{SOLUTION} )?{APPROVAL}"
 START_SUFFIX = " 含范围内修复与复验"
 CONNECT_SUFFIX = " 并仅在该根 .codex/config.toml 补 agents.max_depth = 2"
 ROUND_ACTIONS = {"采用用例", "按方案开工", "归档任务", "延期任务", "恢复延期任务", "按现有规则局部改字并自检"}
+INTENT = rf"(?:开发至交付|仅做方案) {LABEL} {SCOPE} {ASSIGNMENT}"
 HINTS = {
+    "需求并授权": INTENT, "继续原授权": INTENT,
     "登记任务": ASSIGNMENT, "补充关联": ASSIGNMENT, "新建需求": rf"待审草案 {LABEL}",
     "保存项目全景新版结构": r"当前项目修订[0-9]+",
     "采用用例": CASES, "按方案开工": START + START_SUFFIX,
@@ -346,10 +348,10 @@ def _decision(line, reason, *, recorded=False):
         if "、" in pattern and hint.endswith("、"):
             hint = hint[:-1]
     require(len(hint) <= 290 and re.fullmatch(pattern, hint), reason)
-    return (action, obj, number), stamp
+    return ("需求并授权" if action == "继续原授权" else action, obj, number), stamp
 
 
-def require_decision(project, sentence, *, previous=None, archived=False, retired=()):
+def require_decision(project, sentence, *, previous=None, archived=False, retired=(), question=None):
     """Accept only complete, generated approval lines. Never search substrings."""
     target, fingerprint = _decision(sentence, "请先预览操作，取得含具体范围与版本指纹的确认句。")
     reason = "未找到当前范围的明确同意，或后来有变更。请核实后在主会话单独回复完整确认句。"
@@ -421,10 +423,15 @@ def require_decision(project, sentence, *, previous=None, archived=False, retire
                 continue
             had_user = True
             text = _user_text(item)
+            # Only whole, unambiguous status queries are inert. A second line may revoke permission.
+            if re.fullmatch(r"(?:现在|目前)?(?:进度(?:怎么样|如何|到哪了)|到哪一步了|做到哪一步了)[？?]?", text):
+                continue
             if text.startswith("<send_user_message_question_reply>"):
                 require(turn not in questions and item["content"][0].get("text_elements") == [], MANUAL)
                 pending[turn] = _reply(text)
                 text = pending[turn][2]
+                if target[0] == "需求并授权" and sentence in text.splitlines():
+                    require(text == sentence and question == pending[turn][1], MANUAL)
             ref = _ref(thread, turn, item, text)
             if sentence in checked_lines(text, ref) and (previous is None or previous == ref):
                 found = ref
@@ -436,7 +443,8 @@ def require_decision(project, sentence, *, previous=None, archived=False, retire
         identity = _main(call, project)
         if archived:
             # Historical attribution only. Never use this branch to locate a new grant.
-            require(sentence.startswith(("确认归档整项需求 ", "确认采用用例 ", "确认按方案开工 ", "确认采用技术方案 "))
+            require(sentence.startswith(("确认归档整项需求 ", "确认采用用例 ", "确认按方案开工 ", "确认采用技术方案 ",
+                                         "确认需求并授权 ", "确认继续原授权 "))
                     and isinstance(previous, dict) and set(previous) == {"thread", "turn", "item", "sha256"},
                     "只能按原回执回查已正式收录的历史决定")
             identity = _root(call, project, previous["thread"])["id"]

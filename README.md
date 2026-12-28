@@ -82,13 +82,13 @@ node .agents/lite-workflow/install.mjs verify
 
 ## `lite-workflow`
 
-用 `$requirement-flow` 请 Codex 生成只读业务地图。点开功能查产品原文、实现和各端验证结果。用 `$requirement-task` 找回任务采用的版本和下一步。需要讨论、设计或实现时，调用 [`$lite-workflow`](bundles/lite-workflow/skills/lite-workflow/SKILL.md)。项目负责人按需协调九个专业岗位。你决定需求归属、验收用例、开发方案与开工范围、归档对象。技术方案可独立评审、选定和归档，以后再开发。
+用 `$requirement-flow` 请 Codex 生成只读业务地图。点开功能查产品原文、实现和各端验证结果。用 `$requirement-task` 找回任务采用的版本和下一步。需要讨论、设计或实现时，调用 [`$lite-workflow`](bundles/lite-workflow/skills/lite-workflow/SKILL.md)。项目负责人按需协调九个专业岗位。新需求只复述一次，等你确认业务结果、关键反例、归属和执行范围。方案、用例与代码独立审核，交付后停止。可指定额外人审，旧任务沿用原决定。
 
 [查看 LW 协作架构图](bundles/lite-workflow/README.md#协作架构)，了解九个岗位如何交接，以及方案评审和开工授权分别发生在哪一步。
 
 ### 安装
 
-LW 0.26.0 为试用版。
+LW 0.27.0 为试用版。
 
 ```bash
 mkdir -p .agents

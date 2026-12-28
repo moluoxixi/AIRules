@@ -66,7 +66,15 @@ def author_for(item, number):
 def binding(flow, item, stage, number, *, settling=False):
     require(life["owner"](flow.model, item) is item, "技术方案请使用所属需求标识，或独立任务标识")
     require(not item.get("deferred"), "任务已延期，请先核对范围")
-    flow.rules(item, collecting_failure=settling)
+    draft = flow.rules(item, collecting_failure=settling)
+    if not settling:
+        report = life["latest"](draft["reviews"], "requirements")["report"]
+        if "goal" in report:
+            for task, rid in life["intents"]()["reviewed_tasks"](flow.model, item, draft, report):
+                require(task["intent"] == rid, "需求授权已变化，请独立复核目标后再设计")
+                life["intents"]()["verify"](flow, task)
+        elif "intent" in item:
+            raise ValueError("请独立复核本人授权和目标达成情况")
     target = life["target_version"](item)
     count = len(item.get("solutions", []))
     if stage == "architecture":
@@ -183,8 +191,13 @@ def decide(flow, item, args, archive=False):
 
 def pinned(item, rd):
     sol = revision(item, rd["solution"])
-    require(sol["target"] == rd["target"] and sol.get("approval")
-            and sol["approval"] == rd.get("solutionReceipt"), "技术方案采用依据或目标已变化")
+    if life["human_review"](rd, "solution"):
+        valid = sol.get("approval") and sol["approval"] == rd.get("solutionReceipt") and "solutionProof" not in rd
+    else:
+        review = life["latest"](sol["reviews"], "architecture-review")
+        valid = (review and life["assessment"](review["report"]) and not blockers(item, sol)
+                 and "solutionReceipt" not in rd and rd.get("solutionProof") == decision_data(sol, False)[1])
+    require(sol["target"] == rd["target"] and valid, "技术方案采用依据或目标已变化")
     report = sol["reviews"][0]["report"]
     require(set(rd["baseline"]) == set(report["baseline"]), "适用基线已变化，请重新评估技术方案")
     return sol
@@ -197,10 +210,15 @@ def attach(flow, item, rd):
         return
     require(relevant and "solution" in rd and rows[-1]["revision"] == rd["solution"],
             "本轮须明确引用当前目标的最新技术方案版次")
-    rd["solutionReceipt"] = rows[-1].get("approval")
-    sol = pinned(item, rd)
-    reviewed(flow, item, sol)
-    decision(flow, item, sol, historical=True)
+    if life["human_review"](rd, "solution"):
+        rd["solutionReceipt"] = rows[-1].get("approval")
+        sol = pinned(item, rd)
+        reviewed(flow, item, sol)
+        decision(flow, item, sol, historical=True)
+    else:
+        reviewed(flow, item, rows[-1])
+        rd["solutionProof"] = decision_data(rows[-1], False)[1]
+        pinned(item, rd)
 
 
 def started(task, rd):
@@ -224,7 +242,8 @@ def verify_plan(flow, task, rd, *, starting=False):
         return None
     sol = pinned(item, rd)
     report = reviewed(flow, item, sol)
-    decision(flow, item, sol, historical=True)
+    if "solutionReceipt" in rd:
+        decision(flow, item, sol, historical=True)
     return report
 
 
@@ -244,7 +263,7 @@ def pending(item, number=None):
                "executor": row.get("executor"), "next": "先核对原请求、执行者、原件和收讫，不能重复派单"}
 
 
-def describe(item, sol):
+def describe(item, sol, *, model=None, task=None):
     """Historical status for the offline handbook, read-only map and resumption."""
     author = sol["reviews"][0]
     report = author["report"]
@@ -252,9 +271,13 @@ def describe(item, sol):
     if issues and not report.get("blockers"):
         report = dict(report, blockers=issues)
     review = life["latest"](sol["reviews"], "architecture-review")
+    targets = [task or item] if task or "contexts" in item or not model else life["requirements"](model, item)
+    automated = any(t.get("intent") and "solution" not in life["get"](
+        model["receipts"], t["intent"])["result"]["terms"].get("review", []) for t in targets) if model else False
     status = ("已归档" if sol.get("archive") else "已采用" if sol.get("approval")
               else "需修订" if report.get("blockers") else "待独立评审" if not review
-              else "待本人选择" if life["assessment"](review["report"]) else "需修订")
+              else "需修订" if not life["assessment"](review["report"])
+              else "已独立通过" if automated else "待本人选择")
     return {"revision": sol["revision"], "status": status,
             "current": sol is item["solutions"][-1] and sol["target"] == life["target_version"](item),
             "review": review["report"] if review else None, **report}

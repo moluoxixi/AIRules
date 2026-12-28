@@ -88,6 +88,13 @@ def reviews(rows, *, plan=None, blockers=()):
         body = [f'<p>{escape(row["role"])} · {escape(row["receipt"]["thread"])} · {escape(row["recordedAt"])}</p>',
                 f'<p>请求 {escape(row["request"])} · 版本 <code>{escape(row["version"])}</code></p>']
         if row["stage"] in workflow()["PRODUCT"]:
+            if "goal" in report:
+                goal = report["goal"]
+                label = "通过" if workflow()["assessment"](goal) else "未通过"
+                body.append(f'<p><strong>目标达成 · {label}</strong> {escape(goal["basis"])}</p>')
+                body.extend('<p>待解决 · ' + escape(issue) + '</p>' for issue in goal["issues"])
+                body.append(details("正反例依据", ["<p>" + escape(k + " · " + v) + "</p>"
+                                                   for k, v in goal["coverage"].items()]))
             for key, name in (("state", "状态机"), ("logic", "前后端逻辑闭环")):
                 verdict = report[key]
                 label = "通过" if workflow()["assessment"](verdict, key) else "未通过"
@@ -123,8 +130,8 @@ def reviews(rows, *, plan=None, blockers=()):
     return "".join(parts)
 
 
-def solution_card(item, key, sol):
-    value = workflow()["solutions"]()["describe"](item, sol)
+def solution_card(model, item, key, sol):
+    value = workflow()["solutions"]()["describe"](item, sol, model=model)
     n = sol["revision"]
     label = value["status"] + ("" if value["current"] else " · 历史版本")
     parts = [f'<section class="entry" id="{escape(key)}@solution-{n}"><h4>技术方案 {n} · {label}</h4>',
@@ -178,8 +185,16 @@ def lifecycle(item, key, model, offline_notice, legacy, task_summary, *, progres
             parts.append(related("沿用原任务", [jump("task-" + ref["task"], ref["task"])]))
         if not item["versions"]:
             parts.append('<p class="muted">尚无正式版本。</p>')
+    if "intent" in item:
+        decision = workflow()["get"](model["receipts"], item["intent"])["result"]
+        terms = decision["terms"]
+        parts.append('<p>本人授权 · ' + escape(workflow()["intents"]()["STOPS"][terms["stop"]] +
+                     " · " + terms["environment"] + " · " + "、".join(terms["scope"])) + '</p>')
+        parts.append('<p>目标 · ' + escape(terms["goal"]) + '</p>')
+        for k, label in (("constraints", "限制"), ("acceptance", "验收"), ("counterexamples", "反例")):
+            parts.extend('<p>' + label + ' · ' + escape(value) + '</p>' for value in terms[k])
     for solution in reversed(item.get("solutions", [])):
-        parts.append(solution_card(item, key, solution))
+        parts.append(solution_card(model, item, key, solution))
     for draft in reversed(item.get("drafts", [])):
         number = draft["revision"]
         entry = key + "@draft-" + str(number)
@@ -206,6 +221,9 @@ def lifecycle(item, key, model, offline_notice, legacy, task_summary, *, progres
                  '<p>基线 · ' + escape("、".join(rd["baseline"])) + '</p>',
                  related("依赖", [jump("task-" + dep, dep) for dep in rd["dependencies"]]),
                  reviews(rd["reviews"], plan=plan, blockers=workflow()["plan_blockers"](item, rd))]
+        if rd.get("checks"):
+            passed = [name for k, name in (("cases", "用例"), ("start", "开工依据")) if k in rd["checks"]]
+            lines.append('<p>工程核验 · ' + "、".join(passed) + '</p>')
         if "solution" in rd:
             scope = "task-" if rd["object"] == item["id"] else "requirement-"
             lines.append(jump(scope + rd["object"] + "@solution-" + str(rd["solution"]),

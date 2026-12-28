@@ -21,7 +21,7 @@ SCHEMA = "project-panorama/2"
 # Older project-panorama/2 data can contain limit, budget and retired receipts.
 # Preserve them verbatim for history. They can neither block nor authorize work.
 TASK_FIELDS = ("requirement", "drafts", "rounds", "dispatches", "bugs", "batches", "limit",
-               "deferred", "references", "budget", "minor", "solutions")
+               "deferred", "references", "budget", "minor", "solutions", "intent")
 REQ_FIELDS = ("drafts", "references", "dispatches", "origin", "solutions")
 SOLUTION = ("architecture", "architecture-review")
 ROLES = {"requirements": "lw-pm-review", "archive-prd": "lw-pm-review", "archive-ui": "lw-pm-review",
@@ -34,10 +34,16 @@ FEATURE_FIELDS = ("title", "source", "sourceBinding", "detail", "environment", "
 REQUIRED = {"state": ("success", "refusal", "failure", "cancel", "duplicate", "concurrency"),
             "logic": ("trigger", "authority", "write", "readback", "feedback", "recovery")}
 LABELS = {"open": "登记任务", "register": "新建需求", "link": "补充关联", "cases": "采用用例",
+          "intent": "需求并授权", "renew": "继续原授权",
           "upgrade": "保存项目全景新版结构", "solution": "采用技术方案", "archive-solution": "归档技术方案",
           "start": "按方案开工", "prd": "归档需求说明", "ui": "归档原型", "task": "归档任务",
           "requirement": "归档整项需求", "defer": "延期任务",
           "reopen": "恢复延期任务", "fact": "补录现有事实", "minor": "按现有规则局部改字并自检"}
+
+
+@lru_cache(maxsize=1)
+def intents():
+    return run_path(str(HERE / "intent.py"))
 
 
 @lru_cache(maxsize=1)
@@ -151,6 +157,8 @@ def assessment(outcome, key=None):
 def dual(report):
     require(isinstance(report, dict), "缺少两项独立结论")
     verdicts = {k: assessment(report.get(k), k) for k in REQUIRED}
+    if "goal" in report:
+        verdicts["goal"] = assessment(report["goal"])
     return all(verdicts.values())
 
 
@@ -275,6 +283,8 @@ def summary(model, task, *, legacy=False, previous_release=False):
               "used": len(task.get("batches", [])), "scope": rd["scope"] if rd else [],
               "state": "pending", "logic": "pending", "status": "pending", "next": "补充目标和验收条件",
               "development": "未开始", "testing": "未执行", "deployment": "未记录", "acceptance": "未记录"}
+    if "intent" in task:
+        result["stop"] = get(model["receipts"], task["intent"])["result"]["terms"]["stop"]
     if review:
         for k in REQUIRED:
             result[k] = "pass" if assessment(review["report"][k], k) else "fail"
@@ -298,6 +308,8 @@ def summary(model, task, *, legacy=False, previous_release=False):
         if passed:
             result.update(status="archived" if rd.get("archive") else "delivered", development="已交付",
                           next="本轮已归档" if rd.get("archive") else "可继续迭代或请人工选择归档范围")
+            if "intent" in rd and not rd.get("archive"):
+                result["next"] = "交付结果、证据和未测项，到此停止。归档或上线须另有授权"
         elif rd.get("delivery"):
             result.update(status="blocked", next="旧交付保留供追溯，请核实原用例、实测和回读后复验")
         elif not previous_checks and not rd.get("candidate") and not rd.get("split") and stale_development(task, rd):
@@ -308,20 +320,26 @@ def summary(model, task, *, legacy=False, previous_release=False):
             if blocked and not (legacy or previous_release) and hint == "核对缺陷范围与修复授权":
                 hint = repeated_failure(rd, {b["id"] for b in task.get("bugs", []) if b["status"] == "open"}) or hint
             result.update(status="blocked" if blocked else "active", next=hint)
-    if task.get("minor") and not rd and not task.get("requirement"):
+    if (task.get("minor") and not rd and not task.get("requirement")
+            and ("intent" not in task or task["minor"]["receipt"] == task["intent"])):
         result.update(status="archived" if task["minor"].get("archive") else "delivered",
                       development="已交付", testing="局部自检", next="核对局部自检及归档范围")
+        if "intent" in task and not task["minor"].get("archive"):
+            result["next"] = "交付勘误和自检结果，未另行授权不归档"
     release = prior_release(who, task, rd) if not legacy else None
     if release and rd["target"] != target_version(who):
         result.update(target=rd["revision"], next=f'已收录在正式第{release["revision"]}版，本轮仅作历史参考')
+    elif draft and "intent" in task and (not review or task["intent"] not in
+                                        review["report"].get("goal", {}).get("intents", [])):
+        result.update(status="blocked", next="请独立核对本人决定、目标达成、状态机及前后端逻辑")
     elif draft and not (review and dual(review["report"])):
         result.update(status="blocked", next="暂停执行；补齐当前目标的两项独立审核并解决问题")
     elif draft and not previous_checks and prototype_pending(model, who):
         result.update(status="blocked", next="请核收原型并纳入草案，按实际交稿重新独立审核")
-    elif draft and (not rd or rd["target"] != target_version(who)):
+    elif draft and (not rd or rd["target"] != target_version(who) or rd.get("intent") != task.get("intent")):
         result.update(status="pending", next="按当前目标准备方案、用例和本轮范围")
         if who.get("solutions"):
-            design = solutions()["describe"](who, who["solutions"][-1])
+            design = solutions()["describe"](who, who["solutions"][-1], model=model, task=task)
             result["next"] = ("技术方案" + design["status"] + "，尚未开工" if design["current"]
                               else "目标已变化，先重新评估原技术方案")
     if not legacy and not release and rule_conflict(model, who, legacy=review_mode):
@@ -423,10 +441,14 @@ def next_step(task, rd, *, legacy=False):
         if review["version"] != digest([scope, author]):
             return "请全新测试工程师只读审用例"
     if not assessment(review["report"]):
-        return "用例未通过，请修订、重审后再交人工"
-    missing = [LABELS[k] for k in ("cases", "start") if k not in rd["approvals"]]
+        return "用例未通过，请修订并独立重审" if "intent" in rd else "用例未通过，请修订、重审后再交人工"
+    if rd.get("stop") == "plan":
+        return "仅授权方案和用例，交付后停止"
+    missing = [LABELS[k] for k in ("cases", "start") if human_review(rd, k) and k not in rd["approvals"]]
     if missing:
         return "等待本人确认 " + "、".join(missing)
+    if not all(checked(rd, k) for k in ("cases", "start")):
+        return "核对本轮授权、独立审核和前置交付"
     if rd.get("split") and not rd.get("candidate"):
         requests = dispatcher()["split_requests"](task, rd)
         waiting = []
@@ -627,6 +649,8 @@ def validate(model):
                     identifier(change["task"])
             for review in objects(target, "reviews"):
                 check_review(review)
+                if "goal" in review["report"] and review["stage"] == "requirements":
+                    list(intents()["reviewed_tasks"](model, item, target, review["report"]))
         if "solutions" in item:
             solutions()["validate"](model, item, check_review)
         for ref in objects(item, "references"):
@@ -635,6 +659,13 @@ def validate(model):
     for task in [*model["requirements"], *model["tasks"]]:
         if task.get("requirement") is not None:
             get(model["requirements"], task["requirement"])
+        grants = [r for r in model["receipts"] if r["object"] == task["id"] and r["action"] == "intent"]
+        previous = None
+        for grant in grants:
+            data = intents()["recorded"](model, task, grant["id"])
+            require(data["previous"] == previous, "需求变更与上一份本人决定不符")
+            previous = grant["id"]
+        require(task.get("intent") == previous and ("intent" in task) == bool(grants), "任务缺少当前需求授权")
         if "limit" in task:
             natural(task["limit"], "历史修复设置")
         for name in ("bugs", "batches", "budget"):
@@ -669,7 +700,22 @@ def validate(model):
         for i, rd in enumerate(objects(task, "rounds"), 1):
             require(rd.get("round") == i, "交付轮次不连续")
             require(isinstance(rd.get("tdd", False), bool), "tdd 必须为布尔值")
-            if "solution" in rd or "solutionReceipt" in rd:
+            require(("intent" in task) == ("intent" in rd), "历史任务不得转换授权")
+            require(isinstance(rd.get("approvals"), dict), "缺少独立的人工作用范围")
+            if "intent" in rd:
+                grant = intents()["recorded"](model, task, rd["intent"])
+                drafts = subject(model, rd["object"]).get("drafts", [])
+                require((grant["requirement"] or task["id"]) == rd["object"]
+                        and 1 <= natural(rd["revision"], "目标版本") <= len(drafts), "本轮授权归属或目标版本不符")
+                target = drafts[rd["revision"] - 1]
+                intents()["check_round"](grant, target, rd)
+                fields(rd.get("checks"), (), ("start", "cases"))
+                require(all(human_review(rd, k) for k in rd["approvals"])
+                        and all(not human_review(rd, k) and v == engineering_check(task, rd, k)
+                                for k, v in rd["checks"].items()), "工程审核与当前版本或本人要求不符")
+            else:
+                require(not {"checks", "review", "stop", "solutionProof"}.intersection(rd), "历史轮次缺少本人决定")
+            if "solution" in rd or "solutionReceipt" in rd or "solutionProof" in rd:
                 solutions()["pinned"](subject(model, rd["object"]), rd)
             if "split" in rd:
                 require(dispatcher()["split_plan"](rd, rd["split"]) == rd["split"], "分工与本轮授权不符")
@@ -689,11 +735,10 @@ def validate(model):
                 get(model["tasks"], dependency)
             for review in objects(rd, "reviews"):
                 check_review(review)
-            require(isinstance(rd.get("approvals"), dict), "缺少独立的人工作用范围")
             if "plan" in rd:
                 require(isinstance(rd["plan"], dict), "实施方案记录无效")
                 string_list(rd["plan"].get("blockers", []))
-                require("start" not in rd["approvals"] or not plan_blockers(task, rd),
+                require(not checked(rd, "start") or not plan_blockers(task, rd),
                         "实施方案仍有阻塞项，开工决定无效")
             require(all(rid in ids for rid in rd["approvals"].values()), "人工决定引用无效")
             if "archive" in rd:
@@ -883,6 +928,13 @@ def protect_round(task, project=None, *, preserve_open=False, correction=None, r
     return prior
 
 
+def protect_correction(flow, item, task):
+    """Keep outstanding defects attached while the user or product owner corrects a disputed rule."""
+    unresolved = any(b["status"] == "open" for b in task.get("bugs", []))
+    protect_round(task, flow.project, preserve_open=unresolved and bool(conflicted_candidate(flow.model, item, task)),
+                  correction=flow)
+
+
 def draft(flow, item, args):
     project, model = flow.project, flow.model
     drafts = item.setdefault("drafts", [])
@@ -939,9 +991,7 @@ def draft(flow, item, args):
                     ("detail", "source", "sourceBinding", "scope", "acceptance", "acceptanceScope", "prd",
                      "ui", "features", "changes")), "业务规则有矛盾，请先补正原稿，不能仅换修订号")
     for task in ([item] if "contexts" in item else [item, *requirements(model, item)]):
-        unresolved = any(b["status"] == "open" for b in task.get("bugs", []))
-        protect_round(task, project, preserve_open=unresolved and bool(conflicted_candidate(model, item, task)),
-                      correction=flow)
+        protect_correction(flow, item, task)
     candidate["recordedAt"] = now()
     drafts.append(candidate)
     return candidate
@@ -971,6 +1021,11 @@ def prepare(flow, task, args):
     rd = {**data, "revision": target["revision"], "object": item["id"], "target": target_version(item),
           "adopted": adopted(model, task),
           "context": len(task["contexts"]), "round": args.round, "acceptance": checks, "dependencies": deps}
+    if "intent" in task:
+        terms = intents()["verify"](flow, task)
+        rd.update(intent=task["intent"], stop=terms["stop"], review=terms.get("review", []))
+        intents()["check_round"](get(model["receipts"], task["intent"])["result"], target, rd)
+        intents()["check_goal"](latest(target["reviews"], "requirements")["report"], target, rd["intent"])
     # Omission and explicit opt-out identify the same ordinary round, including on replay.
     if not rd.get("tdd"):
         rd.pop("tdd", None)
@@ -982,6 +1037,7 @@ def prepare(flow, task, args):
         return old
     require(args.round == len(rounds) + 1, "交付轮次冲突，请回读后开新轮")
     require(not task.get("deferred"), "任务已延期，须先重新核对接续范围")
+    require("solution" in rd or "solution" not in rd.get("review", []), "本人指定技术方案人审，请先提交方案并核对采用决定")
     if item.get("solutions") or "solution" in rd:
         solutions()["attach"](flow, item, rd)
     # A sibling can discover a rule conflict while this task receives a code defect.
@@ -1003,6 +1059,8 @@ def prepare(flow, task, args):
         rd["acceptanceScope"] = mapping
     dispatcher()["check_planned_retests"](task, rd)
     rd.update(approvals={}, reviews=[], generation={"plan": 1, "design": 1}, recordedAt=now())
+    if "intent" in rd:
+        rd["checks"] = {}
     rounds.append(rd)
     return rd
 
@@ -1140,7 +1198,8 @@ def adopted(model, task, *, released_requirement=None, released_round=None, lega
 def scope_key(task, rd):
     scope = {k: rd[k] for k in ("object", "target", "revision", "context", "adopted", "round", "scope", "baseline",
                                "acceptance", "acceptanceScope", "reason", "environment", "integration",
-                               "dependencies", "files", "priorDefects", "priorFix", "tdd", "solution", "solutionReceipt") if k in rd}
+                               "dependencies", "files", "priorDefects", "priorFix", "tdd", "solution", "solutionReceipt",
+                               "intent", "solutionProof") if k in rd}
     if "priorFix" in rd and rd["target"] == task["rounds"][rd["priorFix"]["round"] - 1]["target"]:
         # In a same-target takeover this is the changed input that the new approvals must cover.
         scope["dependencyProof"] = rd["dependencyProof"]
@@ -1168,6 +1227,20 @@ def approval_binding(task, rd, which, proof, previous=None):
         if previous["result"] == {"sha256": digest(legacy)}:
             return legacy
     return binding
+
+
+def human_review(rd, which):
+    return "intent" not in rd or which in rd["review"]
+
+
+def checked(rd, which):
+    return (rd["approvals"] if human_review(rd, which) else rd["checks"]).get(which)
+
+
+def engineering_check(task, rd, which):
+    proof = rd["cases" if which == "cases" else "plan"]
+    stages = ("design", "cases") if which == "cases" else ("plan",)
+    return digest([approval_binding(task, rd, which, proof), *[latest(rd["reviews"], k) for k in stages]])
 
 
 def sentence(action, obj, title, version, number, binding, hint):
@@ -1198,8 +1271,9 @@ class Workflow:
         self.replayed = set()
         self.receiving = None
 
-    def decision(self, action, item, version, number, binding, hint, result, previous=None, *, archived=False):
-        require(not archived or (previous and action in ("requirement", "cases", "start", "solution")),
+    def decision(self, action, item, version, number, binding, hint, result, previous=None, *, archived=False,
+                 question=None):
+        require(not archived or (previous and action in ("requirement", "cases", "start", "solution", "intent", "renew")),
                 "回读历史决定须指定已收录成果的原回执")
         text, key = sentence(action, item["id"], item["title"], version, number, binding, hint)
         if not previous:
@@ -1214,8 +1288,10 @@ class Workflow:
             require(old["result"] == result, "相同对象和授权的成果摘要冲突，请查原回执")
         if self.preview and not previous:
             return {"id": rid, "result": result}
-        renew = not previous and action in ("cases", "start", "link", "defer")
+        renew = not previous and action in ("cases", "start", "link", "defer", "renew")
         lookup = {"archived": True} if archived else {}
+        if question:
+            lookup["question"] = question
         previous_ref = old["decision"] if old and not renew else None
         if previous_ref and not archived:
             history = tuple(retired_settings(receipts))
@@ -1368,7 +1444,10 @@ class Workflow:
         rd = delivered(task)
         require(rd and rd["round"] == number, "请核对当前交付轮次")
         item = owner(self.model, task)
-        self.rules(item, collecting_failure=collecting_failure)
+        target = self.rules(item, collecting_failure=collecting_failure)
+        if "intent" in rd and not collecting_failure:
+            require(rd["intent"] == task["intent"], "需求授权已变化，请按新范围准备本轮")
+            intents()["check_goal"](latest(target["reviews"], "requirements")["report"], target, rd["intent"])
         require(rd["object"] == item["id"] and rd["target"] == target_version(item)
                 and rd["adopted"] == adopted(self.model, task)
                 and rd["context"] == len(task["contexts"]), "目标或采用版已变化，请重新核对范围、用例和方案")
@@ -1494,11 +1573,15 @@ class Workflow:
                 self.finish(other, old["round"])
 
     def approve(self, task, rd, which, *, recheck=False, archived=False):
+        if "intent" in rd:
+            intents()["verify"](self, task, rd, archived=archived)
+            require(rd["stop"] == "delivery", "仅授权方案和用例，未授权开发")
         if which == "start" and not recheck:
             self.planning(task, rd, "cases")
         proof = self.planning(task, rd, which)
-        slot = rd["approvals"].get(which)
-        require(not recheck or slot, "尚缺人工决定：" + LABELS[which])
+        slot = checked(rd, which)
+        if human_review(rd, which):
+            require(not recheck or slot, "尚缺人工决定：" + LABELS[which])
         if (which == "start" and not recheck and not slot
                 and not rd.get("priorDefects") and not rd.get("priorFix")):
             self.check_release_before_start(task, rd)
@@ -1513,6 +1596,13 @@ class Workflow:
             hint += " 含范围内修复与复验"
         elif rd.get("tdd"):
             hint = self.host["TDD_HINT"].format(len(proof["tdd"])) + hint
+        if not human_review(rd, which):
+            proof_key = engineering_check(task, rd, which)
+            if recheck:
+                require(slot == proof_key, "请核对本轮独立审核和前置交付")
+            else:
+                rd["checks"][which] = proof_key
+            return None
         saved = get(self.model["receipts"], slot) if recheck else None
         binding = approval_binding(task, rd, which, proof, saved)
         receipt = self.decision(which, task, version, rd["round"], binding, hint, {"sha256": digest(binding)},
@@ -1598,6 +1688,8 @@ class Workflow:
                 "历史采用版已变化，请复核：" + task["id"])
         rules = latest(target["reviews"], "requirements")
         require(dual(self.verify(rules, rd["target"], "requirements", item)), "历史需求审核已失效")
+        if "intent" in rd:
+            intents()["check_goal"](rules["report"], target, rd["intent"])
         self.verify_release_decision(item, target, version)
         for key in ("cases", "start"):
             self.approve(task, rd, key, recheck=True, archived=True)
@@ -1869,8 +1961,7 @@ def archive(flow, subject_item, args):
         if not rd:
             local = item.get("minor")
             require(local and number == 1 and not args.when_passed, "无本轮交付与验收依据")
-            data = {k: local[k] for k in ("source", "line", "before", "after", "evidence")}
-            require(local["version"] == correction_version(flow, item, data), "文字修正原件或依据已变化")
+            verify_correction(flow, item)
             proof = {k: v for k, v in local.items() if k != "archive"}
             receipt = flow.decision(kind, item, local["version"], number, proof, "局部改字", proof)
             local["archive"] = receipt["id"]
@@ -1881,6 +1972,8 @@ def archive(flow, subject_item, args):
         else:
             flow.finish(item, number)
         data = {"scope": approval_scope(item, rd), "approvals": rd["approvals"], "whenPassed": args.when_passed}
+        if "checks" in rd:
+            data["checks"] = rd["checks"]
         evidence_ref = rd.get("delivery", {})
         if not args.when_passed:
             data["delivery"] = evidence_ref
@@ -1933,6 +2026,12 @@ def correction_version(flow, task, data):
     fields(data, ["source", "line", "before", "after", "evidence"], [])
     text_fields(data, "source", "before", "after")
     old, new = data["before"], data["after"]
+    if "intent" in task:
+        terms = intents()["verify"](flow, task)
+        expected = f'第{data["line"]}行「{old}」改为「{new}」'
+        require(item is task and terms["stop"] == "delivery" and not terms.get("review")
+                and terms["scope"] == [data["source"]] and terms["acceptance"] == [expected]
+                and not terms["counterexamples"], "仅可自检本人明确授权的独立单处勘误，其他改动请走正式审核")
     # Free-form one-character substitutions can change permissions and state.
     require((old, new) in {("以提交", "已提交"), ("以保存", "已保存"), ("帐户", "账户"),
                            ("帐单", "账单"), ("帐号", "账号")},
@@ -1953,12 +2052,20 @@ def correction_version(flow, task, data):
     return digest([data, bound, target_version(item) if item is not task else None])
 
 
+def verify_correction(flow, task):
+    local = task["minor"]
+    data = {k: local[k] for k in ("source", "line", "before", "after", "evidence")}
+    require(("intent" not in task or local["receipt"] == task["intent"])
+            and local["version"] == correction_version(flow, task, data), "文字修正原件或依据已变化")
+
+
 def minor(flow, task, data):
     """Record a single, explicitly approved copy correction after its self-check."""
     version = correction_version(flow, task, data)
     old, new = data["before"], data["after"]
-    receipt = flow.decision("minor", task, version, 1, data, display(old) + "改为" + display(new),
-                            {"sha256": version})
+    receipt = (get(flow.model["receipts"], task["intent"]) if "intent" in task
+               else flow.decision("minor", task, version, 1, data, display(old) + "改为" + display(new),
+                                  {"sha256": version}))
     require(not task.get("minor") or task["minor"]["version"] == version, "已有不同的局部修正，须重新确认范围")
     if not task.get("minor"):
         task["minor"] = {**data, "version": version, "receipt": receipt["id"], "recordedAt": now()}
@@ -1976,6 +2083,10 @@ def mutate(flow, args):
         info.update(solutions()["decide"](flow, task, args, archive=command == "archive"))
     elif command == "draft":
         require(not task.get("deferred"), "任务已延期")
+        if "intent" in task:
+            terms = intents()["verify"](flow, task)
+            intents()["check_target"](terms, args.data)
+            require(task is not item or set(terms["scope"]) == set(args.data["scope"]), "目标超出授权范围")
         target = draft(flow, item, args)
         info.update(organization=item["id"], revision=target["revision"], version=target_version(item))
     elif command == "prepare":
@@ -1993,6 +2104,7 @@ def mutate(flow, args):
                           correction=flow if "priorFix" in rd else None, replacement=rd)
             rd["generation"][key] += 1
             rd["approvals"].pop("cases" if key == "design" else "start", None)
+            rd.get("checks", {}).pop("cases" if key == "design" else "start", None)
             del rd[args.kind]
         info.update(generation=args.generation + 1)
     elif command == "approve":
@@ -2005,7 +2117,15 @@ def mutate(flow, args):
             if "dependencyProof" not in rd:
                 rd["dependencyProof"] = dispatcher()["dependency_proof"](flow.model, rd)
         keys = ("cases", "start") if args.kind == "both" else (args.kind,)
-        info["receipts"] = [flow.approve(task, rd, k) for k in keys]
+        info["receipts"] = []
+        for k in keys:
+            # A technical edit must not ask again for the other, unchanged human checkpoint.
+            reuse = "intent" in rd and args.kind == "both" and k in rd["approvals"]
+            receipt = flow.approve(task, rd, k, recheck=reuse)
+            if receipt:
+                info["receipts"].append(receipt)
+        if "checks" in rd:
+            info["checks"] = rd["checks"]
         if rd.get("tdd") and "cases" in keys:
             info["tdd"] = rd["cases"]["tdd"]
     elif command == "dispatch":

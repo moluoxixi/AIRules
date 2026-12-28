@@ -547,6 +547,10 @@ class Facts:
                                    coverage=select_fields(shown["coverage"], *REQUIRED[field]))
                 if part.get("rule") in draft["acceptance"]:
                     item[field]["rule"] = part["rule"]
+            if "goal" in report:
+                shown = self.selected.shareable(report["goal"], project=self.record_root)
+                item["goal"] = dict(status="pass" if assessment(report["goal"]) else "fail",
+                                    basis=compact(shown["basis"]), issues=list(map(compact, shown["issues"])))
             goal["reviews"].append(item)
             return item
 
@@ -586,6 +590,8 @@ class Facts:
             if version == goal["target"]:
                 current.append(entry(dispatch, target, dispatch["pendingReport"], pending=True))
         for report in current:
+            if report.get("goal", {}).get("status") == "fail":
+                report["current"] = not report["pending"]
             for field in REQUIRED:
                 if report[field]["status"] == "fail":
                     goal[field] = "fail"
@@ -625,6 +631,8 @@ class Facts:
         for review in goal["reviews"]:
             if not review["current"]:
                 continue
+            if review.get("goal", {}).get("status") == "fail":
+                register(review["goal"], target["acceptance"])
             for field in REQUIRED:
                 part = review[field]
                 if part["status"] == "fail":
@@ -651,7 +659,7 @@ class Facts:
     def solution_info(self, item, solution):
         # Only the selected, pinned design can supply option text or the review of those options.
         from lifecycle import solutions
-        value = solutions()["describe"](item, solution)
+        value = solutions()["describe"](item, solution, model=self.model)
         ref = self.design_link(value)
         header = dict(revision=value["revision"], status=value["status"], current=value["current"], source=ref)
         if not ref or ref.get("note"):
@@ -873,7 +881,7 @@ class Facts:
 
     def current_review(self, task, rd, review, goal):
         """Validate the local chain only. No host access or implicit file discovery."""
-        from lifecycle import adopted, approval_binding, assessment, get, latest, scope_key
+        from lifecycle import adopted, approval_binding, assessment, engineering_check, get, human_review, intents, latest, scope_key
         from task_dispatch import (candidate_key, checks, pending_retests, verified_candidate,
                                    verify_carried_repairs)
         try:
@@ -902,13 +910,25 @@ class Facts:
                 if any(not self.material(v, allow_text=True, written=written) for v in originals):
                     return False
             scope = scope_key(task, rd)
+            if "intent" in rd:
+                if rd["stop"] != "delivery" or (goal["draft"] and rd["intent"] != task["intent"]):
+                    return False
+                decision = intents()["recorded"](self.model, task, rd["intent"])
+                target = get(self.model["requirements"] + self.model["tasks"], rd["object"])["drafts"][rd["revision"] - 1]
+                intents()["check_round"](decision, target, rd)
+                intents()["check_goal"](latest(target["reviews"], "requirements")["report"], target, rd["intent"])
             for stage, key, action in (("plan", "plan", "start"), ("design", "cases", "cases")):
                 proof = latest(rd["reviews"], stage)
                 generation = rd["generation"][stage]
+                if not self.verified(proof, digest([scope, stage, generation]), task, rd) or proof["report"] != rd[key]:
+                    return False
+                if not human_review(rd, action):
+                    if rd["checks"].get(action) != engineering_check(task, rd, action):
+                        return False
+                    continue
                 approval = get(self.model["receipts"], rd["approvals"][action])
                 binding = approval_binding(task, rd, action, rd[key], approval)
-                if (not self.verified(proof, digest([scope, stage, generation]), task, rd)
-                        or proof["report"] != rd[key] or approval["object"] != task["id"]
+                if (approval["object"] != task["id"]
                         or approval["action"] != action or approval["version"] != rd[key]["version"]
                         or approval["round"] != rd["round"] or approval["result"] != {"sha256": digest(binding)}):
                     return False
@@ -1362,7 +1382,7 @@ def requirement_progress(data):
         elif (states <= {"delivered", "archived"} and req["clauses"]
               and all(c["status"] == "已满足" for c in req["clauses"])
               and set(req["scope"]) <= {s for t in current for s in t["stages"]["scope"]}):
-            label = "已交付待归档"
+            label = "已交付" if all(t["stages"].get("stop") == "delivery" for t in current) else "已交付待归档"
         else:
             label = "进行中"
         labels[req["id"]] = label

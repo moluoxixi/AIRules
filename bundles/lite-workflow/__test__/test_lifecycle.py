@@ -185,14 +185,17 @@ class LifecycleFixture(unittest.TestCase):
     def items(self, call, thread):
         yield from self.events.get(thread, [])
 
-    def decision(self, project, sentence, *, previous=None, archived=False, retired=()):
+    def decision(self, project, sentence, *, previous=None, archived=False, retired=(), question=None):
+        if sentence.startswith("确认需求并授权 "):
+            self.assertTrue(question.endswith("？"))
         if retired:
             self.assertTrue(previous and not archived)
         ref = self.auth.get(sentence)
         if project != self.root or not ref or (previous and previous != ref):
             raise ValueError("缺本人决定")
         if archived:
-            self.assertTrue(previous and sentence.startswith(("确认采用用例 ", "确认按方案开工 ", "确认归档整项需求 ", "确认采用技术方案 ")))
+            self.assertTrue(previous and sentence.startswith(("确认采用用例 ", "确认按方案开工 ", "确认归档整项需求 ",
+                                                              "确认采用技术方案 ", "确认需求并授权 ", "确认继续原授权 ")))
             self.prior(project, ref["thread"])
         if ref["thread"] != self.host["main_thread"](project) and not archived:
             raise ValueError("须核实当前主会话决定")
@@ -372,6 +375,21 @@ class LifecycleFixture(unittest.TestCase):
         self.cmd("draft", "T1", "--revision", 0, data=self.target)
         self.stage("requirements", DUAL)
 
+    def terms(self, **changes):
+        return {**dict(goal="允许本人撤回待审申请", scope=self.params["scope"], stop="delivery",
+                       environment=self.params["environment"], acceptance=[CASE["rule"]], counterexamples=[],
+                       constraints=["仅限本店"], proposals=["按现有权限校验"]), **changes}
+
+    def start_intent(self, **changes):
+        self.approved("open", "--key", "T1", "--title", "撤回接口", "--source", "spec.md",
+                      data=self.terms(**changes))
+        self.cmd("draft", "T1", "--revision", 0, data=self.target)
+        self.stage("requirements", self.goal_review())
+
+    def goal_review(self):
+        return {**DUAL, "goal": {**PASS, "intents": [self.model()["tasks"][0]["intent"]],
+                                 "coverage": {rule: "对照本人决定核对写入及回读" for rule in self.target["acceptance"]}}}
+
     def plan_round(self, key="T1", authorize=True):
         self.cmd("prepare", key, "--round", self.round, data=self.params)
         self.stage("plan", self.plan, key)
@@ -432,6 +450,184 @@ class LifecycleFixture(unittest.TestCase):
 
 
 class LifecycleTest(LifecycleFixture):
+    def test_intent_one_question_binds_original_results_and_stop(self):
+        args = ("open", "--key", "T1", "--title", "撤回接口", "--source", "spec.md", "--new-requirement", "订单")
+        terms = self.terms(counterexamples=["跨店拒绝且无写入"])
+        preview = self.permit(*args, data=terms)
+        self.assertEqual(len(preview["decisions"]), 1)
+        self.assertFalse(self.card.exists())
+        for text in ("跨店拒绝且无写入", "按现有权限校验", "仅限本店", "订单", "开发", "不归档", "？"):
+            self.assertIn(text, preview["selected"]["question"])
+        for key, value in (("stop", "plan"), ("counterexamples", []), ("constraints", []), ("review", ["start"])):
+            self.reject(*args, data={**terms, key: value})
+        self.assertFalse(self.card.exists())
+        self.cmd(*args, data=terms)
+        self.cmd(*args, data=terms)
+        self.assertEqual(len(self.model()["receipts"]), 1)
+        self.reject("draft", "T1", "--revision", 0, data=self.target, message="验收")
+        self.target["acceptance"].extend(terms["counterexamples"])
+        self.cmd("draft", "T1", "--revision", 0, data=self.target)
+        self.stage("requirements", self.goal_review())
+        for bad in ({"environment": "生产"}, {"acceptance": [CASE["rule"]]}):
+            self.reject("prepare", "T1", "--round", 1, data={**self.params, **bad})
+        self.cmd("prepare", "T1", "--round", 1, data=self.params)
+        self.create("T1", "design", self.design)
+        with self.assertRaisesRegex(ValueError, "所有验收条件"):
+            self.dispatch("T1", "design", action="receipt", data=self.design)
+
+    def test_intent_engineering_revisions_and_delivery_without_human_receipts(self):
+        self.start_intent()
+        self.plan_round(authorize=False)
+        args = ("approve", "T1", "both", "--round", 1)
+        self.assertEqual(self.cmd(*args, "--preview")["decisions"], [])
+        self.cmd(*args)
+        self.cmd("revise", "T1", "cases", "--round", 1)
+        self.stage("design", dict(self.design, version="c2"))
+        self.reject(*args)
+        self.stage("cases", PASS)
+        self.cmd(*args)
+        self.deliver()
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+        model = self.model()
+        self.assertEqual([r["action"] for r in model["receipts"]], ["intent"])
+        rd = model["tasks"][0]["rounds"][0]
+        self.assertFalse(rd["approvals"])
+        self.assertEqual(set(rd["checks"]), {"start", "cases"})
+        self.assertNotIn("archive", rd)
+        self.reject("archive", "T1", "task", "--round", 1)
+        self.auth.clear()
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "paused")
+        self.reject(*args, message="本人决定")
+
+    def test_intent_plan_stop_and_changed_scope_require_a_real_delta(self):
+        self.start_intent(stop="plan")
+        self.plan_round(authorize=False)
+        self.reject("approve", "T1", "both", "--round", 1, message="开发")
+        self.reject("dispatch", "T1", "develop", "--round", 1, "--request", "early", "--action", "open")
+        self.reject("link", "T1", data=self.terms())
+        change = self.permit("link", "T1", data=self.terms())
+        self.assertNotIn(self.terms()["goal"], change["selected"]["question"])
+        self.cmd("link", "T1", data=self.terms())
+        self.reject("approve", "T1", "both", "--round", 1)
+        self.reject("prepare", "T1", "--round", 2, data=self.params)
+        self.round = 2
+        self.stage("requirements", self.goal_review())
+        self.plan_round()
+
+    def test_intent_rule_change_preserves_open_defects_and_original_scope(self):
+        self.start_intent()
+        self.plan_round()
+        self.stage("develop", self.code())
+        self.stage("pre", self.defect("B1"))
+        review = self.goal_review()
+        review["goal"].update(verdict="fail", issues=["受托门店能否撤回有争议"])
+        self.round = 2
+        self.stage("requirements", review)
+        self.reject("prepare", "T1", "--round", 2, data=self.params, message="规则有矛盾")
+        self.target["acceptance"].append("受托门店可以撤回")
+        change = self.terms(acceptance=self.target["acceptance"], constraints=["仅本店或受托门店"])
+        self.reject("link", "T1", "--preview", data={**change, "environment": "生产"})
+        self.reject("link", "T1", data=change)
+        preview = self.permit("link", "T1", data=change)
+        self.assertIn("受托门店可以撤回", preview["selected"]["question"])
+        self.assertIn("取消限制「仅限本店」", preview["selected"]["question"])
+        self.assertNotIn(CASE["rule"], preview["selected"]["question"])
+        self.assertNotIn(change["goal"], preview["selected"]["question"])
+        self.cmd("link", "T1", data=change)
+        self.cmd("draft", "T1", "--revision", 1, data=self.target)
+        self.reject("prepare", "T1", "--round", 2, data=self.params)
+        self.stage("requirements", self.goal_review())
+        self.cmd("prepare", "T1", "--round", 2, data=self.params)
+        task = self.model()["tasks"][0]
+        self.assertEqual(task["rounds"][-1]["priorDefects"]["bugs"], ["B1"])
+        self.assertNotEqual(task["rounds"][0]["intent"], task["intent"])
+
+    def test_intent_successor_must_confirm_only_continuation_and_recheck_the_original(self):
+        self.start_intent()
+        self.plan_round()
+        before = self.model()["tasks"][0]
+        self.assertEqual(self.cmd("link", "T1", "--preview", data=self.terms())["decisions"], [])
+        self.host["main_thread"] = lambda p: "next-main"
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "paused")
+        self.reject("link", "T1", data=self.terms())
+        preview = self.permit("link", "T1", data=self.terms())
+        self.assertIn("仅核对续接权限", preview["selected"]["question"])
+        self.cmd("link", "T1", data=self.terms())
+        self.assertEqual(self.model()["tasks"][0], before)
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+        self.auth.pop(next(line for line in self.auth if line.startswith("确认需求并授权 ")))
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "paused")
+        self.reject("link", "T1", "--preview", data=self.terms())
+
+    def test_intent_requested_checkpoint_and_legacy_isolation(self):
+        self.start_intent(review=["cases"])
+        self.plan_round(authorize=False)
+        args = ("approve", "T1", "both", "--round", 1)
+        self.reject(*args)
+        preview = self.permit(*args)
+        self.assertEqual(len(preview["decisions"]), 1)
+        self.assertIn("采用用例", preview["decisions"][0])
+        self.cmd(*args)
+        self.cmd("revise", "T1", "plan", "--round", 1)
+        self.stage("plan", dict(self.plan, version="p2"))
+        self.assertEqual(self.cmd(*args, "--preview")["decisions"], [])
+        self.cmd(*args)
+        self.deliver()
+        self.add("OLD", req=None)
+        self.reject("link", "OLD", data=self.terms())
+        self.reject("open", "--key", "OLD", "--title", "撤回接口", "--source", "spec.md", "--preview",
+                    data=self.terms())
+
+    def test_intent_multi_endpoint_cannot_silently_narrow_checks_or_goal(self):
+        self.params.update(scope=["PC", "服务端"], integration="required")
+        self.target.update(scope=self.params["scope"])
+        self.approved("open", "--key", "T1", "--title", "撤回接口", "--source", "spec.md", data=self.terms())
+        self.reject("draft", "T1", "--revision", 0,
+                    data={**self.target, "acceptanceScope": {CASE["rule"]: ["PC"]}}, message="适用端")
+        self.cmd("draft", "T1", "--revision", 0, data=self.target)
+        self.create("T1", "requirements", DUAL)
+        with self.assertRaisesRegex(ValueError, "目标达成"):
+            self.dispatch("T1", "requirements", action="receipt", data=DUAL)
+
+    def test_intent_multi_endpoint_round_requires_originals_after_delivery(self):
+        self.params.update(scope=["PC", "服务端"], integration="required")
+        self.target.update(scope=self.params["scope"])
+        denial = "跨店拒绝且无写入"
+        self.target["acceptance"].append(denial)
+        self.design["cases"].append(dict(CASE, id="C2", rule=denial, precondition="他店待审单", expected=brief(DENIED)))
+        self.start_intent(counterexamples=[denial])
+        self.reject("prepare", "T1", "--round", 1, data={**self.params, "scope": ["PC"]})
+        self.plan_round()
+        self.stage("develop", self.code())
+        self.stage("pre", PASS)
+        for stage in ("integration", "test"):
+            report = self.observations()
+            obs = report["observations"]
+            obs.extend([dict(o, case="C2", input="跨店撤回", response="403", **outcome(DENIED)) for o in obs])
+            if stage == "integration":
+                self.stage(stage, report)
+                self.stage("post", PASS)
+            else:
+                self.create("T1", stage, report)
+                for altered in (obs[:-1], [*obs[:-1], dict(obs[-1], readback="")]):
+                    with self.assertRaises(ValueError):
+                        self.dispatch("T1", stage, action="receipt", data={**report, "observations": altered})
+                self.receive(self.dispatch("T1", stage, action="receipt", data=report))
+                self.assertEqual(self.dispatch("T1", stage, action="ack")["effect"], "advance")
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+        model = self.model()
+        self.assertEqual(len(model["receipts"]), 1)
+        self.assertIn("目标达成 · 通过", self.snapshot()["handbook.html"].decode())
+        self.assertIn("交付结果", self.cmd("resume", "T1")["gate"]["next"])
+        for k in ("cases", "start"):
+            altered = deepcopy(model)
+            altered["tasks"][0]["rounds"][0]["checks"][k] = "changed"
+            with self.assertRaisesRegex(ValueError, "工程审核"):
+                self.tools["validate"](altered)
+        model["receipts"][0]["result"]["terms"]["constraints"] = []
+        with self.assertRaisesRegex(ValueError, "授权"):
+            self.tools["validate"](model)
+
     def test_tdd_opt_out_is_the_ordinary_round_in_either_order(self):
         self.start()
         prepare = ("prepare", "T1", "--round", 1)
@@ -4747,6 +4943,27 @@ class LifecycleTest(LifecycleFixture):
         self.assertEqual(result["effect"], "advance")
         self.assertEqual(self.dispatch("T1", "requirements", request="next", action="ack")["effect"], "ignore")
         self.assertEqual(len(self.model()["tasks"][0]["drafts"][0]["reviews"]), 1)
+
+    def test_intent_typo_uses_only_the_exact_confirmed_correction_and_verified_self_check(self):
+        terms = self.terms(goal="更正错字", scope=["copy.txt"], acceptance=["第1行「以提交」改为「已提交」"],
+                           constraints=["只改这一处"], proposals=[])
+        data = {"source": "copy.txt", "line": 1, "before": "以提交", "after": "已提交", "evidence": self.proof}
+        self.file("copy.txt", "状态以提交")
+        for key, change in (("plan", {"stop": "plan"}), ("other", {"scope": ["other.txt"]}),
+                            ("vague", {"acceptance": ["更正错字"]}), ("manual", {"review": ["cases"]}),
+                            ("T1", {})):
+            self.approved("open", "--key", key, "--title", "更正错字", "--source", "copy.txt", data={**terms, **change})
+        self.file("copy.txt", "状态已提交")
+        for key in ("plan", "other", "vague", "manual"):
+            self.reject("minor", key, "--preview", data=data)
+        self.assertEqual(self.cmd("minor", "T1", "--preview", data=data)["decisions"], [])
+        self.cmd("minor", "T1", data=data)
+        self.assertEqual({r["action"] for r in self.model()["receipts"]}, {"intent"})
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+        self.reject("archive", "T1", "task", "--round", 1)
+        self.file("copy.txt", "状态已提交，已开放")
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "paused")
+        self.reject("archive", "T1", "task", "--round", 1, "--preview", message="额外改动")
 
     def test_minor_keeps_original_receipt_on_expansion(self):
         self.file("copy.txt", "状态以提交")

@@ -88,7 +88,7 @@ it('keeps the Orca team aligned with the local LW roles and review steps', () =>
   expect(formal).toMatch(/确认未创建.*实际执行者.*职责来源.*实际读取的 Skill.*待审/u)
   expect(results).toMatch(/未收齐.*不重复点名.*收齐后汇总/u)
   expect(mentions(group!)).toEqual(['LW 项目负责人'])
-  for (const step of ['①', '②', '③', '④', 'grilling', '"tdd":true', '单端', '独立复测'])
+  for (const step of ['复述一次', '等待本人答复', '独立只读评审', '交付即停', 'grilling', '"tdd":true', '单端', '独立复测'])
     expect(flow).toContain(step)
   expect(work).toContain('本版角色职责')
   expect(group).toContain('最终答复')
@@ -340,7 +340,7 @@ it.concurrent('checks compatibility of legacy projections for the LW entry and C
     const assets = [
       'SKILL.md',
       path.join('scripts', 'evidence.py'),
-      ...['atlas.py', 'atlas_assertion.py', 'atlas_facts.py', 'atlas_sources.py', 'cli_output.py', 'codex_host.py', 'dispatch.py', 'lifecycle.py', 'ponytail_source.py', 'project.py', 'project_view.py', 'solutions.py', 'feature_scan.py', 'task_dispatch.py'].map(name => path.join('scripts', name)),
+      ...['atlas.py', 'atlas_assertion.py', 'atlas_facts.py', 'atlas_sources.py', 'cli_output.py', 'codex_host.py', 'dispatch.py', 'intent.py', 'lifecycle.py', 'ponytail_source.py', 'project.py', 'project_view.py', 'solutions.py', 'feature_scan.py', 'task_dispatch.py'].map(name => path.join('scripts', name)),
       path.join('scripts', 'panorama.py'),
       path.join('scripts', 'panorama.html'),
       path.join('scripts', 'ponytail.py'),

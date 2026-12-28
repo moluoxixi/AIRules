@@ -345,7 +345,7 @@
           ? `开工前须解决 · ${plan.blockers.join('、')}`
           : '开工前须核对实施方案原件'])
       }
-      if (t.status === 'delivered' && !t.release)
+      if (t.status === 'delivered' && !t.release && !t.stages.stop)
         optional.push([route, `${t.id} · 继续迭代或选择归档范围`, t.title])
       else if (next.startsWith('等待本人确认 '))
         decisions.push([route, `${t.id} · ${next}`, t.title])
@@ -963,9 +963,11 @@
       return '整项已归档，可在版本记录中查看采用依据。'
     if (stage === '已交付待归档')
       return '本版已交付。你可以继续迭代，或选择归档范围。'
+    if (stage === '已交付')
+      return '本版已交付，结果与验证依据见各任务。尚未归档。'
     if (stage === '进行中')
       return '两项审核已通过。请在「功能与任务」查看各项进度和下一步。'
-    return '两项审核已通过。开工前由主会话核对原始回执和你同意的用例、方案及开工范围。'
+    return '开工前由主会话核对原始回执、任务授权、方案和用例的审核依据。'
   }
   function solutionView(goal) {
     if (!goal?.solutions?.length)
@@ -1097,7 +1099,7 @@
         .map(a =>
           section(
             `${a.pending ? '待收讫' : a.current ? '本版审核' : '历史审核'} · ${reviewStage[a.stage]} · 草案 ${a.revision}`,
-            `<p>${esc(a[field].basis)}</p><dl>${Object.entries(a[field].coverage)
+            `<p>${esc(a[field].basis)}</p><dl>${a.goal ? pair('目标达成', [auditStatus[a.goal.status], a.goal.basis, ...a.goal.issues].join(' · ')) : ''}${Object.entries(a[field].coverage)
               .map(([k, v]) => pair(coverage[k] || k, v))
               .join('')}
          ${pair('未解决问题', a[field].issues.join('、') || '未登记问题') || ''}${pair('审核员', a.role)}${pair('独立会话', a.thread)}

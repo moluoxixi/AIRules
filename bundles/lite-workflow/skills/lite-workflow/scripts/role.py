@@ -141,8 +141,8 @@ if __name__ == "__main__":
             result["assignment"] = {
                 "stage": "ownership",
                 "choices": ["补充已有需求", "新建需求", "独立任务"],
-                "instruction": "只读调查，列依据、推荐和理由。本轮仅问归属，业务规则和后续问题等归属确认后再讨论。"
-                               "不启动完整 grilling，不另派人、不登记，交主会话核实人工①。"
+                "instruction": "只读调查，列依据、推荐和理由。将依据和缺口交给主会话合并复述，不直接提问。"
+                               "不启动完整 grilling，不另派人、不登记。"
             }
         if args.request is not None or args.version is not None:
             if not all(x and x.strip() and x.isprintable() for x in (args.request, args.version)):
