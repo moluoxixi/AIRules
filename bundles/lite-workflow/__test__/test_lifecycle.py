@@ -1188,7 +1188,7 @@ class LifecycleTest(LifecycleFixture):
         self.assertEqual(result["effect"], "advance")
         return result
 
-    def test_worktrees_unlock_only_merged_slices_then_verify_exact_integration(self):
+    def worktree_round(self):
         def git(path, *arguments):
             return subprocess.check_output(
                 ["git", "-c", "user.name=LW tests", "-c", "user.email=lw@example.invalid",
@@ -1218,13 +1218,6 @@ class LifecycleTest(LifecycleFixture):
         def issue(key, data=None):
             return self.dispatch("T1", "develop", request=key, data=data or {"part": key})
 
-        for changes in (dict(branch="lists"), dict(worktree=str(workers / "lists")),
-                        dict(after=["notify"]), dict(after=["unknown"]), dict(files=["lists.py"])):
-            with self.subTest(changes=changes), self.assertRaises(ValueError):
-                issue("orders", dict(initial, parts=[dict(parts[0], **changes), *parts[1:]]))
-        with self.assertRaisesRegex(ValueError, "未登记"):
-            issue("orders", dict(initial, parts=[dict(parts[0], worktree=str(workers / "absent")), *parts[1:]]))
-
         def submit(key, opened):
             path = workers / key
             name = key + ".py"
@@ -1242,9 +1235,21 @@ class LifecycleTest(LifecycleFixture):
             self.assertNotIn("summary", reply)
             return tip
 
+        return workers, initial, git, issue, submit
+
+    def test_worktrees_reject_invalid_assignments_and_unmerged_prerequisites(self):
+        workers, initial, git, issue, submit = self.worktree_round()
+        parts = initial["parts"]
+        for changes in (dict(branch="lists"), dict(worktree=str(workers / "lists")),
+                        dict(after=["notify"]), dict(after=["unknown"]), dict(files=["lists.py"])):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                issue("orders", dict(initial, parts=[dict(parts[0], **changes), *parts[1:]]))
+        with self.assertRaisesRegex(ValueError, "未登记"):
+            issue("orders", dict(initial, parts=[dict(parts[0], worktree=str(workers / "absent")), *parts[1:]]))
+
         repo = self.tools["life"]["dispatcher"]()["worktrees"]()
         with self.assertRaisesRegex(ValueError, "分支"):
-            issue("orders", dict(initial, git=dict(branch="unknown", base=base)))
+            issue("orders", dict(initial, git=dict(initial["git"], branch="unknown")))
         work = workers / "orders"
         (work / "orders.py").write_text("work in progress")
         with self.assertRaisesRegex(ValueError, "未核实"):
@@ -1257,16 +1262,28 @@ class LifecycleTest(LifecycleFixture):
         git(work, "restore", "--", "orders.py")
         orders = issue("orders", initial)
         self.assertEqual(orders["launch"]["worktree"], str(workers / "orders"))
-        lists = issue("lists")
         with self.assertRaisesRegex(ValueError, "尚未交稿"):
             issue("notify")
         tip = submit("orders", orders)
         self.assertEqual(self.cmd("resume", "T1")["gate"]["merge"]["commit"], tip)
         with self.assertRaises(ValueError):
             issue("notify")
+        # Equal bytes from a different commit cannot replace the pinned proof.
+        self.file("orders.py", "value = 1")
+        git(self.root, "commit", "-qm", "copy without merging", "--", "orders.py")
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "paused")
         git(self.root, "merge", "--no-ff", "-qm", "merge orders", tip)
         with self.assertRaisesRegex(ValueError, "worktree"):
             issue("notify")
+        git(workers / "notify", "merge", "--ff-only", "-q", git(self.root, "rev-parse", "HEAD"))
+        self.assertEqual(issue("notify")["launch"]["worktree"], str(workers / "notify"))
+
+    def test_worktrees_unlock_only_merged_slices_then_verify_exact_integration(self):
+        workers, initial, git, issue, submit = self.worktree_round()
+        orders = issue("orders", initial)
+        lists = issue("lists")
+        tip = submit("orders", orders)
+        git(self.root, "merge", "--no-ff", "-qm", "merge orders", tip)
         git(workers / "notify", "merge", "--ff-only", "-q", git(self.root, "rev-parse", "HEAD"))
         notify = issue("notify")
         remaining = [submit("lists", lists), submit("notify", notify)]
@@ -1284,18 +1301,19 @@ class LifecycleTest(LifecycleFixture):
             self.assertEqual(pending["merge"]["commit"], commit)
             self.assertNotIn("summary", pending)
             git(self.root, "merge", "--no-ff", "-qm", "merge next", commit)
-        self.assertNotIn("merge", inspect())
+        integrated = inspect()
+        self.assertNotIn("merge", integrated)
         gate = self.cmd("resume", "T1")["gate"]
         self.assertNotIn("merge", gate)
         self.assertIn("汇总", gate["next"])
-        summary = inspect()["summary"]
+        summary = integrated["summary"]
         self.assertEqual(summary["summary"]["commit"], git(self.root, "rev-parse", "HEAD"))
         self.assertEqual(len(summary["summary"]["parts"]), 3)
         git(self.root, "commit", "-qm", "different integration", "--allow-empty")
         with self.assertRaisesRegex(ValueError, "汇总"):
             self.part_summary(summary, "orders")
         self.part_summary(inspect()["summary"], "orders")
-        for part in parts:
+        for part in initial["parts"]:
             git(self.root, "worktree", "remove", part["worktree"])
         self.stage("pre", self.defect("B1"))
 
@@ -5705,6 +5723,7 @@ def check_repair_orders(owner, *, takeover, stopped, swap, old_draft=False):
 def load_tests(loader, tests, pattern):
     from suite_workers import isolated
     return isolated(tests, __name__, first=(
+        LifecycleTest.test_worktrees_reject_invalid_assignments_and_unmerged_prerequisites,
         LifecycleTest.test_worktrees_unlock_only_merged_slices_then_verify_exact_integration,
         LifecycleTest.test_changed_dependency_settles_loaded_repair_once_in_either_creation_order,
         LifecycleTest.test_split_repair_after_changed_prerequisite,

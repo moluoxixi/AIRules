@@ -55,7 +55,7 @@ READER_SUITES = [
     ("test_lw_connect.py", 37),
 ]
 WORKFLOW_SUITES = [
-    ("test_lifecycle.py", 174), ("test_archive.py", 20), ("test_lw_dispatch.py", 14),
+    ("test_lifecycle.py", 175), ("test_archive.py", 20), ("test_lw_dispatch.py", 14),
     ("test_solutions.py", 22),
     ("test_feature_scan.py", 21), ("test_project.py", 26), ("test_recovery.py", 45),
 ]
