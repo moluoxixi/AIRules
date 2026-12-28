@@ -124,11 +124,12 @@ class TestDesktop(unittest.TestCase):
     def test_status_question_neither_withdraws_nor_grants_a_decision(self):
         ref = host.require_decision(self.project, CONFIRM)
         for text in ("现在进度怎么样？", "进度如何?", "到哪一步了", "进度呢？", "现在做到哪了？",
-                     "进度怎么样了？", "还要多久？", "做完了吗？", "给我看一下当前进度", "为什么这样设计？", "继续"):
+                     "进度怎么样了？", "现在什么进度了？", "进展如何？", "进度？", "做得怎么样了", "到哪了？",
+                     "进展到哪一步了？", "现在还要多久？", "能汇报一下进度吗？", "搞定了吗", "还要多久？", "做完了吗？", "给我看一下当前进度", "为什么这样设计？", "继续"):
             self.rows = [decision(text, "status"), decision(CONFIRM)]
             self.assertEqual(host.require_decision(self.project, CONFIRM, previous=ref), ref)
         for text in ("先停下，现在进度怎么样？", "进度如何？\n不要再改", "进度如何？改成跨店可用", "好的",
-                     "继续，但只改前端", "做完了吗？先停下", "为什么这样设计？不要改了", "解释一下，先别开发"):
+                     "继续，但只改前端", "汇报一下进度，暂停后端", "进度？撤回权限", "做完了吗？先停下", "为什么这样设计？不要改了", "解释一下，先别开发"):
             self.rows = [decision(text, "status"), decision(CONFIRM)]
             with self.assertRaises(ValueError):
                 host.require_decision(self.project, CONFIRM, previous=ref)
@@ -966,6 +967,9 @@ class TestDesktop(unittest.TestCase):
             return host.require_child(self.project, "executor", **self.binding)
 
         self.assertEqual(bound()["createdAtMs"], 100300)
+        for flags in (dict(fork_turns="all"), dict(forkContext=True), dict(forkTurns="all")):
+            with patch.dict(self.event, flags), self.assertRaises(ValueError):
+                bound()
         del self.spawn["fork_turns"]
         self.assertEqual(bound()["isolation"], "desktop-new-thread")
         self.assertEqual(host.require_child(self.project, "executor", parent="root", role="lw-tester")["depth"], 1)

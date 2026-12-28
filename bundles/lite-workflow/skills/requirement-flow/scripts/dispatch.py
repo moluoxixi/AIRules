@@ -43,7 +43,7 @@ def transition(records, *, task, stage, version, round_no, request, action, data
 
     def recipients():
         main = data.get("successor", row["main"])
-        return [main] if row["owner"] == row["main"] else [row["owner"], main]
+        return [main] if row["owner"] == row["main"] or row.get("mainOnly") else [row["owner"], main]
 
     def result(effect=None):
         targets = []
@@ -208,6 +208,9 @@ def transition(records, *, task, stage, version, round_no, request, action, data
             require(receipt == row["receipt"], "同单回执发生变化，请核对原件")
             return result()
         require(state == "running", "须先核实原单的独立执行会话")
+        if data.get("mainOnly"):
+            require(stage in REVIEWS and row["via"] == "direct", "本单须转交原发起人")
+            row["mainOnly"] = True
         row["receipt"] = deepcopy(receipt)
         record("delivering", sha256=receipt["sha256"])
     elif action == "ack":

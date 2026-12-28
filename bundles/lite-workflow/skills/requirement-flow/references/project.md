@@ -109,11 +109,11 @@ lw_project dispatch T01 requirements --round 1 --request req-1 --action open --o
 lw_project dispatch T01 requirements --round 1 --request req-1 --action collect --thread "$child"
 ```
 
-优先使用 `collect`。主会话收到独立会话的完成通知后，在原请求上直接核验唯一的最终原件、登记主会话收讫并回读。只读审核可带 `--thread` 一并核实创建。产稿、开发、联调、测试、修复均在创建后先 `--action created --thread "$child"`，结束时 `--action collect`。不传 `--data` 或代发起人确认。`relay` 时只向 `targets` 中缺证明的原发起人转送同一原件与 `ack`，收到对方原文后再用同一单 `collect`。`advance` 才推进，`ignore` 不重复落账。分端开发收到 `collected` 后仍须汇总。终态或回执不明先 `inspect`，沿用下列分步操作。
+优先使用 `collect`。直派的需求、架构、用例和代码审核全部通过且无遗留问题时，工具核对真实发起人和原件后仅由主会话收讫，不唤醒作者。代派、退回、修复、过期原单以及分步操作仍须按实际收件人核收。主会话收到独立会话的完成通知后，在原请求上直接核验唯一的最终原件、登记主会话收讫并回读。只读审核可带 `--thread` 一并核实创建。产稿、开发、联调、测试、修复均在创建后先 `--action created --thread "$child"`，结束时 `--action collect`。不传 `--data` 或代发起人确认。`relay` 时只向 `targets` 中缺证明的原发起人转送同一原件与 `ack`，收到对方原文后再用同一单 `collect`。`advance` 才推进，`ignore` 不重复落账。分端开发收到 `collected` 后仍须汇总。终态或回执不明先 `inspect`，沿用下列分步操作。
 
-1. 主会话收到 `effect=create` 并确认已落盘才派发。宿主支持 `task_name` 时用返回的 `taskName`。将 `marker` 作为独立一行交给执行者，提供必要依据、权限、验收、版本、在途批次，明确全新上下文。执行者的首条命令须单独运行 `python3 -B /实际路径/lite-workflow/scripts/role.py --project "$PWD" --request req-1 --version 版本指纹 lw-pm-review`。工作根、请求号、完整版本指纹和角色按本单替换。核对套装原件后严格按该角色执行。
+1. 主会话收到 `effect=create` 并确认已落盘才派发。宿主支持 `task_name` 时用返回的 `taskName`。将 `marker` 作为独立一行交给执行者，提供必要依据、权限、验收、版本、在途批次，明确全新上下文。用返回的 `launch.fork_turns` 或等效隔离参数，首条命令按 `launch.argv` 原样单独运行，保留项目根、请求号、完整版本和岗位名。启动事件和会话的隔离证据不能冲突。核对套装原件后严格按该角色执行。
 2. `created` 由主会话核对本单登记时间、原生创建事件、父子关系、隔离、角色和请求版本。同一请求号及版本不能跨任务借用。执行者最后仅返回原 `template` 对象，保留预填字段，把实际结论补入 `report`。主会话给 `receipt` 传该 `report` 对象。工具将请求、任务、阶段、角色、版本、交付轮次与原始最终答复逐一核验。
-3. 专业角色请审时，`open` 和 `proxy-open` 都要带 `--owner`、`--owner-role`。产品经理请审需求说明及随附的既有外部材料。LW 交付的原型由本轮实际交稿的设计师请审。技术方案由原交稿架构师请另一位架构师独立评审。用例由交付该稿的测试设计师请审。联调前、后分别由交付本轮实现、联调结果的开发者请审。测试发现的代码缺陷由实际测试执行者发起请修，其余请修由主会话发起。主会话把原件和 `ack` 原样传回，发起人在自己的线程单独回复该收讫 JSON。主会话可用 `--action ack --by owner` 回查。若登记中断，`inspect` 与主会话 `ack` 会核对宿主已有收讫，只补未收到者。双方都收到同一原件才会一次性返回 `advance`。
+3. 专业角色请审时，`open` 和 `proxy-open` 都要带 `--owner`、`--owner-role`。产品经理请审需求说明及随附的既有外部材料。LW 交付的原型由本轮实际交稿的设计师请审。技术方案由原交稿架构师请另一位架构师独立评审。用例由交付该稿的测试设计师请审。联调前、后分别由交付本轮实现、联调结果的开发者请审。测试发现的代码缺陷由实际测试执行者发起请修，其余请修由主会话发起。仅当返回 `relay` 且 `targets` 包含发起人时，主会话把原件和 `ack` 原样传回，发起人在自己的线程单独回复该收讫 JSON。主会话可用 `--action ack --by owner` 回查。若登记中断，`inspect` 与主会话 `ack` 会核对宿主已有收讫，只补未收到者。所有必需收件人收到同一原件后只返回一次 `advance`。
 4. 创建或等待结果不明，用 `inspect` 或 `unknown` 查原单。确有同一请求的失败创建事件且无执行者，用 `uncreated` 后再用 `proxy` 代派。原角色工具根本不可用时，可先用 `open --preview` 看版本；原角色给出包含 `request, task, stage, version, round, delegation` 的结构化原件，末项值为 `unavailable`。核真后由主会话携同原角色信息执行 `proxy-open`。缺失证据保持待审。回传收讫须使用原发起人的最终答复，内容与原单号和回执摘要一致。摘要与明细有冲突时先核对。回传中断只向 `targets` 中未收讫者补送。
 5. 完成、取消或异常后，先查原件。有效结论均按原请求收取。确已停止且无有效回执，才可用 `stopped` 关旧单。已开工的修复中断时，按下文[修复与复验](#修复与复验)接手。首次加载角色前就终止时，使用 `--action stopped --thread 实际子线程` 核实创建及终态，不采纳其结果。主会话直派或代派已确知未创建时，先登记 `uncreated`。允许重请的普通委派在权限和实际进展均可核实时，用新号执行 `--action retry --previous 旧单号 --progress 进展材料相对路径` 重请一次。修复单按下文核对停单和恢复记录。迟到旧单只查证。
 6. 换主会话后，用原项目、原任务、原阶段、原轮次和原单号查 `inspect`。工具核实旧主会话和执行链。沿用原件和已有收讫，按 `targets` 补传。原主会话发起的请求由接手主会话核收，有专业发起者时仍须取得其收讫。规则冲突或代码缺陷的失败原件可以先按原单核收，修复终态也可以先核实。这些操作不产生开工授权。采纳通过结论、派发或接手修复前仍须核实当前有效决定。执行中断、回传不明或旧链路无法核实，均不得自行创建第二份委派。
@@ -146,6 +146,8 @@ lw_project dispatch T01 requirements --round 1 --request req-1 --action collect 
 | `integration` 开发、`test` 全新测试工程师 | 提交结论和 `observations` 数组。每条含 `case, scope, environment, input, expected, actual, at, verdict, mode, source, sha256`。按 `acceptanceScope` 核对每条用例的适用端。联调与后审使用派单给出的 `integrationCases`（用例号、端）。混合任务只要求跨端用例的适用端。明确要求独立联调且没有跨端用例时仍核实原约定。实测始终覆盖完整用例和适用端。历史轮次按原范围执行。`mode` 区分 `actual`、`mock`，未执行用 `untested`。实测另有 `readback, assertion`，联调还须 `request, response, write, feedback`。测试有部署或业务验收依据时，另列 `milestones`，每项含 `kind`（`deployment` 或 `acceptance`）、`candidateKey, environment, actual, at, verdict, source, sha256` |
 | `fix` 修复工程师 | 给出开发回执所需信息，另含 `rootCause, fixedAt`。修后待独立复验 |
 | `archive-prd`、`archive-ui`、`archive-requirement` | 主会话另派独立需求审核员，按选中对象及证据分别给出两项结论，格式同 `requirements` |
+
+派单带 `linkedOperations` 时，覆盖多端的每条用例还要逐端记录 `operation`。用实际关联号，例如脱敏的请求链 ID，将一次操作的证据关联起来。联调各端使用相同的 `operation`、业务 `input` 和脱敏后的实际 `request`，端内的返回、写入、回读和界面反馈分开记录。每次操作都要覆盖该例的全部适用端。独立实测另跑一遍，各端共享该次新操作标识和业务输入，不能复用联调记录。仅单端适用的条款沿用原记录。找不到关联证据时标明缺口，不编编号。旧轮次按原协议只读核对。
 
 每次观察各留一份项目内的 JSON 原件。其 `task, round, stage, version` 取本次派单模板，`dispatch` 取模板的 `request`，`candidate` 是实际实现的候选版本，`candidateKey` 取本次开单输出，`baseline` 是本轮基线数组。`observation` 保存本条观察除 `source, sha256` 以外的全部字段，写好原件后把路径与字节摘要填回对应观察。时间须在本次派单后、原件收讫前，修复前的实测不能替代复测。
 
@@ -200,7 +202,7 @@ lw_project approve T01 both --round 1 --preview
 
 ### 分端开发
 
-单端或一人双端仍直接开一张 `develop` 单。两人并行时，按已确认范围在 `prepare` 中明确各端及全部获准文件，先约定接口，再给同一任务、同一轮的两个 `lw-developer` 独立派单。例如本轮批准前端、后端及下列两个文件，前端负责汇总。
+单端或一人双端仍直接开一张 `develop` 单。多人并行时，按已确认范围在 `prepare` 中明确各端及全部获准文件，先约定接口，再给同一任务、同一轮的各位 `lw-developer` 独立派单。同仓优先按[并行集成](../../lite-workflow/references/parallel.md)为各项分配 worktree。例如本轮批准前端、后端及下列两个文件，前端负责汇总。
 
 ```bash
 lw_project dispatch T01 develop --round 1 --request web-1 --action open --data '{
@@ -210,15 +212,15 @@ lw_project dispatch T01 develop --round 1 --request web-1 --action open --data '
 lw_project dispatch T01 develop --round 1 --request api-1 --action open --data '{"part":"back"}'
 ```
 
-首次开单固定单人或两人、分工和汇总端。两份 `scope` 及 `files` 各自不重叠，合起来与本轮批准清单完全一致。共享文件指定唯一写入人。按返回的 `split` 和 `request.part` 交代写入边界，分别执行 `created`、`receipt`、`ack`。每端按上表交本端版本、完整文件摘要和实际接口约定。任意一端可先交。单端核收只返回 `collected`，缺端仍待实现。模拟页面、单独接口结果不能替代联调。
+首次开单固定人数、分工和汇总人。各份 `scope` 及 `files` 合并后须完整覆盖本轮批准清单。只有 `git` 分工可以覆盖相同的端，文件始终互斥。共享文件指定唯一写入人。按返回的 `split` 和 `request.part` 交代写入边界，分别执行 `created`、`collect`。每端按上表交本端版本、完整文件摘要和实际接口约定。任意一端可先交。单端核收只返回 `collected`，缺端仍待实现。模拟页面、单独接口结果不能替代联调。
 
-收齐后，最后一次 `ack` 或对有效开发单的 `inspect` 返回 `summary`。交给汇总端的实际执行者核对双方请求号、版本、回执指纹、接口和文件。该开发者在自己的原线程单独答复完整的 `summary` 值，含 `request` 和 `summary` 两个字段。主会话用汇总端原单号和该答复登记。
+收齐后，普通分工在最后一次核收时返回 `summary`，Git 分工先由指定负责人合入每个 `merge.commit`，全部合入后用有效单号 `inspect` 取得 `summary`。交给汇总端的实际执行者核对各项请求号、版本、回执指纹、接口和文件。该开发者在自己的原线程单独答复完整的 `summary` 值，含 `request` 和 `summary` 两个字段。主会话用汇总端原单号和该答复登记。
 
 ```bash
 lw_project dispatch T01 develop --round 1 --request web-1 --action summarize --data - < "$summary"
 ```
 
-只有汇总核验返回 `advance` 才形成整体候选。汇总人用自己的会话发起 `pre`，把两端代码、原始约定及差异交给独立审核员。按需使用前端与后端检查，逐项核对字段、权限、状态和错误处理。阻塞未清不得联调。代码缺陷按下节交修复工程师，修后仍由原汇总人请联调前复审，联调后由实际联调交付人请审。
+只有汇总核验返回 `advance` 才形成整体候选。汇总人用自己的会话发起 `pre`，把集成代码、原始约定及差异交给独立审核员。按需使用前端与后端检查，逐项核对字段、权限、状态和错误处理。阻塞未清不得联调。代码缺陷按下节交修复工程师，修后仍由原汇总人请联调前复审，联调后由实际联调交付人请审。
 
 某端中断先查该端原单，已有有效原件时只补收讫。确认停止且无有效原件后按 `stopped` 核实本端已写范围。当前授权仍有效且有进展时，以新单号执行 `--action retry --previous web-1 --progress progress.json` 接手一次。进展原件含原 `task, request, version`、已完成内容 `detail`、待办 `remaining` 和 `files`。列齐本端已存在文件的 `source, sha256`，尚未创建的文件由工具另行核实。续单继承分工和版本。原汇总端接手后由其新执行者汇总并请审，改用续单号。保留另一端原件和原修复记录，迟到旧稿只查证。
 

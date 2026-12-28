@@ -30,7 +30,12 @@ const tests = fileURLToPath(new URL('.', import.meta.url))
 const bundleDirectory = path.resolve(tests, '..')
 const repo = path.resolve(bundleDirectory, '../..')
 const skill = path.join('.agents', 'skills', flowSkill)
-const leadFiles = { 'lw-lead.md': 'lw/lead.md', 'flow.md': 'lw/flow.md' }
+const leadFiles = {
+  'lw-lead.md': 'lw/lead.md',
+  'flow.md': 'lw/flow.md',
+  'workflows.md': 'lw/workflows.md',
+  'parallel.md': 'lw/parallel.md',
+}
 const orcaGuide = readFileSync(path.join(bundleDirectory, 'ORCA.md'), 'utf8')
 const orcaRoles = [...orcaGuide.matchAll(/^\| (LW [^|]+?) \| \[(lw-[a-z-]+)\]\(agents\/\2\.toml\)/gmu)]
 
@@ -51,7 +56,7 @@ it('keeps the Orca team aligned with the local LW roles and review steps', () =>
   const souls = [...orcaGuide.matchAll(/^```markdown\n([\s\S]*?)\n```$/gmu)].map(match => match[1]!)
   expect(souls).toHaveLength(2)
   const links = (text: string) => [...text.matchAll(/\]\(([^)]+)\)/gu)].map(match => match[1])
-  expect(links(souls[0]!)).toEqual(['lw/lead.md', 'lw/handoff.md', 'lw/flow.md'])
+  expect(links(souls[0]!)).toEqual(['lw/lead.md', 'lw/handoff.md', 'lw/flow.md', 'lw/workflows.md', 'lw/parallel.md'])
   expect(links(souls[1]!)).toEqual(['lw/role.md', 'lw/handoff.md'])
   // Both decisions must be visible before the bot chooses which reference to open.
   expect(souls[0]).toMatch(/找人.*评估方案.*分析问题.*主动点名/u)
@@ -347,6 +352,7 @@ it.concurrent('checks compatibility of legacy projections for the LW entry and C
       path.join('assets', 'ponytail.json'),
       path.join('scripts', 'reader.py'),
       path.join('scripts', 'workflow_conflicts.py'),
+      path.join('scripts', 'worktrees.py'),
       path.join('reader', 'index.html'),
       path.join('reader', 'atlas.html'),
       path.join('reader', 'metadata.mjs'),

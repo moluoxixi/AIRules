@@ -355,8 +355,10 @@ def _decision(line, reason, *, recorded=False):
 # and neither can hide an earlier withdrawal or a second instruction.
 INQUIRY = re.compile(
     r"(?:请问[，, ]?)?(?:现在|目前|当前)?"
-    r"(?:进度(?:呢|如何|怎么样|到哪)(?:了)?|(?:做|进行)?到哪(?:一步|里)?了|还要多久|"
-    r"(?:做完|完成|结束)了吗|(?:给我看|看|查)一下(?:当前|现在的?)?进度|"
+    r"(?:(?:什么|啥)?(?:进度|进展)(?:呢|如何|怎么样|怎样|到哪(?:一步|里)?)?了?|"
+    r"(?:做|进行|开发|改|处理)?到哪(?:一步|里)?了|还要多久|(?:做|改|进行|处理)得怎么样了?|"
+    r"(?:做完|完成|结束|搞定|改完|做好|跑完)了吗|"
+    r"(?:能|可以)?(?:给我看|看|查|汇报|说|同步)一下(?:当前|现在的?)?(?:进度|进展)吗?|"
     r"为什么(?:要)?(?:这样|这么)(?:设计|做|改)|解释一下(?:原因|这个方案|当前方案))[？?。]?"
 )
 
@@ -809,6 +811,7 @@ def _creation(call, project, child, parent, spawn, binding, since, reason, probe
                         and (start or (row.get("senderThreadId") == parent and row.get("status") == "completed")),
                         "同单出现其他创建记录，请核实所有执行者及原件，暂停登记或重派。")
             continue
+        _isolation(row, reason)
         if start:
             require(row.get("agentPath") and row["agentPath"] == spawn.get("agent_path")
                     and type(row.get("startedAtMs")) is int and row["startedAtMs"] >= created * 1000, reason)
@@ -834,10 +837,11 @@ def _creation(call, project, child, parent, spawn, binding, since, reason, probe
 
 def _isolation(spawn, reason):
     explicit = None
-    for key, expected in (("fork_context", False), ("fork_turns", "none")):
+    for key in ("fork_context", "forkContext", "fork_turns", "forkTurns"):
         if key in spawn:
-            require(spawn[key] is expected if key == "fork_context" else spawn[key] == expected, reason)
-            explicit = "fork_turns=none" if key == "fork_turns" else "fork_context=false"
+            context = key in ("fork_context", "forkContext")
+            require(spawn[key] is False if context else spawn[key] == "none", reason)
+            explicit = "fork_context=false" if context else "fork_turns=none"
     return explicit or "desktop-new-thread"
 
 
@@ -1028,7 +1032,8 @@ def _add_activity(activities, turn, item, reason):
     require(isinstance(item.get("id"), str) and item["id"], reason)
     event = activities.setdefault((turn, item["id"]), {})
     for field in ("type", "tool", "kind", "senderThreadId", "prompt", "status", "receiverThreadIds",
-                  "agentsStates", "startedAtMs", "completedAtMs", "agentPath", "agentThreadId"):
+                  "agentsStates", "startedAtMs", "completedAtMs", "agentPath", "agentThreadId",
+                  "fork_context", "fork_turns", "forkContext", "forkTurns"):
         if field in item:
             value = event.setdefault(field, item[field])
             require(type(value) is type(item[field]) and value == item[field], reason)

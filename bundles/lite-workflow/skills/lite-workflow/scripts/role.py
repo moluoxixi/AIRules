@@ -10,7 +10,8 @@ import sys
 ROLES = ("lw-pm", "lw-pm-review", "lw-ui", "lw-architect", "lw-developer", "lw-code-reviewer",
          "lw-test-designer", "lw-tester", "lw-bugfix")
 ENTRY_ASSETS = ("SKILL.md", "scripts/role.py", "references/lw-lead.md", "references/flow.md",
-                "references/recovery.md")
+                "references/recovery.md", "references/workflows.md", "references/parallel.md",
+                "scripts/workflows.py")
 
 
 def project_receipt(root, project, skill):

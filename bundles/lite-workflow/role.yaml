@@ -1,6 +1,6 @@
 schema_version: 2
 role_id: lite-workflow
-role_version: 0.28.0
+role_version: 0.29.0
 status: experimental
 canonical_root: bundles/lite-workflow
 description: Coordinate product discovery, technical design, independent review and implementation with versioned decisions and delivery evidence.
@@ -154,6 +154,9 @@ installation:
         - scripts/connect.py
         - references/recovery.md
         - scripts/role.py
+        - scripts/workflows.py
+        - references/workflows.md
+        - references/parallel.md
       requirement-flow:
         - assets/ponytail.json
         - references/atlas.md
@@ -186,6 +189,7 @@ installation:
         - scripts/reader.py
         - scripts/task_dispatch.py
         - scripts/workflow_conflicts.py
+        - scripts/worktrees.py
         - reader/atlas.html
         - reader/index.html
         - reader/metadata.mjs
@@ -210,6 +214,7 @@ installation:
       lw-architecture:
         - agents/openai.yaml
         - references/backend.md
+        - references/decisions.md
         - references/design.md
         - references/frontend.md
         - references/rollout.md
@@ -217,12 +222,14 @@ installation:
         - agents/openai.yaml
       lw-changes:
         - agents/openai.yaml
+        - references/diagnose.md
       lw-code-review:
         - agents/openai.yaml
       lw-data-consistency:
         - agents/openai.yaml
       lw-development:
         - agents/openai.yaml
+        - references/refactor.md
       lw-metrics:
         - agents/openai.yaml
       lw-permissions:

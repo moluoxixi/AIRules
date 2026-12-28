@@ -1,6 +1,7 @@
 """Bind native dispatch events to the adopted scope and verified original answers."""
 from copy import copy
 from datetime import datetime, timezone
+from functools import lru_cache
 from hashlib import sha256
 from itertools import chain
 from pathlib import Path
@@ -354,6 +355,38 @@ def check_carry(task, rd, observations=None, stage="test"):
                                  == digest(original["assertion"]["expected"])) for o in observations),
                         "缺少原失败场景对应的实际输入和业务预期复测：" + " / ".join(missing))
 
+    if rd.get("linkedOperations") and observations is not None:
+        check_operations(rd, stage, observations)
+
+
+def check_operations(rd, stage, rows):
+    """Link one cross-end operation per run. A tester must obtain fresh observations."""
+    parts = {}
+    for case, part in applicable(rd):
+        parts.setdefault(case, set()).add(part)
+    integrated = set()
+    if stage == "test":
+        previous = latest(rd["reviews"], "integration")
+        require(previous, "独立实测前缺少本轮联调")
+        integrated = {o.get("operation") for r in rd["reviews"] if r["stage"] == "integration"
+                      for o in r["report"].get("observations", []) if isinstance(o.get("operation"), str)}
+    runs = {}
+    for obs in rows:
+        case = obs["case"]
+        if len(parts[case]) < 2:
+            continue
+        operation = obs.get("operation")
+        require(isinstance(operation, str) and operation.strip() and operation == operation.strip(),
+                "跨端用例须提供可追溯的业务操作标识 operation：" + case)
+        if stage == "test":
+            require(operation not in integrated, "独立实测不能复用联调的业务操作：" + case)
+        payload = (obs["input"], obs["request"] if stage == "integration" else None)
+        original, scopes = runs.setdefault((case, operation), (payload, set()))
+        require(payload == original, "同一业务操作的输入或实际请求不一致：" + case)
+        scopes.add(obs["scope"])
+    for (case, _), (_, scopes) in runs.items():
+        require(scopes == parts[case], "各端须证明同一次业务操作，核对操作标识、业务输入和实际请求：" + case)
+
 
 def historical_result(task, rd):
     """Offline display may downgrade a legacy claim, never authenticate it."""
@@ -444,7 +477,8 @@ def code_files(project, report, rd, *, newer_files=None, part=None, historical=F
             "改动必须有可回读的文件且在本轮批准范围内")
     require(len({f["source"] for f in files}) == len(files), "同一改动文件重复")
     if part:
-        require(sorted(f["source"] for f in files) == life["get"](rd["split"]["parts"], part)["files"],
+        assignment = life["get"](rd["split"]["parts"], part)
+        require(sorted(f["source"] for f in files) == assignment["files"],
                 "分端交稿必须逐项列出本端文件，不能遗漏或越界")
     elif "split" in rd and not historical:
         # A repair or later delivery can change a digest, never the split file boundaries.
@@ -507,6 +541,9 @@ def check_report(flow, row, report, rd, task):
         if approved.get("tdd"):
             require(report.get("tdd") == dispatched_tdd(approved, row),
                     "TDD 回执缺少本单清单或与已确认清单不符，请核对派单原件")
+        if stage == "develop" and not row.get("stale") and "git" in rd.get("split", {}):
+            text_fields(report, "candidate")
+            project = check_assignment(flow, task, rd, row, candidate=report["candidate"])
         fingerprint = code_files(project, report, development_origin(task, rd), part=row.get("part"),
                                  historical=stage == "develop" and row.get("stale"))
         if stage == "develop" and "priorDefects" in rd:
@@ -524,6 +561,7 @@ def check_report(flow, row, report, rd, task):
             require(old.keys() <= fingerprint.keys() and fingerprint != old,
                     "修复未改变当前实现或遗漏原文件，请查明无进展原因")
             check_repair_scope(task, rd, row["batch"], old, fingerprint)
+            check_git_candidate(project, task, rd, repair=report["candidate"])
             if "previous" in row:
                 prior = task["dispatches"][row["previous"]]
                 require(row["progress"] == digest(row["progressSource"]), "接手进展原件与原单不符")
@@ -565,23 +603,71 @@ def development_key(task, rd, part=None):
     return digest([key, rd["split"], part]) if part else key
 
 
+@lru_cache(maxsize=1)
+def worktrees():
+    return run_path(str(HERE / "worktrees.py"))
+
+
 def split_plan(rd, data):
-    """Execution assignments partition the approved scope without changing its decision key."""
-    fields(data, ["parts", "lead"], [])
+    """Keep a single write owner per file. Git slices may serve the same endpoints."""
+    from graphlib import TopologicalSorter, CycleError
+    fields(data, ["parts", "lead"], ["git"])
     parts = life["common"]["object_list"](data, "parts")
-    require(len(parts) == 2, "分端开发需要两份独立分工")
+    require(len(parts) >= 2, "并行开发至少需要两份独立分工")
+    plan = {"lead": data["lead"]}
+    folders = set()
+    branches = set()
+    if "git" in data:
+        spec = plan["git"] = data["git"]
+        fields(spec, ["branch", "base"], [])
+        text_fields(spec, "branch", "base")
+        worktrees()["commit"](spec["base"])
+        branches.add(spec["branch"])
     for part in parts:
-        fields(part, ["id", "scope", "files"], [])
+        fields(part, ["id", "scope", "files"], ["worktree", "branch", "after"] if "git" in data else [])
         identifier(part["id"])
-    require(len({p["id"] for p in parts}) == 2, "分端标识不能重复")
+        if "git" in data:
+            text_fields(part, "worktree", "branch")
+            require(part["branch"] not in branches and Path(part["worktree"]) not in folders,
+                    "不同分工不能共用分支或 worktree")
+            branches.add(part["branch"])
+            folders.add(Path(part["worktree"]))
+            if "after" in part:
+                words(part["after"], "前置分工")
+    graph = {p["id"]: p.get("after", []) for p in parts}
+    require(len(graph) == len(parts), "分工标识不能重复")
+    require(all(set(deps) <= graph.keys() for deps in graph.values()), "前置分工不存在")
+    try:
+        TopologicalSorter(graph).prepare()
+    except CycleError:
+        raise ValueError("分工不能循环依赖") from None
     life["get"](parts, data["lead"])
     for key in ("scope", "files"):
         assigned = [v for p in parts for v in words(p[key], key)]
+        if key == "scope" and "git" in data:
+            assigned = set(assigned)
         require(sorted(assigned) == sorted(words(rd.get(key, []), key)),
-                "分端范围和文件须各自互斥且完整覆盖本轮批准清单")
-    ordered = sorted(parts, key=lambda p: p["id"])
-    return {"lead": data["lead"], "parts": [
-        {"id": p["id"], "scope": sorted(p["scope"]), "files": sorted(p["files"])} for p in ordered]}
+                "分工须完整覆盖授权，每个文件只能由一人写入")
+    plan["parts"] = [{**p, "scope": sorted(p["scope"]), "files": sorted(p["files"]),
+                      **({"after": sorted(p["after"])} if "after" in p else {})}
+                     for p in sorted(parts, key=lambda p: p["id"])]
+    return plan
+
+
+def check_assignment(flow, task, rd, row, *, candidate=None):
+    split = rd["split"]
+    part = life["get"](split["parts"], row["part"])
+    rows = split_requests(task, rd)
+    previous = []
+    for key in part.get("after", []):
+        prior = rows.get(key)
+        require(prior and prior["state"] == "done", "前置分工尚未交稿：" + key)
+        report = part_report(task, rd, prior, flow)
+        previous.append(report["candidate"])
+        for file in report["files"]:
+            evidence(flow.project, file)
+    return worktrees()["check_writer"](flow.project, split, part, candidate=candidate,
+                                       retry=candidate is None and "previous" in row, prerequisites=previous)
 
 
 def split_paths(project, rd):
@@ -601,8 +687,8 @@ def development_open(task, rd, data, row):
     if data is None or data == {}:
         require("split" not in rd or row, "本轮已分端，请指定 part，不能改为单人")
         return row.get("part") if row else None
-    fields(data, ["part"], ["parts", "lead"])
-    if "parts" in data or "lead" in data:
+    fields(data, ["part"], ["parts", "lead", "git"])
+    if set(data) != {"part"}:
         plan = split_plan(rd, {k: v for k, v in data.items() if k != "part"})
         if "split" not in rd:
             require(not any(r["stage"] == "develop" and r["round"] == rd["round"]
@@ -636,12 +722,27 @@ def part_report(task, rd, row, flow):
     return record["report"]
 
 
-def split_delivery(task, rd, flow=None):
+def next_merge(flow, task, rd, rows):
+    """Rebuild the next merge from signed receipts and current Git history."""
+    repo, split = worktrees(), rd["split"]
+    head = repo["integration"](flow.project, split)
+    for writer in rows:
+        if writer["state"] != "done" or writer.get("stale") or writer.get("held"):
+            continue
+        report = part_report(task, rd, writer, flow)
+        tip = report["candidate"]
+        if not repo["ancestor"](flow.project, tip, head):
+            return {"lead": split["lead"], "branch": split["git"]["branch"], "commit": tip}
+        for file in report["files"]:
+            evidence(flow.project, file)
+
+
+def split_delivery(task, rd, flow=None, *, project=None):
     rows = split_requests(task, rd)
-    if len(rows) != 2 or any(r["state"] != "done" or r.get("stale") or r.get("held") for r in rows.values()):
+    if set(rows) != {p["id"] for p in rd["split"]["parts"]} or any(r["state"] != "done" or r.get("stale") or r.get("held") for r in rows.values()):
         return None
     lead = rows[rd["split"]["lead"]]
-    require(len({r["executor"] for r in rows.values()}) == 2, "两端须由独立执行者交稿")
+    require(len({r["executor"] for r in rows.values()}) == len(rows), "各项须由独立执行者交稿")
     parts, reports = [], {}
     for part in rd["split"]["parts"]:
         key = part["id"]
@@ -655,6 +756,11 @@ def split_delivery(task, rd, flow=None):
     # conflict with its own implementation receipt or a later review request.
     original = {"request": lead["id"] + "/summary", "summary": {
         "task": task["id"], "round": rd["round"], "lead": lead["part"], "parts": parts}}
+    if "git" in rd["split"]:
+        # Replays authenticate the saved merge through the original lead receipt, even after cleanup.
+        tip = (worktrees()["integrated"](project, rd["split"], parts) if project is not None else
+               rd["summary"]["original"]["summary"]["commit"])
+        original["summary"]["commit"] = tip
     candidate = {k: "\n".join(f"{p} · {r[k]}" for p, r in reports.items())
                  for k in ("before", "after", "methods", "interface", "data", "choices")}
     candidate.update(candidate=digest(original), files=[f for p in parts for f in p["files"]])
@@ -662,8 +768,8 @@ def split_delivery(task, rd, flow=None):
 
 
 def verify_summary(flow, task, rd, *, incoming=None):
-    delivery = split_delivery(task, rd, flow)
-    require(delivery, "两端原件未收齐或已失效，不能汇总请审")
+    delivery = split_delivery(task, rd, flow, project=flow.project if incoming else None)
+    require(delivery, "各项原件未收齐或已失效，不能汇总请审")
     lead, original, candidate = delivery
     saved = rd.get("summary")
     if incoming:
@@ -799,11 +905,27 @@ def verified_candidate(flow, task, rd):
     verify_dependencies(flow.model, rd)
 
 
+def check_git_candidate(project, task, rd, *, repair=None):
+    origin = development_origin(task, rd, author=True)
+    if "git" not in origin.get("split", {}):
+        return
+    repo = worktrees()
+    head = repo["integration"](project, origin["split"])
+    expected = rd["candidate"]["candidate"] if rd.get("batch") else origin["summary"]["original"]["summary"]["commit"]
+    if repair is not None:
+        require(head == repair and head != expected and repo["ancestor"](project, expected, head),
+                "修复必须基于原候选，提交到集成分支并交回完整提交号")
+    else:
+        require(head == expected, "集成提交已变化，请核对原候选并重新审核")
+
+
 def checked_candidate(flow, task, rd, *, newer_files=None):
     verified_candidate(flow, task, rd)
     origin = development_origin(task, rd)
     if origin is not rd and "split" in origin:
         verify_candidate_receipt(flow, task, origin)
+    if not rd.get("delivery"):
+        check_git_candidate(flow.project, task, rd)
     code_files(flow.project, rd["candidate"], origin, newer_files=newer_files)
 
 
@@ -994,6 +1116,9 @@ def development_progress(project, row, rd, path):
     """Read back all authorized paths, or a bound inventory when the plan did not enumerate them."""
     paths = set(life["get"](rd["split"]["parts"], row["part"])["files"] if "part" in row else rd.get("files", []))
     result = {}
+    workspace = project
+    if "part" in row and "git" in rd["split"]:
+        workspace = worktrees()["workspace"](project, life["get"](rd["split"]["parts"], row["part"]))
     if path:
         progress = life["source"](project, path)
         snapshot = original_record(project, {"source": path, "sha256": progress["sourceBinding"]["sha256"]})
@@ -1005,12 +1130,12 @@ def development_progress(project, row, rd, path):
         reported = {f["source"] for f in files}
         require(len(reported) == len(files) and (not paths or reported <= paths), "已写范围重复或超出原开发授权")
         for entry in files:
-            evidence(project, entry)
+            evidence(workspace, entry)
         paths.update(reported)
         result.update(progress)
     elif not paths:
         return None
-    bind = life["common"]["source_binder"](project, project)
+    bind = life["common"]["source_binder"](workspace, workspace)
     result["files"] = {name: bind(name) for name in sorted(paths)}
     require(all(f["status"] in ("bound", "missing") for f in result["files"].values()),
             "无法回读原开发单的全部已写范围")
@@ -1314,6 +1439,7 @@ def uncollected_files(flow, row):
 def pin_writes(flow, task, rd):
     """Limit replacement of a pinned input to this generation's actual writers."""
     writes = {}
+    head = None
 
     def submitted(files):
         writes.update((f["source"], f["sha256"]) for f in files)
@@ -1334,8 +1460,18 @@ def pin_writes(flow, task, rd):
             if (rd.get("candidate") or "plan" not in rd or "cases" not in rd
                     or row["version"] != development_key(task, rd, row.get("part"))):
                 continue
+            isolated = "git" in rd.get("split", {})
+            # check_report verifies the writer's files. Root pins stay original until merge.
+            if isolated and row["state"] != "done":
+                continue
             if row["state"] == "done":
-                submitted(part_report(task, rd, row, flow)["files"])
+                report = part_report(task, rd, row, flow)
+                if isolated:
+                    repo = worktrees()
+                    head = head or repo["git"](flow.project, "rev-parse", "HEAD")
+                    if not repo["ancestor"](flow.project, report["candidate"], head):
+                        continue
+                submitted(report["files"])
                 continue
         elif row["state"] == "done":
             continue
@@ -1753,7 +1889,7 @@ def author_record(model, task, row):
         lead = rd.get("summary", {}).get("request")
         author = next((r for r in previous if r["request"] == lead and r["stage"] == "develop"), None)
         require(author and task["dispatches"][lead]["part"] == rd["split"]["lead"],
-                "须由收齐两端版本的指定汇总人请审")
+                "须由收齐全部版本的指定汇总人请审")
         return author
     author = latest(previous, {"cases": "design", "pre": "develop", "post": "integration"}[stage])
     require(author, "未查到本阶段的实际交付人")
@@ -1815,7 +1951,7 @@ def verify_owner(flow, row, *, historical=False):
 
 def verify_owner_ack(flow, row, *, historical=False):
     verify_owner(flow, row, historical=historical)
-    if row["owner"] != row["main"]:
+    if row["owner"] != row["main"] and not row.get("mainOnly"):
         require(owner_ack(flow, row) == row["acks"][row["owner"]]["proof"], "发起人收讫原件不符")
 
 
@@ -1874,7 +2010,7 @@ def collect(flow, task, args, row):
                 reports[digest(value)] = value["report"]
         require(len(reports) == 1, "缺少唯一匹配回执，请查原单，不得重派")
         step.action, step.data = "receipt", next(iter(reports.values()))
-        result = dispatch(flow, task, step)
+        result = dispatch(flow, task, step, collecting=True)
         if result["effect"] != "relay":
             return result
         row = result["request"]
@@ -1883,7 +2019,7 @@ def collect(flow, task, args, row):
     return dispatch(flow, task, step)
 
 
-def dispatch(flow, task, args):
+def dispatch(flow, task, args, *, collecting=False):
     records = task.setdefault("dispatches", {})
     action = args.action
     stage = args.stage
@@ -2027,6 +2163,9 @@ def dispatch(flow, task, args):
             extra.update(original)
         elif action == "receipt":
             check_report(flow, row, args.data, report_round(task, row, rd), task)
+            if (collecting and not stale and row["via"] == "direct" and row["owner"] != row["main"]
+                    and life["clean_review"](stage, args.data)):
+                extra["mainOnly"] = True
             extra.update(receipt=life["verify_receipt"](flow, row, args.data, previous=row.get("receipt"),
                                                         history=history or "ownerParent" in row))
         elif action == "ack":
@@ -2099,6 +2238,8 @@ def dispatch(flow, task, args):
         # instruction, including a peer or a retry, needs today's edition.
         require(not rd.get("delivery"), "本轮已交付，请另开新轮")
         life["solutions"]()["check_current"](life["owner"](flow.model, task), rd)
+        if "git" in rd.get("split", {}):
+            check_assignment(flow, task, rd, updated)
     if out["effect"] == "create" and stage == "fix":
         repair_start(flow, task, rd, args, updated, issuing=True)
     if action == "created" and stage == "fix" and row["state"] == "pending":
@@ -2121,7 +2262,7 @@ def dispatch(flow, task, args):
         if stage == "fix" and action != "receipt":
             original = report_round(task, updated, request_round(task, updated))
             check_report(flow, updated, updated["pendingReport"], original, task)
-        if updated["owner"] != updated["main"]:
+        if updated["owner"] != updated["main"] and not updated.get("mainOnly"):
             proof = owner_ack(flow, updated)
             if proof and updated["owner"] not in updated["acks"]:
                 data = {"at": datetime.now(timezone.utc).isoformat(), "by": updated["owner"],
@@ -2146,7 +2287,14 @@ def dispatch(flow, task, args):
                         for other in [*flow.model["tasks"], *flow.model["requirements"]]),
                 "此请求号和版本已绑定其他任务，请另选新请求号")
         marker, name = creation_marker(updated)
-        out.update(template=life["envelope"](updated, {}), marker=marker, taskName=name)
+        out.update(template=life["envelope"](updated, {}), marker=marker, taskName=name,
+                   launch=dict(fork_turns="none", argv=["python3", "-B", str(flow.host["ROLE_TOOL"]),
+                               "--project", str(flow.project.resolve()), "--request", updated["id"],
+                               "--version", updated["version"], updated["role"]]))
+        if stage == "fix":
+            split = development_origin(task, rd, author=True).get("split", {})
+            if "git" in split:
+                out["integrationBranch"] = split["git"]["branch"]
         if stage == "requirements":
             item = life["owner"](flow.model, task)
             try:
@@ -2178,16 +2326,26 @@ def dispatch(flow, task, args):
                 out["template"]["report"]["tdd"] = out["tdd"]
         if stage in ("test", "integration"):
             out.update(candidateKey=candidate_key(task, rd))
+            if rd.get("linkedOperations"):
+                out["linkedOperations"] = True
     if out["effect"] == "relay":
         out.update(ack=life["canonical"]({"request": updated["id"], "received": updated["receipt"]["sha256"]}))
     if stage == "develop" and updated.get("part"):
         rd = request_round(task, updated)
         out["split"] = rd["split"]
+        if out["effect"] == "create" and "git" in rd["split"]:
+            out["launch"]["worktree"] = life["get"](rd["split"]["parts"], updated["part"])["worktree"]
         if out["effect"] == "advance":
             out["effect"] = "collected"
         if (action in ("inspect", "ack") and updated["state"] == "done" and not rd.get("candidate")
                 and "plan" in rd and "cases" in rd):
-            delivery = split_delivery(task, rd)
+            if "git" in rd["split"]:
+                rows = [updated] if action == "ack" else split_requests(task, rd).values()
+                merge = next_merge(flow, task, rd, rows)
+                if merge:
+                    out["merge"] = merge
+                    return out
+            delivery = split_delivery(task, rd, project=flow.project)
             if delivery:
                 out["summary"] = delivery[1]
     return out
