@@ -11,6 +11,7 @@ interface Settings {
   serverMode?: string
   apiUrl?: string
   optInOnly?: boolean
+  optInPaths?: string[]
   disabled?: boolean
   mcpServerName?: string
   harnesses?: Record<string, { disabled?: boolean, optInOnly?: boolean, mapPathToBank?: Record<string, string> }>
@@ -46,11 +47,17 @@ function settings(raw?: string): Settings {
   throw new Error('Invalid Hindsight user configuration or path map, preserved')
 }
 
-function mappingKey(data: Settings, root: string, home: string) {
-  return Object.keys(data.mapPathToBank ?? {}).find((key) => {
-    const dir = key.startsWith('~/') ? path.join(home, key.slice(2)) : key
-    return path.isAbsolute(dir) && !path.relative(dir.normalize(), root.normalize())
-  })
+// Match the plugin's lexical path boundaries without following aliases in user mappings.
+function coversProject(key: string, root: string, home: string) {
+  const dir = key === '~' || key.startsWith('~/') ? path.join(home, key.slice(1)) : key
+  if (!path.isAbsolute(dir))
+    return false
+  const relative = path.relative(dir.normalize(), root.normalize())
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+}
+
+function hasMapping(data: Settings, root: string, home: string) {
+  return Object.keys(data.mapPathToBank ?? {}).some(key => coversProject(key, root, home))
 }
 
 // Only this user-side record establishes ownership. A cloned receipt cannot authorize a path.
@@ -67,7 +74,7 @@ export function setHindsightProject(home: string, root: string, enable: boolean)
     if (data.serverMode === 'self-hosted')
       data.apiUrl ??= 'http://localhost:8888'
     data.optInOnly = true
-    if (!mappingKey(data, root, home)) {
+    if (!hasMapping(data, root, home)) {
       const bank = `coding-agent::${path.basename(root).normalize()}`
       if (Object.values(data.mapPathToBank ?? {}).includes(bank))
         throw new Error('Hindsight bank name already used. Set a distinct mapPathToBank entry for this project.')
@@ -139,7 +146,8 @@ export function hindsightStatus(home: string, root: string, hosts: string[]) {
     const file = configFile(home, root)
     const data = settings(readConfig(path.dirname(file), path.basename(file)))
     const issues: string[] = []
-    if (data.optInOnly !== true || !mappingKey(data, root, home))
+    const allowed = hasMapping(data, root, home) || data.optInPaths?.some(key => coversProject(key, root, home))
+    if (data.optInOnly !== true || !allowed)
       issues.push('未确认白名单，请显式使用 --memory hindsight')
     if (data.disabled)
       issues.push('用户已禁用 Hindsight')
