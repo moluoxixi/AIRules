@@ -1,6 +1,6 @@
 schema_version: 2
 role_id: lite-workflow
-role_version: 0.29.0
+role_version: 0.32.0
 status: experimental
 canonical_root: bundles/lite-workflow
 description: Coordinate product discovery, technical design, independent review and implementation with versioned decisions and delivery evidence.
@@ -116,6 +116,7 @@ installation:
         - scripts/solutions.py
         - scripts/reader.py
         - scripts/task_dispatch.py
+        - scripts/verification.py
         - scripts/workflow_conflicts.py
         - scripts/worktrees.py
         - reader/atlas.html

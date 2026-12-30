@@ -233,6 +233,7 @@ def guard_fact(flow, item, fact, inputs, observed, *, separate=False):
                     published.setdefault((task["id"], path), (rd["target"], f))
                 continue
             reports = [r["report"] for r in rd["reviews"] if r["stage"] in ("develop", "fix")]
+            reports.extend(rd[key]["report"] for key in ("implementation", "correction") if key in rd)
             if rd.get("candidate") and not reports:
                 reports.append(rd["candidate"])
             for row in task.get("dispatches", {}).values():
@@ -408,6 +409,37 @@ def repair_next(writer):
     return f'重新核实授权后用 retry --previous {writer["id"]} 按原批次接手，不重复登记批次'
 
 
+def show_dispatches(gate, task):
+    """An open request is evidence of a dispatch, never of permission or a live process."""
+    labels = {"pending": "待核实创建", "running": "执行中", "delivering": "待收讫"}
+    active = [{k: row[k] for k in ("id", "stage", "state", "round", "dispatcher", "executor", "version") if k in row}
+              for row in task.get("dispatches", {}).values()
+              if row["state"] in labels and not any(row.get(k) for k in ("stale", "held", "next"))]
+    if active:
+        gate["inFlight"] = active
+    if gate["status"] != "verified" or "merge" in gate:
+        return
+    current = [r for r in active if r["round"] == gate.get("round")
+               and r["stage"] in ("develop", "pre", "integration", "post", "test")]
+    if not current:
+        # A started execution may have external effects. retry is limited to requests that never started.
+        for row in task.get("dispatches", {}).values():
+            if (row["round"] == gate.get("round") and row["stage"] in ("test", "integration")
+                    and row["state"] == "failed" and row.get("executor") and not row.get("next")
+                    and not life["delivered"](task).get("delivery")):
+                gate.update(status="paused", reason=f'{view()["STAGES"][row["stage"]]}单 {row["id"]} 已停止',
+                            next="请核对原单已执行的操作与环境，确认可安全复验后另开轮次，不重复派发")
+                if row["stage"] == "test":
+                    gate["testing"] = "已停止"
+                break
+        return
+    for r in current:
+        if r["stage"] in ("develop", "test"):
+            gate["development" if r["stage"] == "develop" else "testing"] = labels[r["state"]]
+    gate["next"] = "、".join(f'{view()["STAGES"][r["stage"]]}单 {r["id"]} {labels[r["state"]]}' for r in current)
+    gate["next"] += "。请查原单与执行者，完成后按原单核收，不重复派发"
+
+
 def resume_gate(flow, info, history):
     task = info["task"]
     rd = life["delivered"](task)
@@ -463,9 +495,7 @@ def resume_gate(flow, info, history):
             next_step = "请独立核对当前授权、目标达成、状态机和前后端逻辑"
         target = flow.rules(obj)
         if "intent" in task:
-            review = life["latest"](target["reviews"], "requirements")
-            rid = life["intents"]()["reviewed_id"](flow.model, task["intent"], review["report"])
-            life["intents"]()["check_goal"](review["report"], target, rid)
+            life["intents"]()["goal_for"](flow.model, target, task["intent"])
         next_step = "请准备本轮范围、用例和方案"
         if not rd and info.get("solutions"):
             last = info["solutions"][-1]
@@ -499,6 +529,9 @@ def resume_gate(flow, info, history):
                 next_step = "请核对实施方案原件和阻塞项，未授权开发"
                 flow.planning(task, rd, "start")
                 gate["plan"] = "已核实"
+                if "rollback" in rd:
+                    gate.update(status="planned", next="已交付实施范围、正反例、只读依赖和回退方式，未授权开发")
+                    return gate
             if "cases" in gate and "plan" in gate:
                 gate.update(status="planned", next="方案与用例已完成，未授权开发，到此停止")
                 return gate
@@ -544,7 +577,7 @@ def resume_gate(flow, info, history):
             dispatch = life["dispatcher"]()
             dispatch["checked_candidate"](flow, task, rd)
             gate["development"] = "已有实现"
-            last = rd["reviews"][-1]["stage"]
+            last = life["last_stage"](rd)
             if last == "test":
                 inspect_test_evidence(flow, task, rd, gate)
             elif last in life["CHECKS"]:
@@ -580,6 +613,9 @@ def resume_gate(flow, info, history):
         next_step = history["next"]
         require(history["status"] != "blocked", next_step)
         gate.update(status="verified", next=history["next"])
+        if "steps" in rd and rd.get("files") and not rd.get("candidate") and not any(
+                row["stage"] == "develop" and row["round"] == rd["round"] for row in task.get("dispatches", {}).values()):
+            gate["next"] = "负责人按核准范围实施、自测，使用 submit 提交本轮实现与自测原件"
         if "merge" in gate:
             gate["next"] = "请指定开发者核对并合入 merge.commit，再检查待合入的交稿"
         if prior_fix and not rd.get("candidate"):
@@ -781,7 +817,7 @@ def assignment(flow, args):
     if args.data is not None:
         updated = deepcopy(task)
         add_context(updated, args)
-        data = {"terms": args.data, "association": hint, "context": len(updated["contexts"]), "base": base,
+        data = {"terms": args.data, "association": hint, "context": len(updated["contexts"]), "base": base, "protocol": 32,
                 "requirement": params["requirement"], "previous": task.get("intent")}
         if command == "link":
             old = life["intents"]()["recorded"](model, task, task["intent"])
@@ -793,6 +829,19 @@ def assignment(flow, args):
                 return {"id": task["id"], "kind": "task", "context": len(task["contexts"]) or None,
                         "requirement": params["requirement"], "receipt": receipt, "question": question}
             correcting = same_context and all(data["terms"].get(k) == old["terms"][k] for k in ("scope", "environment"))
+        if "delta" in args.data:
+            life["intents"]()["validate"](args.data)
+            require(command == "link", "差异复核须用 link 接续原方案或交付")
+            previous, data["planKey"] = life["intents"]()["delta_basis"](updated, data)
+            require(previous == life["delivered"](task) and previous["revision"] == len(task["drafts"]),
+                    "请按最新方案或交付接续")
+            if previous.get("delivery"):
+                flow.finish(task, previous["round"])
+            else:
+                flow.round(task, previous["round"])
+                flow.planning(task, previous, "start")
+                if "cases" in previous:
+                    flow.planning(task, previous, "cases")
         receipt, question = life["intents"]()["decide"](flow, updated, data)
         extra = {"question": question}
     else:
@@ -835,13 +884,23 @@ def assignment(flow, args):
     add_context(task, args)
     if args.data is not None:
         rd = life["delivered"](task)
-        if (command == "link" and rd and rd.get("stop") == "plan" and rd["intent"] == task["intent"]
-                and life["intents"]()["extends_plan"](old, data)):
+        if "delta" in args.data:
+            target = life["intents"]()["delta_target"](task, receipt)
+            task["drafts"].append(target)
+            extra.update(delta=target["delta"], revision=target["revision"], version=life["target_version"](task))
+        elif (command == "link" and rd and rd.get("stop") == "plan" and rd["intent"] == task["intent"]
+              and "rollback" in rd and correcting and data["terms"]["stop"] == "delivery" and not data["terms"].get("review")):
+            raise ValueError("简案转开发请列明 delta，经独立差异复核后开工")
+        elif (command == "link" and rd and rd.get("stop") == "plan" and rd["intent"] == task["intent"]
+              and life["intents"]()["extends_plan"](old, data)):
             # Preserve the original scope of the design and case receipts. Start and
             # every subsequent execution still require the newly verified decision.
             rd.update(planningIntent=rd["intent"], intent=receipt["id"], stop="delivery")
             extra["continuedRound"] = rd["round"]
         task["intent"] = receipt["id"]
+        if command == "open" and "expectations" in args.data:
+            task["drafts"] = [life["intents"]()["confirmed_target"](task, receipt)]
+            extra["confirmed"] = receipt["id"]
     elif command == "link":
         receipt["context"] = len(task["contexts"]) or None
     return {"id": task["id"], "kind": "task", "context": len(task["contexts"]) or None,
@@ -919,6 +978,9 @@ def execute(args):
     card = project / ".requirements" / "panorama"
     model_path, page_path = common["safe_pair"](card)
     paths = {"model": str(model_path), "handbook": str(page_path)}
+    if args.command == "replay":
+        model = read_model(model_path, page_path)
+        return life["dispatcher"]()["replay"](project, model, args)
     if args.command in ("resume", "check", "solutions"):
         model = read_model(model_path, page_path)
         if not model["revision"] and args.command != "solutions":
@@ -951,6 +1013,11 @@ def execute(args):
             if model["schema"] == SCHEMA:
                 history = {"basis": "离线历史记录，仅供追溯。当前依据请查看 gate", **summary(model, info["task"])}
                 gate = resume_gate(life["Workflow"](model, project, host()), info, history)
+                show_dispatches(gate, info["task"])
+                # A valid start or a valid candidate is not a verified delivery.
+                if history["round"]:
+                    gate["deliveryVerified"] = (gate["status"] == "verified" and gate["development"] == "已交付"
+                                                and gate["testing"] == "已通过" and not gate.get("inFlight"))
                 if history["status"] == "delivered" and history["round"]:
                     history["next"] = "历史交付仅供追溯，当前接续请查看 gate.next"
                 info = {"gate": gate, "status": history, **info}
@@ -1036,6 +1103,10 @@ def cli():
     parser = common["console"]["ConsoleParser"](description=__doc__)
     parser.add_argument("--project", type=Path, default=Path.cwd(), help="项目根目录；本地来源相对于这里")
     cmds = parser.add_subparsers(dest="command", required=True)
+    replay = cmds.add_parser("replay", help="按锁定候选和业务契约回读独立实测输入")
+    replay.add_argument("task")
+    for argument in ("request", "candidate-key", "contract-key"):
+        replay.add_argument("--" + argument, required=True)
     for name, usage in (("open", "新开任务卡"), ("resume", "按标识/标题接手；省略条件则列出候选"),
                         ("requirement", "有据补录现行需求"), ("feature", "有据补录现行功能"),
                         ("register", "仅登记待审需求卡，尚未拆分任务"),
@@ -1084,24 +1155,26 @@ def cli():
     p = cmds.add_parser("upgrade", help="获准后将项目全景保存在新版结构")
     p.add_argument("--preview", action="store_true")
     for name, usage in (("draft", "修订需求或独立目标草案"), ("prepare", "启动经审目标的新交付轮次"),
-                        ("dispatch", "查重、核权并登记原生委派与收讫"), ("approve", "核验授权和工程审核，保留指定人审"),
+                        ("submit", "负责人提交本人实现和自测原件"), ("dispatch", "查重、核权并登记原生委派与收讫"), ("approve", "核验授权和工程审核，保留指定人审"),
                         ("revise", "退回用例或方案，重新委派"), ("archive", "核对单独授权并按对象归档"),
                         ("defer", "保留承诺和接续条件，明确延期"), ("reopen", "按新范围恢复延期任务"),
                         ("minor", "记录已授权的局部改字与自检")):
         p = cmds.add_parser(name, help=usage, description=usage)
         p.add_argument("task", help="任务标识；草案、设计及整项操作也可使用需求标识")
-        if name in ("prepare", "dispatch", "approve", "revise", "archive", "defer", "reopen"):
+        if name in ("prepare", "submit", "dispatch", "approve", "revise", "archive", "defer", "reopen"):
             p.add_argument("--round", type=int, required=name not in ("approve", "archive"), help="交付轮次，架构派单填方案版次")
-        if name in ("approve", "archive", "defer", "reopen", "minor", "dispatch"):
+        if name in ("approve", "archive", "defer", "reopen", "minor", "submit", "dispatch"):
             p.add_argument("--preview", action="store_true", help="只读查看本轮授权句")
         if name in ("draft", "archive", "approve"):
             p.add_argument("--revision", type=int, required=name == "draft", help="目标草案修订，首次为 0。solution 指技术方案版次")
-        if name in ("draft", "prepare", "dispatch", "minor"):
+        if name in ("draft", "prepare", "submit", "dispatch", "minor"):
             p.add_argument("--data", required=name != "dispatch", help="结构化 JSON，- 表示标准输入")
+        if name == "submit":
+            p.add_argument("--bug", help="负责人首次修复的单一已登记缺陷")
         if name == "dispatch":
             p.add_argument("stage", choices=list(life["ROLES"]))
             p.add_argument("--request", required=True, help="本任务内唯一的原请求标识")
-            p.add_argument("--action", required=True, choices=("open", "proxy-open", "created", "collect", "receipt", "ack", "inspect",
+            p.add_argument("--action", required=True, choices=("open", "proxy-open", "created", "collect", "blind", "receipt", "ack", "inspect",
                            "unknown", "uncreated", "proxy", "stopped", "retry", "summarize"))
             for key in ("owner", "owner-role", "thread", "previous", "progress"):
                 p.add_argument("--" + key)

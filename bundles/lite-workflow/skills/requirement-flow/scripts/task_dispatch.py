@@ -137,8 +137,56 @@ def integration_pairs(rd, pairs):
     return {(cid, part) for cid, part in pairs if len(parts[cid]) > 1} or pairs
 
 
+def business_contract(rd):
+    return {k: rd[k] for k in ("target", "intent", "scope", "baseline", "environment", "acceptance",
+                               "acceptanceScope", "expectations", "cases", "inputs", "integration") if k in rd}
+
+
+def execution_packet(task, rd, row):
+    contract = business_contract(rd)
+    return dict(candidateKey=candidate_key(task, rd), contractKey=digest(contract), contract=contract,
+                candidate=rd["candidate"]["candidate"], files=rd["candidate"]["files"], task=task["id"],
+                round=rd["round"], stage=row["stage"], dispatch=row["id"], version=row["version"])
+
+
+def replay(project, model, args):
+    """Return the same execution inputs before and after collection, without consulting a host session."""
+    task = life["get"](model["tasks"], args.task)
+    row = task.get("dispatches", {}).get(args.request)
+    require(row and row["stage"] in ("test", "integration") and row["state"] in ("pending", "running", "delivering", "done")
+            and not row.get("stale") and not row.get("held"), "没有可重放的实测单")
+    rd = request_round(task, row)
+    item = life["owner"](model, task)
+    require(rd.get("proofVersion") == 2 and rd.get("candidate") and rd["target"] == life["target_version"](item)
+            and task.get("intent") == rd.get("intent") and life["delivered"](task) is rd,
+            "实测任务或授权已变，请核对当前候选")
+    packet = execution_packet(task, rd, row)
+    require(packet["candidateKey"] == args.candidate_key and packet["contractKey"] == args.contract_key,
+            "候选或锁定的业务契约摘要不符")
+    life["Workflow"](model, project, {}).verify_materials(life["current"](item))
+    for pin in rd.get("inputs", []):
+        evidence(project, pin)
+    code_files(project, rd["candidate"], development_origin(task, rd))
+    key = packet["candidateKey"]
+    for stage in check_order(rd):
+        if stage == row["stage"]:
+            break
+        prior = latest(rd["reviews"], stage)
+        life["verify_record"](model, prior, key, stage, task=task)
+        require(assessment(prior["report"]), "前序核验尚未通过")
+        key = digest([key, prior])
+    require(row["version"] == key, "派单不属于此候选")
+    if row["state"] == "done":
+        record = latest(rd["reviews"], row["stage"])
+        require(record["request"] == row["id"], "请按当前实测原单重放")
+        life["verify_record"](model, record, key, row["stage"], task=task)
+        real_checks(project, record["report"], rd, row["stage"], task, record)
+    return packet
+
+
 def proof_document(task, rd, review, key, entry):
-    return {"task": task["id"], "round": rd["round"], "stage": review["stage"],
+    binding = {"contractKey": digest(business_contract(rd))} if rd.get("proofVersion") == 2 else {}
+    return {**binding, "task": task["id"], "round": rd["round"], "stage": review["stage"],
             "dispatch": review["request"], "version": review["version"],
             "candidate": rd["candidate"]["candidate"], "candidateKey": candidate_key(task, rd),
             "baseline": rd["baseline"], key: {k: v for k, v in entry.items() if k not in ("source", "sha256")}}
@@ -222,8 +270,8 @@ def milestone_proof(task, rd, review, milestone, original):
             "部署通过须明确记录已部署的事实，例如「已部署 v1」。"
             "业务验收通过须在 actual 分别记录本轮各用例、适用端的实际业务字段，部署记录不能替代")
     at = timestamp(milestone["at"])
-    candidate = (latest(rd["reviews"], "fix") if rd.get("batch")
-                 else rd.get("summary") or latest(rd["reviews"], "develop"))
+    candidate = ((latest(rd["reviews"], "fix") or rd.get("correction")) if rd.get("batch")
+                 else rd.get("implementation") or rd.get("summary") or latest(rd["reviews"], "develop"))
     require(candidate and candidate["report"] == rd["candidate"]
             and timestamp(candidate["recordedAt"]) <= at <= datetime.now(timezone.utc)
             and ("recordedAt" not in review or at <= timestamp(review["recordedAt"]))
@@ -246,7 +294,13 @@ def observation_proof(task, rd, review, obs, original):
 
 def observed_result(rd, stage, obs):
     case = life["get"](rd["cases"]["cases"], obs["case"])
-    require(obs["expected"] == case["expected"] and obs.get("rule", case["rule"]) == case["rule"],
+    if "exploration" in obs:
+        text_fields(obs, "exploration")
+    if "exploratory" in obs:
+        require(obs["exploratory"] is True and obs.get("exploration") and obs["mode"] == "actual"
+                and obs["verdict"] in ("pass", "fail"), "表外探索须说明原条款内的风险并实际执行")
+    require((obs.get("exploratory") or obs["expected"] == case["expected"])
+            and obs.get("rule", case["rule"]) == case["rule"],
             "未按获准用例执行，请核对原条款和业务预期")
     if obs["mode"] == "actual" and obs["verdict"] in ("pass", "fail"):
         if stage == "integration":
@@ -350,6 +404,7 @@ def check_carry(task, rd, observations=None, stage="test"):
                 labels = [b["id"] for b in report["bugs"] if b["scope"] == original["scope"]]
                 missing = [original["scope"], original["case"]] + (labels if len(labels) == 1 else [])
                 require(any(o["mode"] == "actual" and o["verdict"] == "pass"
+                            and o.get("exploratory") == original.get("exploratory")
                             and all(o[k] == original[k] for k in ("case", "scope", "input", "expected"))
                             and ("assertion" not in original or digest(o["assertion"]["expected"])
                                  == digest(original["assertion"]["expected"])) for o in observations),
@@ -380,7 +435,7 @@ def check_operations(rd, stage, rows):
                 "跨端用例须提供可追溯的业务操作标识 operation：" + case)
         if stage == "test":
             require(operation not in integrated, "独立实测不能复用联调的业务操作：" + case)
-        payload = (obs["input"], obs["request"] if stage == "integration" else None)
+        payload = (obs["input"], obs["request"] if stage == "integration" else None, obs.get("exploratory"))
         original, scopes = runs.setdefault((case, operation), (payload, set()))
         require(payload == original, "同一业务操作的输入或实际请求不一致：" + case)
         scopes.add(obs["scope"])
@@ -398,11 +453,17 @@ def historical_result(task, rd):
             report = latest(rd["reviews"], stage)["report"]
             rows = report["observations"]
             required = integration_pairs(rd, allowed) if stage == "integration" else allowed
-            if not required or not assessment(report) or not required <= {(o["case"], o["scope"]) for o in rows} <= allowed:
+            covered = {(o["case"], o["scope"]) for o in rows if not o.get("exploratory")}
+            if not required or not assessment(report) or not required <= covered:
+                return False
+            if not all((o["case"], o["scope"]) in allowed for o in rows):
                 return False
             if not all(historical_source(o) and o["verdict"] == "pass" and o["environment"] == rd["environment"]
                        and observed_result(rd, stage, o) for o in rows):
                 return False
+            if stage == "test":
+                check_exploration(rd, report)
+                risk_closure(task, rd, latest(rd["reviews"], stage))
             check_carry(task, rd, rows, stage)
     except (ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError):
         return False
@@ -420,7 +481,172 @@ def original_record(project, row):
         raise ValueError("实测原件须为本次候选对应的 JSON 记录：" + row["source"]) from exc
 
 
-def real_checks(project, report, rd, stage, task, review, mapping=None):
+def observations_from_files(project, stage, report):
+    if not isinstance(report, dict) or "observationFiles" not in report:
+        return report
+    require(stage in ("integration", "test") and "observations" not in report, "实测回执只能选原件索引或完整观察")
+    rows, seen = [], set()
+    for ref in life["common"]["object_list"](report, "observationFiles"):
+        fields(ref, ("source", "sha256"), ())
+        text_fields(ref, "source", "sha256")
+        require(ref["sha256"] not in seen, "重复的观察原件")
+        seen.add(ref["sha256"])
+        raw = original_record(project, ref)
+        obs = raw.get("observation") if isinstance(raw, dict) else None
+        require(isinstance(obs, dict) and not {"source", "sha256"}.intersection(obs), "请核对观察原件与索引")
+        rows.append({**obs, **ref})
+    require(rows, "缺少观察原件")
+    result = dict(report, observations=rows)
+    del result["observationFiles"]
+    return result
+
+
+def pending_note(basis):
+    """Catch affirmative omissions locally. A disclaimer cannot excuse the next clause."""
+    for clause in re.split(r"[，。；！？,;!?\n]|\.(?=\s|$)|但是?|不过|然而|而|\bbut\b", basis, flags=re.I):
+        if re.search(r"范围(?:以|之)?外|不在(?:本次|本轮|核验|授权)*范围|out[ -]of[ -]scope", clause, re.I):
+            continue
+        for mark in re.finditer(r"待(?:验|实测|核验|下游|联调|复核)|未(?:实测|验证|核实|覆盖|测试)|留待|尚需验证|"
+                                r"\b(?:untested|unverified|pending verification|not (?:tested|verified))\b", clause, re.I):
+            if not re.search(r"(?:无|没有(?:发现)?|不存在|未发现|未见)(?:任何|其他|新增|剩余|缺证|风险|"
+                             r"待验|待验证|未覆盖|未验证|[、或及和与\s])*$|"
+                             r"\bno\s+(?:other\s+)?$", clause[:mark.start()], re.I):
+                return True
+    return False
+
+
+def review_risks(rd, report, project=None):
+    passed = assessment(report)
+    if passed and rd.get("proofVersion") == 2:
+        require("risks" in report, "前后审须明确列出待验证 risks，无待验风险填空数组")
+        require(report.get("untested", []) == [] and not pending_note(report["basis"]),
+                "不能用 basis 或未测项代替 risks，已复现的缺陷须判 fail")
+    for probe in life["common"]["object_list"](report, "probes"):
+        fields(probe, ("source", "sha256", "verdict"), ())
+        require(probe["verdict"] in ("pass", "fail") and (not passed or probe["verdict"] == "pass"),
+                "复核探针已复现问题，须判 fail")
+        if project is not None:
+            evidence(project, probe)
+    risks = {}
+    for risk in life["common"]["object_list"](report, "risks"):
+        keys = ("id", "case", "scope", "requires", "reason", "input", "expected")
+        fields(risk, keys, ())
+        text_fields(risk, *keys)
+        identifier(risk["id"])
+        require(risk["id"] not in risks and (risk["case"], risk["scope"]) in applicable(rd)
+                and risk["requires"] in ("integration", "downstream")
+                and (risk["requires"] != "integration" or rd["integration"] == "required"),
+                "待验风险须唯一、在授权用例及端内且确需联调或下游环境")
+        assertions["stated"](risk["expected"])
+        risks[risk["id"]] = risk
+    return risks
+
+
+def pending_risks(rd):
+    # A repair or an empty post-review must not silently withdraw a previous obligation.
+    risks = {}
+    for record in rd["reviews"]:
+        if record["stage"] in ("pre", "post"):
+            for key, risk in review_risks(rd, record["report"]).items():
+                require(risks.setdefault(key, risk) == risk, "待验风险标识已指向不同内容")
+    return risks
+
+
+def blind_envelope(row, report):
+    return dict(life["envelope"](row, report), phase="blind")
+
+
+def verify_blind(flow, task, rd, row, blind):
+    report = blind["report"]
+    fields(report, ("observationFiles",), ())
+    envelope = blind_envelope(row, report)
+    receipt = flow.host["require_receipt"](flow.project, row["executor"], life["canonical"](envelope),
+                                           parent=row["dispatcher"], previous=blind.get("receipt"), role=row["role"],
+                                           history=True, issued_at=life["request_issued_at"](row))
+    require(receipt["thread"] == row["executor"] and receipt["parent"] == row["dispatcher"]
+            and receipt == blind.get("receipt", receipt), "盲探与当前独验会话不符")
+    observations = observations_from_files(flow.project, "test", report)["observations"]
+    review = dict(envelope, recordedAt=blind["recordedAt"])
+    for obs in observations:
+        require((obs.get("case"), obs.get("scope")) in applicable(rd) and obs.get("environment") == rd["environment"]
+                and obs.get("mode") == "actual" and obs.get("verdict") == "pass" and obs.get("exploration")
+                and obs.get("exploratory") is True
+                and not {"riskId", "unlock"}.intersection(obs), "盲探须先提交独立实测原件，复现失败请直接交失败回执")
+        observation_proof(task, rd, review, obs, original_record(flow.project, obs))
+    return receipt
+
+
+def unlock_key(row, risks):
+    return digest([row["version"], row["executor"], row["blind"], risks])
+
+
+def accept_blind(flow, task, rd, row, args):
+    require(not flow.preview and row and row["stage"] == "test" and row["state"] == "running"
+            and not row.get("stale") and args.data is None and args.by == "main"
+            and (not args.thread or args.thread == row["executor"]), "盲探仅可核收本次独验会话的原始答复")
+    risks = pending_risks(rd)
+    require(risks, "本单没有待下发的风险")
+    if "blind" not in row:
+        result = child(flow, row, row["executor"], history=True, check="require_terminal")
+        require(result["status"] == "completed" and not result.get("unresolvedStart"), "盲探未完成")
+        answers = [flow.host["_answer_payload"](text) for text in result["answers"]]
+        require(len(answers) == 1 and isinstance(answers[0], dict)
+                and answers[0] == blind_envelope(row, answers[0].get("report")), "请先提交唯一独立盲探原件")
+        blind = dict(report=answers[0]["report"], recordedAt=datetime.now(timezone.utc).isoformat())
+        blind["receipt"] = verify_blind(flow, task, rd, row, blind)
+        row["blind"] = blind
+        row["history"].append(dict(action="blind", at=blind["recordedAt"], main=flow.host["main_thread"](flow.project)))
+    else:
+        verify_blind(flow, task, rd, row, row["blind"])
+    return dict(effect="verify-risks", request=row, targets=[row["executor"]], risks=list(risks.values()),
+                unlock=unlock_key(row, risks), template=life["envelope"](row, {}))
+
+
+def risk_closure(task, rd, review, flow=None):
+    report = review["report"]
+    if not assessment(report):
+        return
+    row = task["dispatches"][review["request"]]
+    risks = pending_risks(rd)
+    closures = [obs for obs in report["observations"] if "riskId" in obs or "unlock" in obs]
+    if not risks:
+        require(not closures and not row.get("blind"), "未登记的风险关闭记录")
+        return
+    blind = row.get("blind")
+    require(blind and blind["receipt"]["thread"] == row["executor"] and blind["receipt"]["parent"] == row["dispatcher"]
+            and [h["at"] for h in row["history"] if h["action"] == "blind"] == [blind["recordedAt"]],
+            "待验风险必须先核收独立盲探原件，再解锁逐项实测")
+    if row.get("receipt"):
+        require(blind["receipt"]["turn"] != row["receipt"]["turn"], "盲探和关闭证据须分两次提交")
+    if flow is not None:
+        verify_blind(flow, task, rd, row, blind)
+    refs = {(r["source"], r["sha256"]) for r in blind["report"]["observationFiles"]}
+    originals = [o for o in report["observations"] if (o["source"], o["sha256"]) in refs]
+    require(refs and len(refs) == len(originals) and refs == {(o["source"], o["sha256"]) for o in originals}
+            and all(o.get("exploration") and o.get("exploratory") is True and not o.get("riskId")
+            and timestamp(o["at"]) <= timestamp(blind["recordedAt"]) for o in originals),
+            "最终验收须包含已核收的完整盲探原件")
+    require(len(closures) == len(risks) and {o.get("riskId") for o in closures} == risks.keys()
+            and len({o["source"] for o in closures}) == len(closures), "待验风险未逐项关闭或证据重复")
+    for obs in closures:
+        risk = risks[obs["riskId"]]
+        require(obs.get("unlock") == unlock_key(row, risks) and timestamp(obs["at"]) > timestamp(blind["recordedAt"])
+                and obs["mode"] == "actual" and obs["verdict"] == "pass" and obs.get("readback")
+                and all(obs[k] == risk[k] for k in ("case", "scope", "input", "expected")),
+                "须用解锁后的真实操作与业务回读逐项关闭风险：" + risk["id"])
+
+
+def check_exploration(rd, report):
+    if rd.get("exploration"):
+        require(any(o.get("exploration") and o["mode"] == "actual" for o in report["observations"]),
+                "请在实际观察原件的 exploration 说明从原话推演并验证的风险")
+        require("untested" in report, "请单列范围外未测项 untested，没有时填空数组")
+        life["string_list"](report["untested"])
+        if "regression" in report:
+            text_fields(report, "regression")
+
+
+def real_checks(project, report, rd, stage, task, review, mapping=None, *, flow=None):
     business_checks(rd)
     observations = life["common"]["object_list"](report, "observations")
     allowed = applicable(rd, mapping)
@@ -435,7 +661,8 @@ def real_checks(project, report, rd, stage, task, review, mapping=None):
                 "验证环境、用例或适用端与本轮授权不符")
         if row["verdict"] == "pass":
             require(row["mode"] == "actual", "模拟不能替代真实执行")
-            seen.add(key)
+            if not row.get("exploratory"):
+                seen.add(key)
         observation_proof(task, rd, review, row, original_record(project, row))
     milestones = life["common"]["object_list"](report, "milestones")
     labels = set()
@@ -448,6 +675,8 @@ def real_checks(project, report, rd, stage, task, review, mapping=None):
                 and all(o["verdict"] == "pass" for o in observations), "未覆盖全部用例、端或仍有失败")
         check_carry(task, rd, observations, stage)
         if stage == "test":
+            check_exploration(rd, report)
+            risk_closure(task, rd, review, flow)
             require(all(b["status"] in ("closed", "recheck") for b in task.get("bugs", [])), "仍有未修复缺陷")
             defects = pending_retests(task, rd)
             pending = {b["id"] for b in defects}
@@ -507,7 +736,7 @@ def execution_checks(flow, task, rd, review):
     mapping = life["acceptance_scopes"](target)
     require(life["target_version"](item, target) == rd["target"] and rd.get("acceptanceScope", mapping) == mapping,
             "实测目标或适用端与原稿不符")
-    real_checks(flow.project, review["report"], rd, review["stage"], task, review, mapping)
+    real_checks(flow.project, review["report"], rd, review["stage"], task, review, mapping, flow=flow)
 
 
 def check_report(flow, row, report, rd, task):
@@ -522,7 +751,7 @@ def check_report(flow, row, report, rd, task):
             life["ui_review"](flow.model, item, life["current"](item), report, flow=flow)
         if goal:
             target = life["current"](life["owner"](flow.model, task))
-            life["intents"]()["check_goal"](report, target, task["intent"], submitting=True)
+            life["intents"]()["check_goal"](flow.model, report, target, task["intent"], submitting=True)
         life["dual"](report)
     elif stage in life["SOLUTION"]:
         life["solutions"]()["check_report"](stage, report)
@@ -568,6 +797,10 @@ def check_report(flow, row, report, rd, task):
                 fix_progress(flow, task, prior, row["progressSource"], submitted=fingerprint)
     else:
         passed = assessment(report)
+        if stage in ("pre", "post"):
+            known = pending_risks(rd)
+            for key, risk in review_risks(rd, report, project).items():
+                require(known.get(key, risk) == risk, "待验风险标识重复或内容改变")
         if stage in ("integration", "test"):
             execution_checks(flow, task, rd, life["envelope"](row, report))
         bugs = life["common"]["object_list"](report, "bugs")
@@ -614,6 +847,9 @@ def split_plan(rd, data):
     fields(data, ["parts", "lead"], ["git"])
     parts = life["common"]["object_list"](data, "parts")
     require(len(parts) >= 2, "并行开发至少需要两份独立分工")
+    require("steps" not in rd and ("cases" in life["planning_stages"](rd)
+            or "git" in data and rd.get("useCriteria") and rd["integration"] == "required"),
+            "多人开发须另开轮次，独立提交方案并审核用例或核对跨端独审依据")
     plan = {"lead": data["lead"]}
     folders = set()
     branches = set()
@@ -684,6 +920,7 @@ def split_paths(project, rd):
 
 
 def development_open(task, rd, data, row):
+    require("implementation" not in rd, "负责人已交稿，不能重复派开发单")
     if data is None or data == {}:
         require("split" not in rd or row, "本轮已分端，请指定 part，不能改为单人")
         return row.get("part") if row else None
@@ -806,8 +1043,89 @@ def verify_dependencies(model, rd):
             "前置交付已变化或缺少原版本，请按新轮次重新核验")
 
 
+def submit(flow, task, args):
+    """The main thread can own implementation, never a specialist verdict."""
+    rd = life["delivered"](task)
+    require(rd and rd["round"] == args.round and life["checked"](rd, "start") and life["checked"](rd, "cases"),
+            "请先核准本轮实施步骤和验收依据")
+    require("steps" in rd and rd.get("files") and "expectations" in rd and not rd.get("archive")
+            and not rd.get("split") and not rd.get("delivery") and (args.bug or not rd.get("batch")),
+            "负责人交稿须有已核准的单人实施步骤、文件范围和验收预期")
+    require(not any(r["stage"] == "develop" and r["round"] == args.round
+                    for r in task.get("dispatches", {}).values()), "本轮已委派开发，请核收原单")
+    main = flow.host["main_thread"](flow.project)
+    report = args.data
+    files = code_files(flow.project, report, rd)
+    require(files.keys() == set(rd["files"]), "请逐项交回本轮候选，不能遗漏已登记文件")
+    evidence(flow.project, report.get("selfTest"))
+    require(life["project_source_name"](flow.project, report["selfTest"]["source"]) not in
+            {life["project_source_name"](flow.project, name) for name in files}, "请单独提供负责人自测原件")
+    if args.bug:
+        submit_correction(task, rd, main, args.bug, report)
+    else:
+        saved = rd.setdefault("implementation", dict(thread=main, version=development_key(task, rd),
+                                                     recordedAt=datetime.now(timezone.utc).isoformat(), report=report))
+        require(saved["thread"] == main and saved["report"] == report, "已有不同的负责人交稿，请核对原件并另开一轮")
+        rd.setdefault("candidate", report)
+        if not rd.get("queryExemption") and not rd["reviews"]:
+            record_query_diff(flow, rd)
+    # The transaction now has the writer's exact manifest. Only those pins can be
+    # replaced. Recheck all authorizations and originals before persisting anything.
+    flow.execution(task, args.round)
+    life["solutions"]()["check_current"](life["owner"](flow.model, task), rd)
+    checked_candidate(flow, task, rd)
+    return dict(candidateKey=candidate_key(task, rd), verification=check_order(rd))
+
+
+def submit_correction(task, rd, main, key, report):
+    """A first, bounded correction belongs to the original writer and the signed failure."""
+    require(rd.get("implementation", {}).get("thread") == main and rd.get("impact") in ("query", "local"),
+            "仅原负责人可修复单端简单缺陷，其他情况请派修复工程师")
+    if "correction" in rd:
+        fix = rd["correction"]
+        require(fix["batch"]["bugs"] == [key] and fix["report"] == report and rd["batch"] == fix["batch"],
+                "本轮已修过，请按原缺陷派修复工程师")
+        return
+    bug = life["get"](task.get("bugs", []), key)
+    require(not rd.get("batch") and life["failed_check"](rd) and bug["status"] == "open"
+            and bug["round"] == rd["round"] and len(bug["findings"]) == 1
+            and not any(r["state"] in ("pending", "running", "delivering") or
+                        r["stage"] == "fix" and r["round"] == rd["round"] for r in task["dispatches"].values()),
+            "仅可处理当前首次失败的单一缺陷，请先核对在途工作或另派修复工程师")
+    failure = rd["reviews"][-1]
+    batches = task.setdefault("batches", [])
+    batch = dict(ownerFix=True, request=failure["request"], index=len(batches) + 1, round=rd["round"],
+                 bugs=[key], scope=[bug["scope"]], files=rd["files"], candidate=candidate_key(task, rd))
+    text_fields(report, "rootCause", "fixedAt")
+    batches.append(dict(batch, executor=main, status="recheck", rootCause=report["rootCause"], changes=report["after"],
+                        startedAt=failure["recordedAt"], fixedAt=report["fixedAt"]))
+    bug["status"] = "recheck"
+    rd.update(correction=dict(thread=main, batch=batch, recordedAt=datetime.now(timezone.utc).isoformat(), report=report),
+              batch=batch, candidate=report)
+
+
 def candidate_key(task, rd):
-    return digest([development_key(task, rd), rd["candidate"], rd.get("batch")])
+    basis = [development_key(task, rd), rd["candidate"], rd.get("batch")]
+    if "implementation" in rd:
+        basis.append(rd["implementation"])
+    if "queryExemption" in rd:
+        basis.append(rd["queryExemption"])
+    if rd.get("batch") and "correction" in rd:
+        basis.append(rd["correction"])
+    return digest(basis)
+
+
+def original_implementation(flow, task, rd):
+    if "split" in rd:
+        return verify_summary(flow, task, rd)
+    if "implementation" in rd:
+        saved = rd["implementation"]
+        require("steps" in rd and rd.get("files") and saved["version"] == development_key(task, rd)
+                and {f["source"] for f in saved["report"]["files"]} == set(rd["files"])
+                and not latest(rd["reviews"], "develop"), "负责人交稿与本轮开发依据不一致")
+        flow.verify_implementation(saved)
+        return saved["report"]
+    return flow.verify(latest(rd["reviews"], "develop"), development_key(task, rd), "develop", task)
 
 
 def verify_candidate_receipt(flow, task, rd):
@@ -819,10 +1137,8 @@ def verify_candidate_receipt(flow, task, rd):
             "该候选的原依据已失效，请按新轮次重新核验")
     if stage == "fix":
         verify_repairs(flow, task, rd)
-    elif "split" in rd:
-        require(verify_summary(flow, task, rd) == rd["candidate"], "候选实现与分端汇总不一致")
     else:
-        require(flow.verify(row, development_key(task, rd), stage, task) == rd["candidate"], "候选实现与原件不一致")
+        require(original_implementation(flow, task, rd) == rd["candidate"], "候选实现与原件不一致")
 
 
 def verify_repairs(flow, task, rd):
@@ -831,10 +1147,30 @@ def verify_repairs(flow, task, rd):
         before = repair_baseline(task, rd)
         verify_candidate_receipt(flow, task, before)
     else:
-        original = (verify_summary(flow, task, rd) if "split" in rd else
-                    flow.verify(latest(rd["reviews"], "develop"), development_key(task, rd), "develop", task))
+        original = original_implementation(flow, task, rd)
         before = {**rd, "candidate": original, "batch": None}
     origin = development_origin(task, rd)
+    if "correction" in rd:
+        fix = rd["correction"]
+        batch = fix["batch"]
+        report = fix["report"]
+        require(type(batch["index"]) is int and 1 <= batch["index"] <= len(task["batches"]), "修复批次序号无效")
+        index = next((i for i, r in enumerate(rd["reviews"]) if r["request"] == batch["request"]), None)
+        require(index is not None, "负责人修复缺少首次失败原件")
+        failure = verify_failure(flow, task, before, rd["reviews"][:index + 1], batch, timestamp(report["fixedAt"]))
+        charged = task["batches"][batch["index"] - 1]
+        require(batch.get("ownerFix") and charged["executor"] == fix["thread"] == rd["implementation"]["thread"]
+                and all(charged[k] == v for k, v in batch.items()) and batch["candidate"] == candidate_key(task, before)
+                and batch["round"] == rd["round"] and batch["files"] == rd["files"]
+                and len(failure["report"]["bugs"]) == len(batch["bugs"]) == 1
+                and timestamp(failure["recordedAt"]) <= timestamp(report["fixedAt"]) <= timestamp(fix["recordedAt"])
+                and report["selfTest"] != before["candidate"]["selfTest"], "负责人修复与原失败、时间或自测不符")
+        flow.verify_owner_failure(task, before, failure)
+        flow.verify_implementation(fix)
+        initial = {f["source"]: f["sha256"] for f in before["candidate"]["files"]}
+        updated = {f["source"]: f["sha256"] for f in report["files"]}
+        require(initial.keys() <= updated.keys() and updated != initial, "修复未改变当前实现或遗漏原文件")
+        before = {**rd, "candidate": report, "batch": batch}
     files = code_files(flow.project, before["candidate"], origin, historical=True)
     for index, record in enumerate(rd["reviews"]):
         if record["stage"] != "fix":
@@ -865,8 +1201,7 @@ def verify_repairs(flow, task, rd):
             and before["candidate"] == rd["candidate"], "修复交稿与最终候选不符")
 
 
-def verify_repair_events(flow, task, before, history, first, row, charged, report):
-    batch = row["batch"]
+def verify_failure(flow, task, before, history, batch, start):
     require(history and history[-1]["stage"] in check_order(before), "修复批次缺少对应的原始发现")
     failure = history[-1]
     if "diagnosis" in batch:
@@ -880,11 +1215,6 @@ def verify_repair_events(flow, task, before, history, first, row, charged, repor
         key = digest([key, prior])
     verdict = flow.verify(failure, key, failure["stage"], task)
     require(verdict.get("kind") == "code" and not assessment(verdict), "修复批次缺少代码缺陷")
-    start = started_at(first)
-    # Older writers saved the time of recording creation, truncated to the second.
-    created = next((timestamp(h["at"]) for h in first["history"] if h["action"] == "created"), None)
-    logged = timestamp(charged["startedAt"])
-    require(created and logged in (start, created.replace(microsecond=0)), "修复批次启动时间与原单不符")
     scopes = set()
     for key in batch["bugs"]:
         issue = life["get"](verdict["bugs"], key)
@@ -896,6 +1226,16 @@ def verify_repair_events(flow, task, before, history, first, row, charged, repor
         require(issue["scope"] == bug["scope"] and issue["scope"] in before["scope"], "修复缺陷范围与原件不符")
         scopes.add(issue["scope"])
     require(scopes and sorted(scopes) == batch["scope"], "修复批次与缺陷对应端不符")
+    return failure
+
+
+def verify_repair_events(flow, task, before, history, first, row, charged, report):
+    start = started_at(first)
+    verify_failure(flow, task, before, history, row["batch"], start)
+    # Older writers saved the time of recording creation, truncated to the second.
+    created = next((timestamp(h["at"]) for h in first["history"] if h["action"] == "created"), None)
+    logged = timestamp(charged["startedAt"])
+    require(created and logged in (start, created.replace(microsecond=0)), "修复批次启动时间与原单不符")
     fixed = event_time(row, report["fixedAt"], "修复")
     require(fixed >= start and report["fixedAt"] == charged["fixedAt"], "修复时间与原件或启动顺序不符")
 
@@ -919,6 +1259,15 @@ def check_git_candidate(project, task, rd, *, repair=None):
         require(head == expected, "集成提交已变化，请核对原候选并重新审核")
 
 
+def query_diff(flow, rd):
+    return life["verification"]()["safe_query"](flow.project, rd, worktrees()["git"], life["common"]["source_tools"]()[0])
+
+
+def record_query_diff(flow, rd):
+    if rd.get("queryBase") and query_diff(flow, rd):
+        rd["queryExemption"] = digest([rd["queryBase"], rd["candidate"]])
+
+
 def checked_candidate(flow, task, rd, *, newer_files=None):
     verified_candidate(flow, task, rd)
     origin = development_origin(task, rd)
@@ -927,6 +1276,8 @@ def checked_candidate(flow, task, rd, *, newer_files=None):
     if not rd.get("delivery"):
         check_git_candidate(flow.project, task, rd)
     code_files(flow.project, rd["candidate"], origin, newer_files=newer_files)
+    if "queryExemption" in rd and not rd.get("batch") and newer_files is None:
+        require(query_diff(flow, rd), "候选实际差异或调用方已变化，请重新核对代码前审")
 
 
 def verify_carried_repairs(flow, task, rd):
@@ -937,7 +1288,18 @@ def verify_carried_repairs(flow, task, rd):
             issue = life["get"](flow.verify(finding, finding["version"], origin["stage"], task)["bugs"], bug["id"])
             require(issue["scope"] == bug["scope"] and issue["title"] == bug["title"]
                     and all(issue[k] == origin[k] for k in ("source", "sha256")), "跨轮缺陷与原始记录不符")
-            if previous["round"] != rd["round"]:
+            if previous["round"] == rd["round"]:
+                continue
+            if life["uses_criteria"](previous):
+                item = life["subject"](flow.model, previous["object"])
+                target = item["drafts"][previous["revision"] - 1]
+                if "confirmed" not in target:
+                    review = life["impact_review"](flow.model, target, previous)
+                    report = flow.verify(review, previous["target"], "requirements", item)
+                    life["intents"]()["check_goal"](flow.model, report, target, previous["intent"], previous)
+                else:
+                    life["intents"]()["goal_for"](flow.model, target, previous["intent"], previous)
+            else:
                 design = latest(previous["reviews"], "design")
                 version = digest([scope_key(task, previous), "design", previous["generation"]["design"]])
                 require(flow.verify(design, version, "design", task) == previous["cases"], "跨轮原用例与设计稿不符")
@@ -946,6 +1308,9 @@ def verify_carried_repairs(flow, task, rd):
         batch = next((b for b in reversed(task.get("batches", []))
                       if b["round"] == bug["round"] and bug["id"] in b["bugs"]), None)
         require(batch, "跨轮缺陷缺少修复批次")
+        if batch.get("ownerFix"):
+            verify_repairs(flow, task, task["rounds"][batch["round"] - 1])
+            continue
         request = batch.get("resumedBy", batch["request"])
         row = task["dispatches"].get(request)
         repair = row and next((r for r in task["rounds"][row["round"] - 1]["reviews"]
@@ -993,6 +1358,12 @@ def retest_times(task, record, *, historical=False):
 
 
 def check_order(rd):
+    if rd.get("stop") == "plan":
+        return ()
+    if (rd.get("impact") == "query" and not rd.get("batch")
+            and (rd.get("queryExemption") or "proofVersion" not in rd and
+                 (rd.get("delivery") or latest(rd["reviews"], "test") and not latest(rd["reviews"], "pre")))):
+        return ("test",)
     return ("pre", "integration", "post", "test") if rd["integration"] == "required" else ("pre", "test")
 
 
@@ -1019,6 +1390,8 @@ def verified_step(flow, task, rd, stage, key, *, repair_files=()):
         for bug in report.get("bugs", []):
             finding_time(task["dispatches"][record["request"]], report, bug)
         verify_bug_sources(flow.project, report, repair_files=repair_files)
+        if stage in ("pre", "post"):
+            review_risks(rd, report, flow.project)
         if stage in ("integration", "test"):
             execution_checks(flow, task, rd, record)
             if stage == "test" and rd.get("delivery") and report.get("retested"):
@@ -1196,6 +1569,11 @@ def before_repair(task, batch):
                 return {**rd, "candidate": review["report"], "batch": prior}
         elif review["stage"] == "develop":
             return {**rd, "candidate": rd.get("summary", review)["report"], "batch": None}
+    if "implementation" in rd:
+        fixed = rd.get("correction")
+        if fixed and fixed["batch"]["index"] < batch["index"]:
+            return {**rd, "candidate": fixed["report"], "batch": fixed["batch"]}
+        return {**rd, "candidate": rd["implementation"]["report"], "batch": None}
     raise ValueError("请核对修复前的交稿原件")
 
 
@@ -1557,7 +1935,7 @@ def binding(flow, task, args, row, *, part=None):
     if stage == "pm":
         return digest([item["id"], item.get("detail"), len(item.get("drafts", []))]), None
     if stage == "requirements":
-        flow.verify_target(item)
+        require("confirmed" not in flow.verify_target(item), "需要产品兜底时请先补正目标，再独立复核")
         return life["target_version"](item), None
     if stage == "ui" or stage.startswith("archive-"):
         collecting = settling(flow, task, args, row)
@@ -1581,6 +1959,8 @@ def binding(flow, task, args, row, *, part=None):
     rd = flow.round(task, args.round, collecting_failure=collecting)
     require(not rd.get("archive"), "指定轮次已归档，请开新轮")
     scope = scope_key(task, rd)
+    if stage in ("plan", "design", "cases"):
+        require(stage in life["planning_stages"](rd), "该项已合并，按 prepare 返回的阶段执行")
     if stage in ("plan", "design"):
         return digest([scope, stage, rd["generation"][stage]]), rd
     if stage == "cases":
@@ -1694,6 +2074,8 @@ def advance(flow, task, row, rd):
             for key in batch["bugs"]:
                 life["get"](task["bugs"], key)["status"] = "recheck"
         rd["candidate"] = report
+        if stage == "develop":
+            record_query_diff(flow, rd)
     elif stage in life["CHECKS"]:
         findings(task, rd, record)
         if rd.get("batch") and not assessment(report):
@@ -1810,7 +2192,8 @@ def terminal_snapshot(flow, row, rd, task, thread=None, *, issuing=False):
         value = flow.host["_answer_payload"](text)
         if isinstance(value, dict) and value == life["envelope"](row, value.get("report")):
             try:
-                check_report(flow, row, value["report"], report_round(task, row, rd), task)
+                full = observations_from_files(flow.project, row["stage"], value["report"])
+                check_report(flow, row, full, report_round(task, row, rd), task)
             except (ValueError, TypeError, KeyError):
                 continue
             raise ValueError("已有匹配原始回执，须先按原请求核对，不得重派")
@@ -1885,6 +2268,8 @@ def author_record(model, task, row):
     if stage == "pre" and rd.get("priorFix"):
         rd = development_origin(task, rd, author=True)
         previous = rd["reviews"]
+    if stage == "pre" and "implementation" in rd:
+        return None
     if stage == "pre" and "split" in rd:
         lead = rd.get("summary", {}).get("request")
         author = next((r for r in previous if r["request"] == lead and r["stage"] == "develop"), None)
@@ -1899,14 +2284,19 @@ def author_record(model, task, row):
 def verify_author(model, task, row):
     stage = row["stage"]
     author = author_record(model, task, row)
-    if stage == "requirements" or author:
-        require(row["owner"] != row["main"] and row.get("ownerRole") in AUTHORS[stage], "须由本阶段实际发起人请审")
-        if author:
-            require(row["ownerRole"] == author["role"] and row["owner"] == author["receipt"]["thread"]
-                    and row.get("ownerParent", row["main"]) == author["receipt"]["parent"],
-                    "发起人与本阶段实际交付人不一致")
+    if stage == "requirements" and not author:
+        item = life["owner"](model, task)
+        target = next(d for d in item["drafts"] if life["target_version"](item, d) == row["version"])
+        if target.get("author") != "main":
+            require(row["owner"] != row["main"] and row.get("ownerRole") == "lw-pm",
+                    "未查到本任务原型的实际交付人，请先核收设计稿原件")
         else:
-            require(row["ownerRole"] == "lw-pm", "未查到本任务原型的实际交付人，请先核收设计稿原件")
+            require(row["owner"] == row["main"], "须由交稿的负责人请审")
+    elif author:
+        require(row["owner"] != row["main"] and row.get("ownerRole") in AUTHORS[stage], "须由本阶段实际发起人请审")
+        require(row["ownerRole"] == author["role"] and row["owner"] == author["receipt"]["thread"]
+                and row.get("ownerParent", row["main"]) == author["receipt"]["parent"],
+                "发起人与本阶段实际交付人不一致")
     else:
         require(row["owner"] == row["main"], "本阶段须由主会话发起")
     if row["via"] == "direct":
@@ -2008,6 +2398,9 @@ def collect(flow, task, args, row):
             value = flow.host["_answer_payload"](text)
             if isinstance(value, dict) and value == life["envelope"](row, value.get("report")):
                 reports[digest(value)] = value["report"]
+        if not reports and row["stage"] == "test" and pending_risks(request_round(task, row)):
+            step.action = "blind"
+            return dispatch(flow, task, step)
         require(len(reports) == 1, "缺少唯一匹配回执，请查原单，不得重派")
         step.action, step.data = "receipt", next(iter(reports.values()))
         result = dispatch(flow, task, step, collecting=True)
@@ -2031,6 +2424,11 @@ def dispatch(flow, task, args, *, collecting=False):
         return collect(flow, task, args, row)
     role = ROLES[stage]
     main = flow.host["main_thread"](flow.project)
+    if action == "blind":
+        require(stage == "test" and row and row["state"] == "running", "请先登记本次独验执行者")
+        version, rd = binding(flow, task, args, row)
+        require(row["version"] == version, "盲探候选已变化")
+        return accept_blind(flow, task, rd, row, args)
     if action == "summarize":
         require(stage == "develop" and row and row.get("part") and row["state"] == "done", "请先核收分端开发单")
         rd = request_round(task, row)
@@ -2102,6 +2500,8 @@ def dispatch(flow, task, args, *, collecting=False):
         if parent != main:
             proposed["ownerParent"] = parent
         verify_author(flow.model, task, proposed)
+        if initiator == main and stage in ("requirements", "pre"):
+            extra["mainAuthor"] = True
         if initiator != main:
             verify_owner(flow, proposed)
         if proxy:
@@ -2162,6 +2562,13 @@ def dispatch(flow, task, args, *, collecting=False):
             original, stopped_answers = terminal_snapshot(flow, row, rd, task, args.thread)
             extra.update(original)
         elif action == "receipt":
+            full = observations_from_files(flow.project, stage, args.data)
+            if row["state"] == "delivering":
+                require(bool(row.get("observationFiles")) == (full is not args.data), "原回执格式已变化")
+            if full is not args.data:
+                row["observationFiles"] = True
+                args = copy(args)
+                args.data = full
             check_report(flow, row, args.data, report_round(task, row, rd), task)
             if (collecting and not stale and row["via"] == "direct" and row["owner"] != row["main"]
                     and life["clean_review"](stage, args.data)):
@@ -2297,6 +2704,16 @@ def dispatch(flow, task, args, *, collecting=False):
                 out["integrationBranch"] = split["git"]["branch"]
         if stage == "requirements":
             item = life["owner"](flow.model, task)
+            target = life["current"](item)
+            if "delta" in target:
+                grant = life["intents"]()["recorded"](flow.model, task, task["intent"])
+                old, _ = life["intents"]()["delta_basis"](task, grant)
+                out.update(delta=target["delta"], previousPlan=old["plan"], previousExpectations=old.get("expectations", {}),
+                           proposed=life["delta_scope"](task, grant))
+                if old.get("delivery"):
+                    keep = grant["terms"]["delta"]["retained"]
+                    out.update(previousDelivery=old["delivery"], retainedCases=life["intents"]()["retained_cases"](old, grant["terms"]),
+                               reviewRules=[rule for rule in target["acceptance"] if rule not in keep])
             try:
                 partial = life["ui_review"](flow.model, item, life["current"](item), flow=flow)
                 if ("intent" not in task and "goal" not in partial or
@@ -2309,6 +2726,13 @@ def dispatch(flow, task, args, *, collecting=False):
                              **life["get"](flow.model["receipts"], task["intent"])["result"]["terms"]}
         if rd and "expectations" in rd:
             out["expectations"] = rd["expectations"]
+            if rd.get("inputs"):
+                out["inputs"] = rd["inputs"]
+            out.update(planning=life["planning_stages"](rd), verification=check_order(rd))
+            if "steps" in rd:
+                out["steps"] = rd["steps"]
+            if life["uses_criteria"](rd):
+                out["criteria"] = rd["cases"]["cases"]
             if stage in ("integration", "post"):
                 out["integrationCases"] = sorted(integration_pairs(rd, applicable(rd)))
         if stage == "architecture-review":
@@ -2324,8 +2748,20 @@ def dispatch(flow, task, args, *, collecting=False):
             out["tdd"] = dispatched_tdd(rd, updated)
             if stage in ("develop", "fix"):
                 out["template"]["report"]["tdd"] = out["tdd"]
+        if stage in ("pre", "post") and rd.get("proofVersion") == 2:
+            out["template"]["report"]["risks"] = []
+            out["packet"] = execution_packet(task, rd, updated)
+        if stage == "test" and pending_risks(rd):
+            out["blindTemplate"] = blind_envelope(updated, {"observationFiles": []})
+            if "intent" in out:
+                out["intent"].pop("delta", None)
+            out.pop("steps", None)
         if stage in ("test", "integration"):
             out.update(candidateKey=candidate_key(task, rd))
+            if rd.get("proofVersion") == 2:
+                out["packet"] = execution_packet(task, rd, updated)
+            if stage == "test" and rd.get("exploration"):
+                out["exploration"] = True
             if rd.get("linkedOperations"):
                 out["linkedOperations"] = True
     if out["effect"] == "relay":

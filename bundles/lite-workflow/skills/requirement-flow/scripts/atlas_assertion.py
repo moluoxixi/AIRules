@@ -150,16 +150,31 @@ def transport_only(text, *, response=False, deployment=False):
     return bool(prose != text or paths or signals) and not CONNECTORS.sub("", rest)
 
 
-def complete(value):
+def complete(value, *, explicit=False):
     if isinstance(value, dict):
-        return bool(value) and all(isinstance(k, str) and k.strip() and complete(v) for k, v in value.items())
+        for key, child in value.items():
+            if not isinstance(key, str) or not key.strip():
+                return False
+            # A nested business key inside headers must not re-enable nullable fields.
+            field = field_name(key, explicit=explicit) if explicit is not None else ""
+            if not field:
+                domain = None
+            elif field in BUSINESS:
+                domain = isinstance(child, dict)
+            else:
+                domain = explicit and (field not in GENERIC or field == "value" or isinstance(child, dict))
+            if not complete(child, explicit=domain):
+                return False
+        return bool(value)
     if isinstance(value, list):
-        return all(complete(v) for v in value)
+        return all(complete(v, explicit=explicit) for v in value)
+    if explicit and (value is None or value == ""):
+        return True
     return value is not None and (not isinstance(value, str) or bool(value.strip()))
 
 
 def business(value, name="response", *, explicit=False, response=False):
-    """Keep the typed business result. Only None denotes a lack of evidence."""
+    """Preserve explicit nulls in business objects without retaining filtered metadata."""
     if not name:
         return None
     if isinstance(value, dict):
@@ -172,7 +187,7 @@ def business(value, name="response", *, explicit=False, response=False):
                 if not isinstance(child, dict):
                     continue
             item = business(child, field, explicit=explicit or field in BUSINESS, response=response)
-            if item is not None:
+            if item is not None or explicit and child is None:
                 result[key] = item
         return result or None
     generic = name in GENERIC and not (explicit and name == "value")
@@ -180,7 +195,8 @@ def business(value, name="response", *, explicit=False, response=False):
         if not value and not generic:
             return []  # An empty recipient list is an observed outcome.
         return [item for child in value
-                if (item := business(child, name, explicit=explicit, response=response)) is not None] or None
+                if (item := business(child, name, explicit=explicit, response=response)) is not None
+                or explicit and child is None] or None
     if generic and name not in ("status", "状态"):
         return None
     if isinstance(value, str):

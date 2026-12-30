@@ -298,7 +298,7 @@ class LifecycleFixture(unittest.TestCase):
 
     def dispatch(self, key, stage, *, request=None, action="open", data=None, more=()):
         if action == "open" and "--owner" not in more:
-            if stage == "requirements":
+            if stage == "requirements" and self.target.get("author") != "main":
                 more = (*more, "--owner", "pm", "--owner-role", "lw-pm")
             if stage in ("cases", "pre", "post"):
                 author = {"cases": "design", "pre": "develop", "post": "integration"}[stage]
@@ -319,6 +319,8 @@ class LifecycleFixture(unittest.TestCase):
         thread = "t" + str(self.n)
         if callable(report):
             report = report()
+        if stage in ("pre", "post") and report.get("verdict") == "pass" and "risks" not in report:
+            report = dict(report, risks=[])
         # AT is the shared fixture placeholder, never an actual event time.
         for bug in report.get("bugs", []):
             if bug.get("foundAt") == AT:
@@ -335,7 +337,8 @@ class LifecycleFixture(unittest.TestCase):
                 if task["rounds"][-1].get("linkedOperations"):
                     obs.setdefault("operation", f"{stage}-{self.n}-{obs['case']}")
                 proof = document(task, task["rounds"][-1], row["template"], obs)
-                obs.update(self.file(f"evidence-{key}-{self.n}-{i}.json", json.dumps(proof)))
+                folder = ".requirements/" if task["rounds"][-1].get("queryExemption") else ""
+                obs.update(self.file(f"{folder}evidence-{key}-{self.n}-{i}.json", json.dumps(proof)))
             for i, milestone in enumerate(report.get("milestones", [])):
                 milestone.update(at=execution_at, candidateKey=row["candidateKey"])
                 document = self.tools["life"]["dispatcher"]()["milestone_document"]
@@ -398,6 +401,50 @@ class LifecycleFixture(unittest.TestCase):
                                                   for rule in self.target["acceptance"]},
                                  "coverage": {rule: "对照本人决定核对写入及回读" for rule in self.target["acceptance"]}}}
 
+    def read_only_goal(self, impact="query", reviewed="query", *links):
+        self.target.pop("ui")
+        self.target.update(title="按天查询", detail="保留当日有交集的班次", acceptance=["跨夜可见", "零点结束不显示"])
+        self.file("spec.md", self.target["detail"])
+        args = ("open", "--key", "T1", "--title", "查班", "--source", "spec.md", *links)
+        terms = self.terms(impact=impact, goal="按日查班", acceptance=["跨夜可见"], counterexamples=["零点结束不显示"])
+        self.reject(*args, data=dict(terms, impact="skip"), message="任务影响")
+        if impact != "full":
+            self.reject(*args, data=dict(terms, review=["cases"]), message="指定审核")
+            self.reject(*args, data=dict(terms, counterexamples=[]), message="反例")
+        preview = self.permit(*args, data=terms)
+        self.assertEqual(len(preview["decisions"]), 1)
+        self.cmd(*args, data=terms)
+        self.cmd("draft", "T1", "--revision", 0, data=self.target)
+        report = self.goal_review()
+        report["goal"].update(impact=reviewed, expectations={"跨夜可见": "数量：1", "零点结束不显示": "数量：0"})
+        self.stage("requirements", report)
+        self.params.update(reason="按天查班")
+        self.design["cases"] = [dict(CASE, id="R" + str(i), rule=rule, expected=value)
+                                for i, (rule, value) in enumerate(report["goal"]["expectations"].items(), 1)]
+
+    def query_report(self):
+        return {**PASS, "untested": [], "observations": [
+            {**self.observations()["observations"][0], "case": "R" + str(i), "input": text,
+             "exploration": "测试自然日交界的分钟边界", **outcome({"数量": count})}
+            for i, (text, count) in enumerate((("00:01", 1), ("00:00", 0)), 1)]}
+
+    def confirmed_query(self, impact="query"):
+        self.file("spec.md", "查指定日期的班次，日初结束的不显示")
+        terms = self.terms(goal="按日查班", impact=impact, acceptance=["查跨夜至 00:01"],
+                           counterexamples=["查恰好结束于 00:00"], proposals=[],
+                           expectations={"查跨夜至 00:01": "数量：1", "查恰好结束于 00:00": "数量：0"})
+        self.params.update(reason="按日查班", steps="取已有班次交集，检查零点后可回退", files=["T1.py"])
+        self.approved("open", "--key", "T1", "--title", "按日查班", "--source", "spec.md", data=terms)
+        return terms
+
+    def owner_query(self, impact="query"):
+        self.confirmed_query(impact)
+        prepared = self.cmd("prepare", "T1", "--round", 1, data=self.params)
+        self.assertEqual(prepared["planning"], [])
+        self.assertEqual(list(prepared["verification"]), ["pre", "test"])
+        self.cmd("approve", "T1", "both", "--round", 1)
+        self.cmd("submit", "T1", "--round", 1, data=dict(self.code(), selfTest=self.proof))
+
     def plan_round(self, key="T1", authorize=True):
         self.cmd("prepare", key, "--round", self.round, data=self.params)
         self.stage("plan", self.plan, key)
@@ -425,8 +472,8 @@ class LifecycleFixture(unittest.TestCase):
                 "methods": "withdraw", "choices": "沿用现有服务"}
 
     def observations(self):
-        return {**PASS, "observations": [
-            {**self.proof, "case": "C1", "scope": scope, "environment": "本地隔离", "input": "撤回",
+        return {**PASS, "untested": [], "observations": [
+            {**self.proof, "exploration": "撤回后重新读取，确认待办与状态一起更新", "case": "C1", "scope": scope, "environment": "本地隔离", "input": "撤回",
              "at": AT, "mode": "actual", "verdict": "pass", "request": "POST", "response": "200",
              **outcome(WITHDRAWN)}
             for scope in self.params["scope"]]}
@@ -458,6 +505,361 @@ class LifecycleFixture(unittest.TestCase):
 
 
 class LifecycleTest(LifecycleFixture):
+    def test_confirmed_direct_query_cannot_skip_pre_by_self_assessment(self):
+        self.owner_query()
+        gate = self.cmd("resume", "T1")["gate"]
+        self.assertEqual(gate["testing"], "未执行")
+        self.assertFalse(gate["deliveryVerified"])
+        self.assertEqual(self.model()["tasks"][0]["rounds"][0]["reviews"], [])
+        with self.assertRaisesRegex(ValueError, "负责人"):
+            self.dispatch("T1", "develop")
+        with self.assertRaisesRegex(ValueError, "代码审核"):
+            self.dispatch("T1", "test", request="bypass")
+        self.stage("pre", PASS)
+        opened = self.stage("test", self.query_report())
+        self.assertEqual([c["expected"] for c in opened["criteria"]], ["数量：1", "数量：0"])
+        self.assertTrue(opened["exploration"])
+        task = self.model()["tasks"][0]
+        self.assertEqual([r["role"] for r in task["dispatches"].values()], ["lw-code-reviewer", "lw-tester"])
+        self.assertEqual(len(self.auth), 1)
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+        self.assertTrue(self.cmd("resume", "T1")["gate"]["deliveryVerified"])
+        self.threads["t1"]["answer"]["report"]["verdict"] = "fail"
+        gate = self.cmd("resume", "T1")["gate"]
+        self.assertEqual(gate["status"], "paused")
+        self.assertFalse(gate["deliveryVerified"])
+
+    def test_direct_examples_have_to_be_confirmed_and_cannot_replace_a_draft_review(self):
+        with patch.object(self, "approved", wraps=self.approved) as opened:
+            terms = self.confirmed_query()
+            args = (*opened.call_args.args[:2], "T2", *opened.call_args.args[3:])
+        self.reject(*args, data=dict(terms, expectations={}))
+        self.reject(*args, data=dict(terms, impact="full"))
+        self.reject(*args, data=terms, message="缺本人决定")
+        preview = self.permit(*args, data=terms)
+        self.assertIn("数量：0", preview["selected"]["question"])
+        self.reject("prepare", "T1", "--round", 1, data=dict(self.params, tdd=True))
+        self.reject("prepare", "T1", "--round", 1, data=dict(self.params, integration="required"))
+        self.target = dict(title="查班", detail="外部产品补充", source="spec.md", scope=["PC"],
+                           acceptance=list(terms["expectations"]), author="main")
+        self.cmd("draft", "T1", "--revision", 1, data=self.target)
+        self.reject("prepare", "T1", "--round", 1, data=self.params, message="独立")
+        report = self.goal_review()
+        report["goal"].update(impact="query", expectations=terms["expectations"])
+        self.stage("requirements", report)
+        self.cmd("prepare", "T1", "--round", 1, data=self.params)
+
+    def test_owner_needs_start_scope_and_original_self_test(self):
+        self.confirmed_query()
+        self.cmd("prepare", "T1", "--round", 1, data=self.params)
+        submit = ("submit", "T1", "--round", 1)
+        report = dict(self.code(), selfTest=self.proof)
+        self.reject(*submit, data=report)
+        self.cmd("approve", "T1", "both", "--round", 1)
+        gate = self.cmd("resume", "T1")["gate"]
+        self.assertIn("submit", gate["next"])
+        self.assertFalse(gate["deliveryVerified"])
+        self.reject(*submit, data=self.code())
+        self.reject(*submit, data=dict(report, selfTest=report["files"][0]), message="单独提供")
+        self.reject(*submit, data=dict(self.code("other"), selfTest=self.proof))
+        self.cmd(*submit, "--preview", data=report)
+        self.assertNotIn("candidate", self.model()["tasks"][0]["rounds"][0])
+        self.cmd(*submit, data=report)
+        self.cmd(*submit, data=report)
+        self.reject(*submit, data=dict(report, after="重新声明"))
+        self.file("evidence.log", "已修改")
+        with self.assertRaisesRegex(ValueError, "原件"):
+            self.dispatch("T1", "test")
+
+    def test_delivery_rechecks_existing_caller_contract_self_test_and_originals(self):
+        self.file("desk.py", "from T1 import withdraw\n")
+        self.file("unrelated.py", "from other import withdraw\n")
+        self.file("contract.json", '{"order":"input"}')
+        self.params["inputs"] = ["contract.json"]
+        self.owner_query()
+        self.stage("pre", PASS)
+        self.stage("test", self.query_report())
+        gate = lambda: self.cmd("resume", "T1")["gate"]
+        self.file("unrelated.py", "unrelated = 1")
+        self.assertEqual(gate()["status"], "verified")
+        for path in ("desk.py", "contract.json", "evidence.log", "spec.md", "T1.py", "evidence-T1-2-0.json"):
+            with self.subTest(path=path):
+                original = (self.root / path).read_bytes()
+                self.file(path, "changed")
+                stopped = gate()
+                self.assertEqual(stopped["status"], "paused")
+                self.assertFalse(stopped["deliveryVerified"])
+                (self.root / path).write_bytes(original)
+        self.assertEqual(gate()["status"], "verified")
+        self.file("desk.py", "from T1 import withdraw\norder='sorted'")
+        self.round += 1
+        self.cmd("prepare", "T1", "--round", 2, data=self.params)
+        self.cmd("approve", "T1", "both", "--round", 2)
+        self.cmd("submit", "T1", "--round", 2, data=dict(self.code(), selfTest=self.proof))
+        self.assertEqual(gate()["testing"], "未执行")
+        self.stage("pre", PASS)
+        self.stage("test", self.query_report())
+        self.assertEqual(gate()["status"], "verified")
+        self.assertEqual(len(self.auth), 1)
+
+    def test_input_files_are_bound_but_never_grant_write_permission(self):
+        self.confirmed_query()
+        self.file("client.ts", "import { run } from './api'")
+        self.file("expected.json", "[]")
+        params = dict(self.params, files=["api.ts"])
+        for paths in (["not-there.md"], ["../other.md"], ["expected.json", "expected.json"], ["api.ts"]):
+            self.reject("prepare", "T1", "--round", 1, data=dict(params, inputs=paths))
+        prepared = self.cmd("prepare", "T1", "--round", 1, data=dict(params, inputs=["expected.json"]))
+        self.assertEqual(set(prepared["inputs"]), {"client.ts", "expected.json"})
+        self.file("client.ts", "unexpected = true")
+        self.reject("approve", "T1", "both", "--round", 1, message="client.ts")
+
+    def owner_failure(self):
+        self.owner_query()
+        self.stage("pre", PASS)
+        failure = dict(self.query_report()["observations"][0], verdict="fail", **outcome({"数量": 1}, {"数量": 0}))
+        self.stage("test", dict(self.defect("B1"), observations=[failure]))
+        return dict(self.code(value="fixed"), rootCause="跨夜", fixedAt=datetime.now(timezone.utc).isoformat(),
+                    selfTest=self.file("after.log", "重跑跨夜与零点两项"))
+
+    def test_first_owner_correction_keeps_defect_and_requires_review_and_new_retest(self):
+        corrected = self.owner_failure()
+        submit = ("submit", "T1", "--round", 1, "--bug")
+        self.reject(*submit, "wrong", data=corrected)
+        self.reject(*submit, "B1", data=dict(corrected, fixedAt=AT))
+        self.cmd(*submit, "B1", data=corrected)
+        self.cmd(*submit, "B1", data=corrected)
+        status = self.cmd("resume", "T1")
+        self.assertEqual(status["status"]["status"], "active")
+        self.assertEqual(status["task"]["bugs"][0]["status"], "recheck")
+        self.assertEqual(len(status["task"]["batches"]), 1)
+        with self.assertRaisesRegex(ValueError, "代码审核"):
+            self.dispatch("T1", "test", request="early")
+        self.stage("pre", PASS)
+        report = dict(self.query_report(), regression="相邻日期", retested=["B1"])
+        self.create("T1", "test", report)
+        self.dispatch("T1", "test", action="collect")
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+        task = self.model()["tasks"][0]
+        self.assertEqual([r["stage"] for r in task["rounds"][0]["reviews"]], ["pre", "test", "pre", "test"])
+        self.assertEqual(task["bugs"][0]["status"], "closed")
+        self.assertEqual(task["batches"][0]["status"], "verified")
+        self.file("evidence-T1-2-0.json", "missing failure")
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "paused")
+
+    def test_repeat_after_owner_correction_routes_to_specialist_and_rechecks_original(self):
+        corrected = self.owner_failure()
+        self.cmd("submit", "T1", "--round", 1, "--bug", "B1", data=corrected)
+        self.stage("pre", self.defect("B1"))
+        self.reject("submit", "T1", "--round", 1, "--bug", "B1", data=dict(corrected, after="同人再改"))
+        self.stage("fix", lambda: dict(self.code(value="fixed2"), rootCause="日期边界", fixedAt=AT),
+                   more=("--bug", "B1"))
+        self.stage("pre", PASS)
+        self.stage("test", dict(self.query_report(), regression="相邻日期", retested=["B1"]))
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+        self.assertEqual([b["status"] for b in self.model()["tasks"][0]["batches"]], ["failed", "verified"])
+
+    def test_owner_can_only_replace_the_approved_part_of_a_feature_proof(self):
+        _, key = self.source_fact()
+        self.target["features"] = [key]
+        self.start_intent("--feature", key + "@1", "--baseline", "pc@123")
+        self.params.update(files=["source.py"], steps="保留原权限，改用本店状态")
+        self.cmd("prepare", "T1", "--round", 1, data=self.params)
+        self.stage("design", self.design)
+        self.stage("cases", PASS)
+        self.cmd("approve", "T1", "both", "--round", 1)
+        report = dict(self.code("source", "仅限本店"), selfTest=self.proof)
+        self.file("fact.md", "换了产品规则")
+        self.reject("submit", "T1", "--round", 1, data=report, message="fact.md")
+        self.file("fact.md", "禁止跨店撤回")
+        self.cmd("submit", "T1", "--round", 1, data=report)
+        self.stage("pre", PASS)
+        self.stage("test", self.observations())
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+        self.file("source.py", "再次修改")
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "paused")
+
+    def test_requested_reviews_and_tdd_override_reusable_examples(self):
+        self.target.pop("ui")
+        self.target.update(author="main", acceptance=[CASE["rule"], "跨店拒绝"])
+        self.approved("open", "--key", "T1", "--title", "撤回", "--source", "spec.md",
+                      data=self.terms(counterexamples=["跨店拒绝"], review=["cases"]))
+        self.cmd("draft", "T1", "--revision", 0, data=self.target)
+        report = self.goal_review()
+        report["goal"]["useCriteria"] = True
+        self.stage("requirements", report)
+        self.reject("prepare", "T1", "--round", 1, data=dict(self.params, steps="直接做"))
+        prepared = self.cmd("prepare", "T1", "--round", 1, data=dict(self.params, tdd=True))
+        self.assertEqual(prepared["planning"], ["plan", "design", "cases"])
+        self.reject("approve", "T1", "both", "--round", 1)
+
+    def test_owner_local_change_keeps_independent_code_review(self):
+        self.owner_query("local")
+        with self.assertRaisesRegex(ValueError, "代码审核"):
+            self.dispatch("T1", "test", request="early")
+        self.stage("pre", PASS)
+        self.stage("test", self.query_report())
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+
+    def test_confirmed_change_needs_delta_review_and_replaces_test_evidence(self):
+        self.owner_query()
+        self.stage("pre", PASS)
+        self.stage("test", self.query_report())
+        terms = self.terms(goal="按日查班", acceptance=["跨夜至 00:01 可见"], counterexamples=["零点恰好结束不显示"],
+                           proposals=[], impact="query")
+        change = ("link", "T1")
+        question = self.permit(*change, data=terms)["selected"]["question"]
+        self.assertIn("仅确认以下变化", question)
+        self.assertNotIn("本地隔离", question)
+        self.cmd(*change, data=terms)
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "paused")
+        self.round = 2
+        self.reject("prepare", "T1", "--round", 2, data=self.params)
+        self.target = dict(title="查班", detail="校正跨日口径", source="spec.md", scope=["PC"],
+                           acceptance=terms["acceptance"] + terms["counterexamples"], author="main")
+        self.cmd("draft", "T1", "--revision", 1, data=self.target)
+        self.reject("prepare", "T1", "--round", 2, data=self.params)
+        report = self.goal_review()
+        report["goal"].update(impact="query", useCriteria=True, expectations=dict(zip(
+            self.target["acceptance"], ["数量：1", "数量：0"])))
+        self.stage("requirements", report)
+        prepared = self.cmd("prepare", "T1", "--round", 2, data=self.params)
+        self.assertEqual(prepared["planning"], [])
+        self.cmd("approve", "T1", "both", "--round", 2)
+        self.cmd("submit", "T1", "--round", 2, data=dict(self.code(value="new"), selfTest=self.proof))
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["testing"], "未执行")
+        self.stage("pre", PASS)
+        self.stage("test", self.query_report())
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+        self.assertEqual(len(self.auth), 2)
+
+    def test_shared_contract_reuses_reviewed_examples_and_keeps_both_reviews_and_integration(self):
+        self.target.pop("ui")
+        self.params.update(scope=["PC", "服务端"], integration="required", files=["T1.py"], steps="回读两端")
+        self.target.update(scope=self.params["scope"], author="main", acceptance=[CASE["rule"], "跨店拒绝"])
+        self.approved("open", "--key", "T1", "--title", "撤回", "--source", "spec.md",
+                      data=self.terms(counterexamples=["跨店拒绝"]))
+        self.cmd("draft", "T1", "--revision", 0, data=self.target)
+        report = self.goal_review()
+        report["goal"]["useCriteria"] = True
+        self.stage("requirements", report)
+        self.reject("prepare", "T1", "--round", 1, data=dict(self.params, integration="single"))
+        prepared = self.cmd("prepare", "T1", "--round", 1, data=self.params)
+        self.assertEqual(prepared["planning"], [])
+        self.assertEqual(list(prepared["verification"]), ["pre", "integration", "post", "test"])
+        self.cmd("approve", "T1", "both", "--round", 1)
+        self.cmd("submit", "T1", "--round", 1, data=dict(self.code(), selfTest=self.proof))
+        self.stage("pre", PASS)
+        def observed():
+            rows = self.observations()["observations"]
+            return dict(PASS, untested=[], observations=[dict(obs, case="R1") for obs in rows]
+                        + [dict(obs, case="R2", input="跨店", **outcome(DENIED)) for obs in rows])
+        self.stage("integration", observed())
+        with self.assertRaisesRegex(ValueError, "联调后"):
+            self.dispatch("T1", "test", request="early")
+        self.stage("post", PASS)
+        self.stage("test", observed())
+        task = self.model()["tasks"][0]
+        self.assertEqual([r["stage"] for r in task["dispatches"].values()],
+                         ["requirements", "pre", "integration", "post", "test"])
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+
+    def test_query_uses_reviewed_criteria_and_separate_test(self):
+        self.read_only_goal()
+        params = dict(self.params, steps="在原查询按日取交集，验证后可撤销该改动")
+        prepared = self.cmd("prepare", "T1", "--round", 1, data=params)
+        self.assertEqual((prepared["planning"], list(prepared["verification"])), ([], ["pre", "test"]))
+        self.reject("prepare", "T1", "--round", 1, data=self.params, message="冲突")
+        self.cmd("prepare", "T1", "--round", 1, data=params)
+        for stage in ("plan", "design", "cases"):
+            with self.assertRaisesRegex(ValueError, "已合并"):
+                self.dispatch("T1", stage, request=stage)
+        for key in ("plan", "cases"):
+            self.reject("revise", "T1", key, "--generation", 1, "--round", 1, message="另开一轮")
+        self.assertFalse(self.cmd("approve", "T1", "both", "--round", 1, "--preview")["decisions"])
+        self.cmd("approve", "T1", "both", "--round", 1)
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["status"], "verified")
+        with self.assertRaisesRegex(ValueError, "多人开发"):
+            self.dispatch("T1", "develop", request="split", data={**SPLIT, "part": "front"})
+        self.stage("develop", self.code())
+        self.stage("pre", PASS)
+        self.assertIn("独立测试", self.cmd("resume", "T1")["gate"]["next"])
+        self.stage("test", self.query_report())
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["testing"], "已通过")
+        self.assertEqual(len(self.model()["receipts"]), 1)
+
+    def test_local_requires_design_and_pre_and_independent_test(self):
+        self.read_only_goal("local", "local")
+        p = self.cmd("prepare", "T1", "--round", 1, data=dict(self.params, steps="沿用原契约只修边界"))
+        self.assertEqual((p["planning"], list(p["verification"])), (["design"], ["pre", "test"]))
+        self.reject("approve", "T1", "both", "--round", 1, message="独立回执")
+        wrong = deepcopy(self.design)
+        wrong["cases"][0]["expected"] = "数量：0"
+        self.stage("design", wrong)
+        self.reject("approve", "T1", "both", "--round", 1, message="独审的业务预期")
+        self.cmd("revise", "T1", "cases", "--round", 1, "--generation", 1)
+        self.stage("design", self.design)
+        self.cmd("approve", "T1", "both", "--round", 1)
+        self.stage("develop", self.code())
+        with self.assertRaisesRegex(ValueError, "代码审核"):
+            self.dispatch("T1", "test", request="early")
+        self.stage("pre", PASS)
+        self.stage("test", self.query_report())
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["testing"], "已通过")
+
+    def test_grant_alone_cannot_remove_reviews(self):
+        self.read_only_goal(reviewed="full")
+        p = self.cmd("prepare", "T1", "--round", 1, data=dict(self.params, steps="验证边界"))
+        self.assertEqual(p["planning"], ["design", "cases"])
+        self.assertIn("pre", p["verification"])
+        self.stage("design", self.design)
+        self.reject("approve", "T1", "both", "--round", 1, message="独立回执")
+        model = self.model()
+        model["tasks"][0]["rounds"][0]["impact"] = "query"
+        with self.assertRaisesRegex(ValueError, "独审|预期|本轮"):
+            self.tools["life"]["validate"](model)
+
+    def test_full_review_cannot_use_shortcuts(self):
+        self.read_only_goal("full", "query")
+        self.reject("prepare", "T1", "--round", 1, data=dict(self.params, steps="直接改"), message="合并实施")
+        p = self.cmd("prepare", "T1", "--round", 1, data=self.params)
+        self.assertEqual(p["planning"], ["plan", "design", "cases"])
+        self.assertIn("pre", p["verification"])
+
+    def test_query_escalates_for_tdd_and_linked_execution(self):
+        self.read_only_goal()
+        self.reject("prepare", "T1", "--round", 1, data=dict(self.params, tdd=True, steps="跳过"), message="TDD")
+        prepared = self.cmd("prepare", "T1", "--round", 1, data=dict(self.params, integration="required"))
+        self.assertEqual(prepared["planning"], ["plan", "design", "cases"])
+        self.assertEqual(list(prepared["verification"]), ["pre", "integration", "post", "test"])
+
+    def test_exploratory_failure_requires_review_and_original_input_after_fix(self):
+        self.read_only_goal()
+        self.cmd("prepare", "T1", "--round", 1, data=dict(self.params, steps="按天查班"))
+        self.cmd("approve", "T1", "both", "--round", 1)
+        self.stage("develop", self.code())
+        self.stage("pre", PASS)
+        report = self.query_report()
+        extra = dict(report["observations"][0], input="三个跨日班次", exploratory=True, **outcome({"数量": 3}))
+        failure = dict(extra, verdict="fail", **outcome({"数量": 3}, {"数量": 2}))
+        self.stage("test", dict(self.defect("B1"), observations=report["observations"] + [failure]))
+        tester = "t" + str(self.n)
+        self.stage("fix", lambda: dict(self.code(value="fixed"), rootCause="提前截断", fixedAt=AT),
+                   more=("--bug", "B1", "--owner", tester, "--owner-role", "lw-tester"))
+        with self.assertRaisesRegex(ValueError, "代码审核"):
+            self.dispatch("T1", "test", request="early")
+        self.stage("pre", PASS)
+        report.update(regression="补测三班", retested=["B1"])
+        report["observations"].append(extra)
+        self.create("T1", "test", report)
+        for replacement in ([], [dict(extra, input="不同场景")]):
+            with self.assertRaisesRegex(ValueError, "原件|原失败"):
+                self.dispatch("T1", "test", action="receipt",
+                              data=dict(report, observations=report["observations"][:-1] + replacement))
+        self.dispatch("T1", "test", action="collect")
+        self.assertEqual(self.cmd("resume", "T1")["gate"]["testing"], "已通过")
+        self.assertEqual(self.model()["tasks"][0]["bugs"][0]["status"], "closed")
+
     def test_ui_delta_reuses_only_coverage_and_rechecks_the_original_review(self):
         self.register()
         self.approved("open", "--key", "T1", "--title", "撤回", "--source", "spec.md",
@@ -2160,7 +2562,7 @@ class LifecycleTest(LifecycleFixture):
         self.start()
         self.add("T2")
         requests = {}
-        for key, result in (("T1", PASS), ("T2", self.defect("B1"))):
+        for key, result in (("T1", dict(PASS, risks=[])), ("T2", self.defect("B1"))):
             self.plan_round(key)
             self.stage("develop", self.code(key), key)
             requests[key] = self.create(key, "pre", result)["request"]["id"], result
@@ -2288,7 +2690,7 @@ class LifecycleTest(LifecycleFixture):
         self.reject("dispatch", "T2", "test", "--request", "skip", "--action", "open", "--round", 1,
                     message="规则有矛盾")
         self.reject("draft", "R17", "--revision", 1, data={**self.target, "detail": "本店"}, message="收讫")
-        pending = self.dispatch("T2", "pre", request=saved["T2"], action="receipt", data=PASS)
+        pending = self.dispatch("T2", "pre", request=saved["T2"], action="receipt", data=dict(PASS, risks=[]))
         self.receive(pending)
         self.dispatch("T2", "pre", request=saved["T2"], action="ack")
         self.assertEqual(self.dispatch("T2", "pre", request=saved["T2"], action="ack")["effect"], "ignore")
@@ -2313,7 +2715,7 @@ class LifecycleTest(LifecycleFixture):
         self.deliver("T2")
         task = self.model()["tasks"][1]
         self.assertEqual(task["dispatches"][saved["T2"]]["state"], "done")
-        self.assertEqual(task["rounds"][0]["reviews"][-1]["report"], PASS)
+        self.assertEqual(task["rounds"][0]["reviews"][-1]["report"], dict(PASS, risks=[]))
         self.assertEqual(self.cmd("resume", "T2")["status"]["status"], "delivered")
         self.cmd("check")
 
@@ -4583,10 +4985,10 @@ class LifecycleTest(LifecycleFixture):
         for action in ("unknown", "inspect"):
             self.assertEqual(self.dispatch("T1", "pre", action=action)["effect"], "lookup")
         with self.assertRaisesRegex(ValueError, "本人决定"):
-            self.dispatch("T1", "pre", action="receipt", data=PASS)
+            self.dispatch("T1", "pre", action="receipt", data=dict(PASS, risks=[]))
         self.assertEqual(before, self.snapshot())
         self.approved("approve", "T1", "both", "--round", 1)
-        receipt = self.dispatch("T1", "pre", action="receipt", data=PASS)
+        receipt = self.dispatch("T1", "pre", action="receipt", data=dict(PASS, risks=[]))
         author = opened["request"]["owner"]
         self.assertEqual(receipt["targets"], [author, "next-main"])
         self.receive(receipt)
@@ -4832,14 +5234,14 @@ class LifecycleTest(LifecycleFixture):
         self.round = 1
         with self.assertRaisesRegex(ValueError, "已有匹配"):
             self.dispatch("T2", "pre", request=request, action="stopped")
-        pending = self.dispatch("T2", "pre", request=request, action="receipt", data=PASS)
+        pending = self.dispatch("T2", "pre", request=request, action="receipt", data=dict(PASS, risks=[]))
         self.assertTrue(pending["request"]["held"])
         self.assertEqual(self.dispatch("T2", "pre", request=request, action="ack")["effect"], "relay")
         self.reject("prepare", "T2", "--round", 2, data=self.params, message="收讫")
         self.receive(pending)
         closed = self.dispatch("T2", "pre", request=request, action="inspect")
         self.assertEqual((closed["request"]["state"], closed["effect"]), ("done", "blocked"))
-        self.assertEqual(closed["request"]["answer"], PASS)
+        self.assertEqual(closed["request"]["answer"], dict(PASS, risks=[]))
         self.assertNotIn("pre", [r["stage"] for r in self.model()["tasks"][1]["rounds"][0]["reviews"]])
         self.round = 2
         self.deliver()

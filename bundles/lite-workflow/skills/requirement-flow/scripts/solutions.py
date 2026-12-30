@@ -68,6 +68,7 @@ def binding(flow, item, stage, number, *, settling=False):
     require(not item.get("deferred"), "任务已延期，请先核对范围")
     draft = flow.rules(item, collecting_failure=settling)
     if not settling:
+        require("confirmed" not in draft, "正式架构评审须先补正目标并独立审核")
         report = life["latest"](draft["reviews"], "requirements")["report"]
         if "goal" in report:
             for task, rid in life["intents"]()["reviewed_tasks"](flow.model, item, draft, report):

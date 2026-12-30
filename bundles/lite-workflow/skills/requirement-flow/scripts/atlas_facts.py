@@ -64,11 +64,11 @@ def evidence_status(targets, evidence, disputed=False, required=None):
         # a prerequisite for testing and cannot replace an independent test.
         valid = [e for e in evidence if e["target"] == name and e["valid"]
                  and (e.get("stage") != "integration" or e["status"] == "fail")]
-        covered = {(e.get("task"), e.get("case")) for e in valid}
+        covered = {(e.get("task"), e.get("case")) for e in valid if not e.get("exploratory")}
         missing = any((task, case) not in covered if case else not any(t == task for t, _ in covered)
                       for task, case in (required or {}).get(name, ()))
         outcomes[name] = ("fail" if any(e["status"] == "fail" for e in valid)
-                          else "pass" if valid and not missing else "unknown")
+                          else "pass" if covered and not missing else "unknown")
     states = set(outcomes.values())
     if disputed:
         status = "待确认"
@@ -336,6 +336,24 @@ class Facts:
         except (KeyError, ValueError, TypeError, AttributeError):
             return False
 
+    def verify_owner_failure(self, task, before, failure):
+        from task_dispatch import observation_proof
+        for issue in failure["report"]["bugs"]:
+            ref = self.link(issue)
+            if not ref or ref.get("note"):
+                raise ValueError("缺少首次缺陷原件")
+        for obs in failure["report"].get("observations", []):
+            ref = self.link(obs)
+            if not ref or ref.get("note"):
+                raise ValueError("缺少首次失败的实测原件")
+            proof = parse_json(self.selected.original(ref["file"]).decode("utf-8-sig"))
+            observation_proof(task, before, failure, obs, proof)
+
+    def verify_implementation(self, saved):
+        proof = self.link(saved["report"]["selfTest"])
+        if not proof or proof.get("note"):
+            raise ValueError("缺少负责人自测原件")
+
     def progress_record(self, progress):
         """The offline check may only read a selected, byte-pinned progress document."""
         if self.release_options:
@@ -348,8 +366,8 @@ class Facts:
 
     def verify(self, record, version, stage, task):
         """Offline receipt callback for the shared candidate and carried-repair checks."""
-        rd = task["rounds"][record["round"] - 1]
-        if (record["stage"] != stage or record not in rd["reviews"]
+        rd = None if stage == "requirements" else task["rounds"][record["round"] - 1]
+        if (record["stage"] != stage or (rd and record not in rd["reviews"])
                 or not self.verified(record, version, task, rd)):
             raise ValueError("原始派单或回执不符")
         return record["report"]
@@ -717,6 +735,8 @@ class Facts:
                         result["bound"] = False
                 elif len(feature["versions"]) != expected:
                     result["bound"] = False
+            if "confirmed" in target and target["confirmed"] == row.get("intent"):
+                result["confirmed"] = True
             self.product_reviews(row, target, result)
         clauses = records(latest.get("clauses"))
         if not clauses:
@@ -829,7 +849,8 @@ class Facts:
                 status.update(state=goal["state"], logic=goal["logic"])
                 if goal.get("prototypePending") and not row.get("deferred"):
                     status.update(status="blocked", next="请核收原型并纳入草案，再按实际交稿独立审核。")
-                elif any(goal[k] != "pass" for k in ("state", "logic")) and not row.get("deferred"):
+                elif (not goal.get("confirmed") and any(goal[k] != "pass" for k in ("state", "logic"))
+                      and not row.get("deferred")):
                     status.update(status="blocked", next="暂停执行，核对当前产品、原型、功能变更和两项独立审核。")
                 if goal.get("conflict") and not row.get("deferred"):
                     status.update(status="blocked", next="暂停执行，业务规则待确认。请核对冲突原件与收讫、补正需求并独立复审。")
@@ -881,13 +902,14 @@ class Facts:
 
     def current_review(self, task, rd, review, goal):
         """Validate the local chain only. No host access or implicit file discovery."""
-        from lifecycle import adopted, approval_binding, assessment, engineering_check, get, human_review, intents, latest, scope_key
-        from task_dispatch import (business_checks, candidate_key, checks, pending_retests, verified_candidate,
-                                   verify_carried_repairs)
+        from lifecycle import (acceptance_cases, adopted, approval_binding, assessment, derived_plan, engineering_check,
+                               get, human_review, intents, latest, planning_stages, scope_key)
+        from task_dispatch import (business_checks, candidate_key, check_exploration, risk_closure, check_order, checks, pending_retests,
+                                   verified_candidate, verify_carried_repairs)
         try:
             if (task.get("deferred") or rd["target"] != goal["target"] or not goal["bound"]
-                    or goal["target"] not in self.reviewed
-                    or "pending" in (goal["state"], goal["logic"])
+                    or not goal.get("confirmed") and (goal["target"] not in self.reviewed
+                                                      or "pending" in (goal["state"], goal["logic"]))
                     or rd["context"] != len(task["contexts"]) or not set(rd["scope"]) <= set(goal["scope"])
                     or rd.get("acceptanceScope", goal["acceptanceScope"]) != goal["acceptanceScope"]):
                 return False
@@ -917,12 +939,15 @@ class Facts:
                 decision = intents()["recorded"](self.model, task, rd["intent"])
                 target = get(self.model["requirements"] + self.model["tasks"], rd["object"])["drafts"][rd["revision"] - 1]
                 intents()["check_round"](decision, target, rd, task["id"])
-                report = latest(target["reviews"], "requirements")["report"]
-                intents()["check_goal"](report, target, intents()["reviewed_id"](self.model, rd["intent"], report), rd)
+                basis = intents()["goal_for"](self.model, target, rd["intent"], rd)
+            stages = planning_stages(rd)
             for stage, key, action in (("plan", "plan", "start"), ("design", "cases", "cases")):
-                proof = latest(rd["reviews"], stage)
-                generation = rd["generation"][stage]
-                if not self.verified(proof, digest([scope, stage, generation]), task, rd) or proof["report"] != rd[key]:
+                if stage in stages:
+                    proof = latest(rd["reviews"], stage)
+                    generation = rd["generation"][stage]
+                    if not self.verified(proof, digest([scope, stage, generation]), task, rd) or proof["report"] != rd[key]:
+                        return False
+                elif rd[key] != (derived_plan(rd) if stage == "plan" else acceptance_cases(rd, basis)):
                     return False
                 if not human_review(rd, action):
                     if rd["checks"].get(action) != engineering_check(task, rd, action):
@@ -934,12 +959,13 @@ class Facts:
                         or approval["action"] != action or approval["version"] != rd[key]["version"]
                         or approval["round"] != rd["round"] or approval["result"] != {"sha256": digest(binding)}):
                     return False
-            check = latest(rd["reviews"], "cases")
-            design = latest(rd["reviews"], "design")
-            if not self.verified(check, digest([scope, design]), task, rd) or not assessment(check["report"]):
-                return False
+            if "cases" in stages:
+                check = latest(rd["reviews"], "cases")
+                design = latest(rd["reviews"], "design")
+                if not self.verified(check, digest([scope, design]), task, rd) or not assessment(check["report"]):
+                    return False
             version = candidate_key(task, rd)
-            for stage in (("pre", "integration", "post") if rd["integration"] == "required" else ("pre",)):
+            for stage in check_order(rd)[:-1]:
                 check = latest(rd["reviews"], stage)
                 if not self.verified(check, version, task, rd):
                     return False
@@ -956,6 +982,8 @@ class Facts:
                 return False
             if not assessment(review["report"]):
                 return not rd.get("delivery")
+            check_exploration(rd, review["report"])
+            risk_closure(task, rd, review)
             defects = pending_retests(task, rd)
             if defects or review["report"].get("retested"):
                 verify_carried_repairs(self, task, rd)
@@ -971,7 +999,7 @@ class Facts:
 
     def round_info(self, task, rd, req, coverage):
         """Show every round, but only credit evidence from the current target and candidate."""
-        from lifecycle import assessment, latest, plan_blockers
+        from lifecycle import assessment, latest, plan_blockers, uses_criteria
         from task_dispatch import applicable, check_carry, integration_pairs, milestone_proof, observation_proof
         plan, cases, code = rd.get("plan", {}), rd.get("cases", {}), rd.get("candidate", {})
         refs = [self.link(x) for x in code.get("files", [])]
@@ -988,13 +1016,19 @@ class Facts:
         shown_plan, shown_cases, shown_code = (self.selected.shareable(doc, project=self.record_root)
                                                for doc in (plan, cases, code))
         plan_ref = self.design_link(plan) if plan else None
+        files = ([] if "steps" in rd else [plan]) + ([] if uses_criteria(rd) else [cases])
+        inputs = list(rd.get("inputs", []))
+        for kind in ("implementation", "correction"):
+            if kind in rd:
+                inputs.append(rd[kind]["report"]["selfTest"])
+        files.extend(inputs)
         if plan_ref and plan_ref.get("note"):
             shown_plan = {}
         result = dict(round=rd["round"], revision=rd["revision"], scope=rd["scope"], context=rd["context"],
                       object=rd["object"], target=rd["target"], verified=False, milestones=[],
                       dependencies=rd.get("dependencies", []), baseline=list(map(compact, rd["baseline"])),
                       plan=compact(shown_plan.get("detail")), cases=compact(shown_cases.get("detail")),
-                      materials=[ref for ref in (plan_ref, self.link(cases)) if ref],
+                      materials=[ref for ref in (plan_ref, self.link(cases), *map(self.link, inputs)) if ref],
                       implementation=select_fields(shown_code, "candidate", "before", "after", "methods", "interface",
                                                    "data", "choices"), refs=refs, checks=checks,
                       reviews=[dict(stage=r["stage"], role=r["role"], at=r["recordedAt"],
@@ -1050,6 +1084,8 @@ class Facts:
                             case=pair[0], stage=review["stage"], target=pair[1], task=task["id"], round=rd["round"],
                             version=str(rd["revision"]), status=obs.get("verdict"), source=origin,
                             kind="real" if obs.get("mode") == "actual" else "mock", valid=False)
+                if obs.get("exploratory"):
+                    item["exploratory"] = True
                 checks.append(item)
                 if not clause or review is not (test if testing else integration):
                     item["reason"] = "历史轮次或旧候选，供追溯"
@@ -1059,12 +1095,12 @@ class Facts:
                     item["reason"] = "目标、实现版本或独立回执未核实，待复验"
                 elif (not code_bound or not (clause.get("sourceText")
                                              or clause["source"] and not clause["source"].get("note"))
-                      or any(not x.get("sha256") for x in [obs, plan, cases])
+                      or any(not x.get("sha256") for x in [obs, *files])
                       or any(not r or r.get("note") for r in [origin, *result["materials"]])):
                     item["reason"] = "本轮原件缺失或已变，待复验"
                 elif (item["kind"] != "real" or pair not in required or item["target"] not in clause["targets"]
                       or item["status"] not in ("pass", "fail") or obs.get("environment") != rd["environment"]
-                      or obs.get("expected") != case["expected"]):
+                      or not obs.get("exploratory") and obs.get("expected") != case["expected"]):
                     item["reason"] = "未按本轮环境、范围和用例实测"
                 elif (testing and item["status"] == "pass"
                       and pair in cross and pair not in integrated):
@@ -1076,7 +1112,7 @@ class Facts:
                         if assertion:
                             item.update(assertion=self.visible_assertion(obs, shown, assertion), valid=True)
                             originals.append(obs)
-                            if item["status"] == "pass":
+                            if item["status"] == "pass" and not obs.get("exploratory"):
                                 (passed if testing else integrated).add(pair)
                     except (KeyError, TypeError, ValueError, StopIteration, RecursionError):
                         item["reason"] = "实测原件与任务、轮次、阶段、候选或业务断言不符，待复验"
