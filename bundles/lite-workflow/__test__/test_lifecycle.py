@@ -148,8 +148,9 @@ class LifecycleFixture(unittest.TestCase):
             case.doCleanups()
 
     def file(self, name, text):
-        (self.root / name).write_text(text, encoding="utf8")
-        return {"source": name, "sha256": sha(text)}
+        data = text.encode("utf8")
+        (self.root / name).write_bytes(data)
+        return {"source": name, "sha256": sha256(data).hexdigest()}
 
     @contextmanager
     def session(self, project):
