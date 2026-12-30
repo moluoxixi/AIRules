@@ -146,6 +146,45 @@ class BusinessAssertionTest(unittest.TestCase):
                 check_assertion(dict(record, response=json.dumps(response)), "pass")
         check_assertion(dict(record, response='{"headers":{"currency":"EUR"}}'), "pass")
 
+    def test_explicit_domain_state_distinguishes_null_empty_and_missing(self):
+        for key in ("business", "业务"):
+            def slot(value):
+                return {key: {"active_ticket_id": value}}
+            for data in (slot(None), slot(""), {key: {"rows": [{"备注": "", "id": None}], "history": [None, ""]}}):
+                with self.subTest(data=data):
+                    self.assertEqual(assertions["stated"](brief(data)), data)
+                    self.assertEqual(assertions["business"](data), data)
+                    record = dict(self.record(data), response=json.dumps(data))
+                    self.assertEqual(json.loads(check_assertion(record, "pass")["readback"]), data)
+            for value in ("", False, 0, "null", "T1"):
+                record = {**self.record(slot(value)), **outcome(slot(None), slot(value))}
+                check_assertion(record, "fail")
+                with self.assertRaises(ValueError):
+                    check_assertion(record, "pass")
+            with self.assertRaises(ValueError):
+                check_assertion(dict(self.record(slot(None)), response=json.dumps(slot(""))), "pass")
+            missing = {key: {"count": 1}}
+            with self.assertRaises(ValueError):
+                check_assertion({**self.record(missing), **outcome({key: {"count": 1, "id": None}}, missing)}, "fail")
+
+    def test_nullable_fields_do_not_authorize_empty_envelopes_or_transport(self):
+        for value in (None, ""):
+            for data in ({"business": value}, {"业务": {}}, {"note": value}, {"business": {"note": "  "}},
+                         {"business": {"httpStatus": value}}, {"业务": {"退出码": value}},
+                         {"business": {"headers": {"tag": value}}}, {"business": {"note": None}, "code": value},
+                         {"business": {"note": "", "httpStatus": value}}, {"business": {"": value}},
+                         {"response": {"data": value}}, {"headers": {"business": {"id": value}}},
+                         {"count": 1, "headers": {"business": {"id": value}}}):
+                with self.subTest(data=data):
+                    with self.assertRaises(ValueError):
+                        assertions["stated"](json.dumps(data))
+                    with self.assertRaises(ValueError):
+                        check_assertion(self.record(data), "pass")
+        expected = {"business": {"note": None}, "httpStatus": 200}
+        actual = dict(expected, httpStatus=403)
+        with self.assertRaisesRegex(ValueError, "业务断言差异"):
+            check_assertion({**self.record(actual), **outcome(expected, actual)}, "fail")
+
     def test_priority_changes_count_only_inside_a_business_object(self):
         expected = {"business": {"order": {"priority": 0}}, "headers": {"Priority": 1}}
         actual = {"business": {"order": {"priority": 0}}, "headers": {"Priority": 2}}
@@ -338,6 +377,106 @@ class RecoveryTest(unittest.TestCase):
         pending = f.dispatch("T1", stage, action="receipt", data=report)
         f.receive(pending)
         self.assertEqual(f.dispatch("T1", stage, action="ack")["effect"], "advance")
+
+    def test_observation_files_collect_and_stepwise_verify_same_originals(self):
+        f = self.f
+        f.params.update(scope=["界面", "服务端"], integration="required")
+        f.target.update(scope=f.params["scope"])
+        f.start_intent()
+        f.plan_round()
+        f.stage("develop", f.code())
+        f.stage("pre", PASS)
+        for stage in ("integration", "test"):
+            report = f.observations()
+            opening = f.create("T1", stage, report)
+            linked = deepcopy(report)
+            refs = [{k: o[k] for k in ("source", "sha256")} for o in linked.pop("observations")]
+            linked["observationFiles"] = refs
+            executor = f.threads["t" + str(f.n)]
+            executor["answer"]["report"] = linked
+            self.reject_report(stage, dict(linked, observations=[]), "只能选")
+            self.reject_report(stage, dict(linked, observationFiles=refs[:1] * 2), "重复")
+            self.reject_report(stage, dict(linked, observationFiles=[dict(refs[0], sha256="0"*64)]), "变化")
+            self.reject_report(stage, dict(linked, observationFiles=[dict(refs[0], source="../outside.json")]))
+            self.reject_report(stage, dict(linked, observationFiles=[]), "缺少")
+            self.reject_report(stage, dict(linked, observationFiles=[dict(refs[0], verdict="pass")]), "未知字段")
+            self.reject_report(stage, report, "回执")
+            if stage == "integration":
+                self.answer(stage, linked)
+                f.stage("post", PASS)
+            else:
+                self.assertTrue(opening["exploration"])
+                with self.assertRaisesRegex(ValueError, "已有匹配"):
+                    f.dispatch("T1", stage, action="stopped")
+                self.assertEqual(f.dispatch("T1", stage, action="collect")["effect"], "advance")
+                f.dispatch("T1", stage, action="collect")
+                self.assertEqual(self.task()["rounds"][0]["reviews"][-1]["report"], report)
+        self.assertEqual(f.cmd("resume", "T1")["gate"]["status"], "verified")
+        path = f.root / refs[0]["source"]
+        path.write_bytes(path.read_bytes() + b" ")
+        self.assertIn("变化", f.cmd("resume", "T1")["gate"]["reason"])
+
+    def test_test_requires_exploration_and_prescribed_case(self):
+        f = self.f
+        f.start_intent()
+        f.plan_round()
+        f.stage("develop", f.code())
+        f.stage("pre", PASS)
+        report = f.observations()
+        f.create("T1", "test", report)
+        self.reject_report("test", {k: v for k, v in report.items() if k != "untested"}, "未测")
+        obs = report["observations"][0]
+        original = json.loads((f.root / obs["source"]).read_text())
+        for edits, message in (({"exploratory": True}, "未覆盖"),
+                               ({"exploratory": "true"}, "表外探索"), ({"exploration": ""}, "非空"),
+                               ({"exploration": None}, "exploration")):
+            body = {**original["observation"], **edits}
+            if edits.get("exploration", "present") is None:
+                del body["exploration"]
+            ref = f.file("other.json", json.dumps(dict(original, observation=body)))
+            self.reject_report("test", dict(report, observations=[{**body, **ref}]), message)
+        self.answer("test", report)
+
+    def test_resume_points_at_original_request_without_releasing_a_revoked_grant(self):
+        f = self.f
+        f.start_intent()
+        f.plan_round()
+        for stage, proof, field in (("develop", f.code(), "development"), ("test", f.observations(), "testing")):
+            opened = f.create("T1", stage, proof, pending=True)
+            request = opened["request"]["id"]
+            thread = "t" + str(f.n)
+            for state, label in (("pending", "待核实创建"), ("running", "执行中"), ("delivering", "待收讫")):
+                before = f.snapshot()
+                gate = f.cmd("resume", "T1")["gate"]
+                self.assertEqual((gate[field], gate["inFlight"][0]["state"]), (label, state))
+                self.assertIn(request, gate["next"])
+                self.assertEqual(before, f.snapshot())
+                if state == "pending":
+                    f.dispatch("T1", stage, action="created", more=("--thread", thread))
+                if state == "running":
+                    with unittest.mock.patch.dict(f.auth, clear=True):
+                        self.assertEqual(f.cmd("resume", "T1")["gate"]["status"], "paused")
+                    f.dispatch("T1", stage, action="receipt", data=proof)
+            f.dispatch("T1", stage, action="ack")
+            if stage == "develop":
+                f.stage("pre", PASS)
+        self.assertNotIn("inFlight", f.cmd("resume", "T1")["gate"])
+
+    def test_stopped_execution_does_not_invite_a_duplicate_run(self):
+        f = self.f
+        f.start_intent()
+        f.plan_round()
+        f.stage("develop", f.code())
+        f.stage("pre", PASS)
+        opened = f.create("T1", "test", f.observations())
+        executor = f.threads["t" + str(f.n)]
+        executor.pop("answer")
+        executor["status"] = "cancelled"
+        f.dispatch("T1", "test", action="stopped")
+        gate = f.cmd("resume", "T1")["gate"]
+        self.assertEqual((gate["status"], gate["testing"]), ("paused", "已停止"))
+        self.assertIn(opened["request"]["id"], gate["reason"])
+        self.assertIn("另开轮次", gate["next"])
 
     def test_changed_dependency_after_interrupted_repair(self):
         check_repair_orders(self, takeover=False, stopped=True, swap=True)

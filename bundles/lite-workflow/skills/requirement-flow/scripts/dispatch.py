@@ -70,7 +70,8 @@ def transition(records, *, task, stage, version, round_no, request, action, data
             strings(data, "owner", "main", "role", "via")
             require(data["via"] in ("direct", "proxy") and data["role"] in ROLES, "委派角色或路径无效")
             if stage in ("requirements", "architecture-review", "cases", "pre", "post"):
-                require(data["owner"] != data["main"], "本阶段须由实际专业发起人请审")
+                require(data["owner"] != data["main"] or (stage in ("requirements", "pre")
+                        and data.get("mainAuthor") is True), "本阶段须由实际专业发起人请审")
             if data["via"] == "proxy":
                 require(data["owner"] != data["main"] and data.get("restriction", {}).get("thread") == data["owner"],
                         "代派须核实原发起人无法直派的原件")

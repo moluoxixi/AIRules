@@ -34,7 +34,7 @@ lw_project check
 
 需要比较架构方案、单独采用或归档技术设计、从已有方案继续开发时，读[技术方案与设计决定](solutions.md)。同一目标下的各任务共享技术方案的版次与选择，各轮开发仍分别核实任务授权和工程依据。
 
-`resume` 按任务标识、标题或关键词查找。重名时先对照候选的来源、背景与目标。详情含采用版 `pinned`、当前版 `current`、目标草案、交付轮次、各仓基线和修复批次。接手时先看 `gate`。`gate.development`、`gate.testing`、`gate.deployment` 和 `gate.acceptance` 分别记录当前能核对到的实现、测试、部署与业务验收，依据不足时显示待复验或未记录。主会话按当前原件重查，`gate.status=paused` 时查看 `reason` 和 `next`，按提示补材料、修订或复审。当前核对与历史回执分开展示，`status` 保留当时记录。即使当时已交付，原件变化后仍须先复验，不能沿用当时的归档建议。换主会话只复用仍能独立核查的历史事实，当前操作须核验本人的有效决定。离线图页、旧链接和完成记录均不能批准操作。`gate.status=verified` 也只证明本次核对已完成，执行和归档仍需相应授权。
+`resume` 按任务标识、标题或关键词查找。重名时先对照候选的来源、背景与目标。详情含采用版 `pinned`、当前版 `current`、目标草案、交付轮次、各仓基线和修复批次。接手时先看 `gate`。`gate.development`、`gate.testing`、`gate.deployment` 和 `gate.acceptance` 分别记录当前能核对到的实现、测试、部署与业务验收，依据不足时显示待复验或未记录。主会话按当前原件重查，`gate.status=paused` 时查看 `reason` 和 `next`，按提示补材料、修订或复审。当前核对与历史回执分开展示，`status` 保留当时记录。即使当时已交付，原件变化后仍须先复验，不能沿用当时的归档建议。换主会话只复用仍能独立核查的历史事实，当前操作须核验本人的有效决定。离线图页、旧链接和完成记录均不能批准操作。`gate.status=verified` 只证明当前依据有效。正式开发的 `gate.deliveryVerified=true` 才表示本轮交付与独立实测均已核实。归档、上线各自另核授权。
 
 初次保存遇到中断时，先看项目修订。还没有记录且目标目录为空，可以重试原操作。已有记录时只按当前修订重建缺失的页面，避免重复开卡。目标位置有其他文件就停下保留原件。第一次写入需要同一文件系统支持硬链接，条件不满足时先确认保存位置。若强制退出后在 `.requirements/` 留下 `.panorama-` 开头的临时文件，先核实归属、内容和是否仍有写入，再决定如何处理。
 
@@ -53,9 +53,21 @@ lw_project open --title "撤回接口" --source docs/spec.md --detail "店长要
 
 - `goal` 是目标，`constraints` 为边界，`proposals` 仅列待确认建议。成功和反例逐条写入 `acceptance` 与 `counterexamples`。无相应反例时才用空数组。默认每条覆盖全部端，个别条件只适用于部分端时，`acceptanceScope` 以条件原文映射到端数组。授权按端、环境、目标和业务结果核对。
 - `stop` 写 `plan` 表示只登记、做方案与用例，或写 `delivery` 表示还授权开发、测试、范围内修复和交付。两者均不授权正式归档或上线。只有本人或项目指定额外人审时才传 `review` 数组，按需列 `solution`、`cases`、`start`。宿主审批另行遵守。
+- 负责人按正式流程评估影响。本人要求全流程时写 `impact: "full"`。只在单端、正反例明确且本人授权至交付时提议 `query` 或 `local`，影响和省去的审核会出现在同一题。只做方案、指定人审或无法核实时省略精简建议。不能靠修改 `prepare` 或工作流文件跳过已确定的审核。直接引用原话还须没有外部产品稿、业务缺口或待决建议，填 `expectations`，键是各条输入和操作原文，值是可核对的业务结果。
 - 已有需求用 `--requirement R17@1`，无正式版用 `@0`。新建并关联用 `--new-requirement "门店撤回"`，独立任务省略两者。省略 `--key` 自动生成标识。仅获准登记待审需求可用 `register`。不带新版授权的 `open` 只登记归属，后续沿用原人审，不能转成新版任务。
 - 用户改变范围、权限、业务结果、验收或停止点时，先停受影响部分。将改后的完整条件交给 `link T01 --data "$intent" --preview`，向本人只问变化。核实本人决定后再写入。仅从 `plan` 改为 `delivery` 且其余依据相同，核对 `continuedRound`，在原轮复查原件并办理开工。其他实质变化按新授权复审、开新轮。明确的进度查询、原因询问不改变原授权。“继续”只可沿用仍有效的授权，不能恢复已撤回的决定。消息含撤回、改范围或存在歧义时先暂停。同轮多次原生单题逐题绑定原问、选项和回答。
 - 换会话续接先看 `resume`。授权仍有效就沿用。仅缺当前会话授权时，按原条件预览 `link --data`，只问能否继续原范围。核实后保留原轮次和审核，另存续接决定。原始答复无法回查时暂停。
+
+### 原话可直接验收
+
+例如，原规则已经约定左闭右开，只增加单端当日查询时，先把两个输入的实际预期交本人核定。不要把推断出的产品规则当成现成口径。
+
+```bash
+intent='{"goal":"按日查班","scope":["电脑"],"environment":"本地隔离","constraints":["沿用原有查看权限和时间规则"],"acceptance":["查跨夜至 00:01 的一个班次"],"counterexamples":["查恰好结束于 00:00 的一个班次"],"expectations":{"查跨夜至 00:01 的一个班次":"数量：1","查恰好结束于 00:00 的一个班次":"数量：0"},"impact":"query","stop":"delivery"}'
+lw_project open --key Q01 --title "按日查班" --source notes/original.txt --detail "加一个按日查班的条件" --data "$intent" --preview
+```
+
+本人答复且授权后按原命令去掉 `--preview`。返回 `confirmed` 表示独立任务已将原话、原件和正反例绑定为目标第 1 版。直接 `prepare`，不用补产品单或模拟需求独审。缺外部稿的校验、要补产品逻辑或出现风险时走下节，已直接确认的目标从 `draft --revision 1` 补正。改业务口径先 `link` 只问差异，去掉直接引用的 `expectations`，由新审核员核对预期。仅换会话续权沿用原条款。
 
 ```bash
 lw_project link T01 --requirement R17@1 --feature F01@2 --baseline api@a45 --baseline pc@b67 --data "$intent" --preview
@@ -64,9 +76,26 @@ lw_project result T01 --context 1 --detail "核对接口完成" --source notes/c
 
 `link` 追加已核对的固定版本与基线。先采用 A、再采用 B 后，重送当初的 A 只返回原回执。确实要重新采用 A，须取得新的本人原文。独立任务引入新规则，先确认补充已有需求或新建需求，再用原任务关联，需求一侧引用旧回执。关联后按新目标重新审核。历史任务已关联多个需求时，先核清每一项，不能改称独立任务绕过审核。多份上下文的 `result` 须指定采用编号。普通记录只用于说明，无法代替审核、测试和归档。
 
+## 只交方案和增量复核
+
+独立任务在 `open` 明确 `stop="plan"`、`acceptance` 和 `counterexamples`。已有明确可回读的业务预期时可给 `expectations`。没有指定额外审核、依赖或 TDD 时，负责人可在首轮直接使用 `prepare` 交实施范围与步骤 `files, steps`、只读依赖 `inputs`（无则空数组）和回退 `rollback`。保留已确认的例子。核实 `resume` 为 `planned` 即停，不能实施或派开发。外部稿、适用产品审核与指定人审仍照办。
+
+改口或追加开发授权时，`link` 的 `--data` 使用更新后的完整条款，去掉仅供首轮直引的 `expectations`，加以下 `delta`。先预览，只确认变化。每个旧例要么列为失效，要么逐条给出保留依据。仅追加授权也要核对，失效和新风险可以为空。涉及实施变化须一并提交新的 `steps`、`files`、`inputs`、`rollback` 对应项。
+
+```json
+{ "decisions": ["关闭后拒绝操作"], "invalidated": ["审核前撤回"], "retained": { "跨店拒绝": "原权限不变" }, "risks": ["关闭与提交并发"], "steps": "先核对最新状态，拒绝后回读原记录" }
+```
+
+新目标自动带上差异摘要。负责人派一次独立 `requirements`。审核员对照 `previousPlan`、`previousExpectations` 和 `proposed`，分别核准 `goal, state, logic`，在 `goal.delta` 原样回填本单摘要。未通过时先解决分歧。
+
+- 上轮只交了方案时，逐条刷新 `goal.coverage` 和 `goal.expectations`。
+- 上轮已有核实的交付时，`link` 先查原候选、实测原件和只读依据。对照 `previousDelivery` 和 `retainedCases` 核实保留范围，仅补 `reviewRules` 内各条的覆盖和预期。原预期、正反例归类或适用端变化须先改列失效。写入范围变化要明确给出本轮 `files`。保留旧例时，原候选中本轮不改的文件和仍适用的原输入自动纳入只读核验。
+
+新一轮 `prepare` 沿用基线和核准范围，传 `scope, reason, environment` 即可。按返回的完整 `criteria` 重新实测，无需重复派方案、设计和审例。共享调用方或不能证明安全的改动保留代码前审。端、环境、归属、技术方案、指定审核或原件有变时重核相应范围。
+
 ## 草案与交付轮次
 
-`--data` 接收 JSON 对象，`-` 表示从标准输入读。先将拟议规则、范围和验收条款保留在 `draft`。对象可用需求号、对应任务号，独立任务用它本身的编号。首次 `--revision 0`，更新时指定刚读到的目标修订。已有正式需求与功能在整项归档前继续使用原版。
+`--data` 接收 JSON 对象，`-` 表示从标准输入读。除已直接确认的原话外，先将拟议规则、范围和验收条款保留在 `draft`。负责人提交外部稿、兼写的产品或修订时，在任务号下用 `"author":"main"`。由负责人发起独立 `requirements`，省略 `--owner` 和 `--owner-role`。已有产品经理或界面设计师交稿时沿用实际交稿人请审。对象可用需求号、对应任务号，独立任务用它本身的编号。首次 `--revision 0`，更新时指定刚读到的目标修订。已有正式需求与功能在整项归档前继续使用原版。
 
 ```bash
 lw_project draft T01 --revision 0 --data - <<'JSON'
@@ -80,13 +109,19 @@ JSON
 
 给每项功能变更写明 `task`。例如电脑端列表标 `"task":"T01"`，详情标 `"task":"T02"`。列表交付、详情延期时，只合并列表。若同端部分延期又缺少归属，须补正草案、重审、重新核对交付与授权。即使两项采用相同的验收条款，也不能用其中一项代替另一项。
 
-按下一节独立核对 `requirements` 的目标、状态机和前后端逻辑后，确认任务拆分。每轮固定目标、范围、原因、环境和各仓基线。仅增加开发许可时，保持此前审核的目标、稿件、证据和用例采用决定。目标或适用条件实质变化时新开轮次，按影响复审。
+需产品审核时，按下一节独立核对 `requirements` 的目标、状态机和前后端逻辑后，确认任务拆分。每轮固定目标、范围、原因、环境和各仓基线。仅增加开发许可时，保持此前审核的目标、稿件、证据和用例采用决定。目标或适用条件实质变化时新开轮次，按影响复审。
 
 ```bash
 lw_project prepare T01 --round 1 --data - <<'JSON'
 {"scope":["电脑","服务端"],"baseline":["pc@b67","api@a45"],"reason":"补齐失败后回查","environment":"隔离环境","integration":"required","files":["pc/ui.ts","api/withdraw.py"],"dependencies":[]}
 JSON
 ```
+
+单人开发在 `prepare` 用 `steps` 说明文件、顺序、验证和回退。有已审方案时提交 `solution` 版次。首轮单人可合写，续轮仅沿用本人直接确认或经独审明确可复用的正反例时可合写。指定人审、前置依赖、多人开发、全流程或 TDD 时另派 `plan`。仅做方案可按上文交简案。变更写入分工、步骤或核验范围另开新轮。
+
+`files` 列出所有可写实现与测试文件。把不改但影响本次验收的旧调用方、契约、配置、依赖与回归测试放进 `inputs`，用项目内相对文件名。二者不可重叠。新版列明文件的任务会在准备时沿 Python 包和相对导入、ESM 静态导入和再导出链补充跨目录的直接和间接调用方。核对返回的 `inputs`。非标准别名、生成代码、动态加载、其他语言及之后新增的调用方须主动排查和补列。工作目录需获准读取。独测输出另存新路径。核验依据的字节摘要进入本轮范围，改动或缺失将暂停接续。只读依据不增加写入权限。
+
+按 `planning` 和 `verification` 执行，前者可为空，后者总含 `test`。有 `criteria` 时按返回的用例号、输入和预期执行，免写重复用例稿。缺少明确反例、存在复杂组合或指定审核时保留相应设计和审核。开工仍执行 `approve … both`。历史轮次沿用原件。
 
 `dependencies` 填前置任务号。批准和执行前检查完整依赖链。前置任务的目标、用例、授权或交付依据失效时，先从该任务恢复。新实现还须核对开工时采用的各项前置交付摘要。新版任务必须覆盖本人确认的全部适用端和正反例。`acceptance` 默认采用全部适用条款，旧任务仍可按原规则选取。无需联调时填 `integration: "single"`。多端默认须联调。仅当本轮独审有逐条业务预期、本人已逐条明确各自唯一适用端、各端都有验收且没有跨端契约时，才可分别实测并填 `single`。不得把分端实测写成联调通过。每次额外迭代使用下一个交付轮次，保留旧轮方案、评审、结果和证据。提议下版可先记 `result`，正式采用新目标再改 `draft`。
 
@@ -102,7 +137,7 @@ JSON
 
 ## 按实际委派核实独立原件
 
-所有正式阶段都经同一入口。主会话指定角色发起人、位置、范围和待审版本，独立审核只读。工具核对宿主原件和项目记录，实际创建、等待、转送与关闭由宿主执行。每次用新请求号，重试查询沿用原号。下面示例省略了实际会话创建步骤。
+专业岗位派单均用 `dispatch`。负责人实施用 [submit](#负责人交稿)。主会话指定角色发起人、位置、范围和待审版本，独立审核只读。工具核对宿主原件和项目记录，实际创建、等待、转送与关闭由宿主执行。每次用新请求号，重试查询沿用原号。下面示例省略了实际会话创建步骤。
 
 ```bash
 lw_project dispatch T01 requirements --round 1 --request req-1 --action open --owner "$pm" --owner-role lw-pm
@@ -111,9 +146,9 @@ lw_project dispatch T01 requirements --round 1 --request req-1 --action collect 
 
 优先使用 `collect`。直派的需求、架构、用例和代码审核全部通过且无遗留问题时，工具核对真实发起人和原件后仅由主会话收讫，不唤醒作者。代派、退回、修复、过期原单以及分步操作仍须按实际收件人核收。主会话收到独立会话的完成通知后，在原请求上直接核验唯一的最终原件、登记主会话收讫并回读。只读审核可带 `--thread` 一并核实创建。产稿、开发、联调、测试、修复均在创建后先 `--action created --thread "$child"`，结束时 `--action collect`。不传 `--data` 或代发起人确认。`relay` 时只向 `targets` 中缺证明的原发起人转送同一原件与 `ack`，收到对方原文后再用同一单 `collect`。`advance` 才推进，`ignore` 不重复落账。分端开发收到 `collected` 后仍须汇总。终态或回执不明先 `inspect`，沿用下列分步操作。
 
-1. 主会话收到 `effect=create` 并确认已落盘才派发。宿主支持 `task_name` 时用返回的 `taskName`。将 `marker` 作为独立一行交给执行者，提供必要依据、权限、验收、版本、在途批次，明确全新上下文。用返回的 `launch.fork_turns` 或等效隔离参数，首条命令按 `launch.argv` 原样单独运行，保留项目根、请求号、完整版本和岗位名。启动事件和会话的隔离证据不能冲突。核对套装原件后严格按该角色执行。
+1. 主会话收到 `effect=create` 并确认已落盘才派发。以返回的 `request.dispatcher` 确定谁创建，尤其是 `retry` 或代派。原作者和主会话不能同时各派一次。宿主支持 `task_name` 时用返回的 `taskName`。将 `marker` 作为独立一行交给执行者，提供必要依据、权限、验收、版本、在途批次，明确全新上下文。用返回的 `launch.fork_turns` 或等效隔离参数，首条命令按 `launch.argv` 原样单独运行，保留项目根、请求号、完整版本和岗位名。启动事件和会话的隔离证据不能冲突。核对套装原件后严格按该角色执行。
 2. `created` 由主会话核对本单登记时间、原生创建事件、父子关系、隔离、角色和请求版本。同一请求号及版本不能跨任务借用。执行者最后仅返回原 `template` 对象，保留预填字段，把实际结论补入 `report`。主会话给 `receipt` 传该 `report` 对象。工具将请求、任务、阶段、角色、版本、交付轮次与原始最终答复逐一核验。
-3. 专业角色请审时，`open` 和 `proxy-open` 都要带 `--owner`、`--owner-role`。产品经理请审需求说明及随附的既有外部材料。LW 交付的原型由本轮实际交稿的设计师请审。技术方案由原交稿架构师请另一位架构师独立评审。用例由交付该稿的测试设计师请审。联调前、后分别由交付本轮实现、联调结果的开发者请审。测试发现的代码缺陷由实际测试执行者发起请修，其余请修由主会话发起。仅当返回 `relay` 且 `targets` 包含发起人时，主会话把原件和 `ack` 原样传回，发起人在自己的线程单独回复该收讫 JSON。主会话可用 `--action ack --by owner` 回查。若登记中断，`inspect` 与主会话 `ack` 会核对宿主已有收讫，只补未收到者。所有必需收件人收到同一原件后只返回一次 `advance`。
+3. 独立岗位交稿并请审时，`open` 和 `proxy-open` 都要带 `--owner`、`--owner-role`。产品经理请审需求说明及随附的既有外部材料。LW 交付的原型由本轮实际交稿的设计师请审。技术方案由原交稿架构师请另一位架构师独立评审。用例由交付该稿的测试设计师请审。联调前、后分别由交付本轮实现、联调结果的开发者请审。需另派修复工程师时，测试发现的缺陷由实际测试执行者请修，其余由主会话发起。仅当返回 `relay` 且 `targets` 包含发起人时，主会话把原件和 `ack` 原样传回，发起人在自己的线程单独回复该收讫 JSON。主会话可用 `--action ack --by owner` 回查。若登记中断，`inspect` 与主会话 `ack` 会核对宿主已有收讫，只补未收到者。所有必需收件人收到同一原件后只返回一次 `advance`。
 4. 创建或等待结果不明，用 `inspect` 或 `unknown` 查原单。确有同一请求的失败创建事件且无执行者，用 `uncreated` 后再用 `proxy` 代派。原角色工具根本不可用时，可先用 `open --preview` 看版本；原角色给出包含 `request, task, stage, version, round, delegation` 的结构化原件，末项值为 `unavailable`。核真后由主会话携同原角色信息执行 `proxy-open`。缺失证据保持待审。回传收讫须使用原发起人的最终答复，内容与原单号和回执摘要一致。摘要与明细有冲突时先核对。回传中断只向 `targets` 中未收讫者补送。
 5. 完成、取消或异常后，先查原件。有效结论均按原请求收取。确已停止且无有效回执，才可用 `stopped` 关旧单。已开工的修复中断时，按下文[修复与复验](#修复与复验)接手。首次加载角色前就终止时，使用 `--action stopped --thread 实际子线程` 核实创建及终态，不采纳其结果。主会话直派或代派已确知未创建时，先登记 `uncreated`。允许重请的普通委派在权限和实际进展均可核实时，用新号执行 `--action retry --previous 旧单号 --progress 进展材料相对路径` 重请一次。修复单按下文核对停单和恢复记录。迟到旧单只查证。
 6. 换主会话后，用原项目、原任务、原阶段、原轮次和原单号查 `inspect`。工具核实旧主会话和执行链。沿用原件和已有收讫，按 `targets` 补传。原主会话发起的请求由接手主会话核收，有专业发起者时仍须取得其收讫。规则冲突或代码缺陷的失败原件可以先按原单核收，修复终态也可以先核实。这些操作不产生开工授权。采纳通过结论、派发或接手修复前仍须核实当前有效决定。执行中断、回传不明或旧链路无法核实，均不得自行创建第二份委派。
@@ -128,6 +163,8 @@ lw_project dispatch T01 requirements --round 1 --request req-1 --action collect 
 
 有派单模板时，最终答复只交一个完整 JSON 对象。原样保留外层字段和预填内容，只补 `report`，对象前后不加说明或代码围栏。把反例、依据位置、影响、交接和复审条件写进对应结论。缺少原件时按实际情况报告阻塞，不编造回执。
 
+- `source` 填本项目内交付原件的相对路径，`sha256` 填该文件字节摘要。角色加载工具返回的是岗位定义，不能作为产品稿、用例或证据。自定义业务字段放在 `business` 或 `业务` 对象内。显式业务字段可以是 `null` 或空串，如 `{"business":{"占用编号":null,"备注":""}}`。不得省略字段、用纯空白代替空串或只提供传输状态。作为 `expectations` 的值时将整个对象序列化为字符串。
+- 授权提议精简时，需求审核员先按原话核对实际影响。只有独立同意后才给相同的 `goal.impact`，有疑虑填 `full` 或省略，程序保留工程审核。涉及业务分歧仍判未通过。`query` 的 `goal.coverage` 还要写明可重放的前置条件、输入与步骤。若 `goal.coverage` 已逐条给出可重放的输入及步骤，`goal.expectations` 能直接判定结果且无需组合设计，可由独审在 `goal` 中给 `"useCriteria":true`。普通任务默认保留代码前审。涉及复杂状态、时序、兼容与恢复等须另做用例设计，省略此字段。是否免审例看 `prepare` 返回值。
 - 每项审核结论用 `verdict`（`pass` 或 `fail`）、`basis`（非空文字）、`issues`（非空文字组成的数组，无问题写 `[]`）。每个问题写成一条能复查的描述，不放对象。只有证据充分且无未决项才能通过。
 - 需求与归档复核的 `report` 给出 `state` 和 `logic` 两项，各含结论和下表规定的 `coverage`。新版任务的 `requirements` 还须给 `goal`，含 `verdict, basis, issues`、所核对的任务授权回执号数组 `intents` 与逐条 `coverage`（键为每条验收条件原文，值为可核对的依据）。先从原话和本人决定推演结果，再核稿。通过时在 `goal.expectations` 按每条验收条件和反例原文分别给可核实的业务预期。使用下文 `expected` 的字段和值格式。例如 `{"跨店拒绝且状态不变":"申请状态：待审；写入：无变更；通知次数：0"}`，只写有依据的字段。`coverage` 记录对应角色、起始状态、允许或拒绝及原话依据。多个任务共享草案时一并列出实际核过的授权。每项分别通过才推进。旧任务保留原两项。只核实本项目的入口、状态及可观察结果。
 - 用例、代码、联调及执行审核直接在 `report` 填结论。失败时另填 `kind`，区分规则冲突 `rule`、稿件需修订 `revision`、环境受阻 `environment`。已证实的代码缺陷用 `code`，另按[修复与复验](#修复与复验)提交 `bugs`。核实缺陷时立即读取带时区的当前时间填 `foundAt`，保留取时原件。不得用审查前的时间、派单时间或文件时间代填。只读审用例不执行，也不派修复。
@@ -142,16 +179,30 @@ lw_project dispatch T01 requirements --round 1 --request req-1 --action collect 
 | `plan` 开发与 `design` 用例设计师 | 只写派单授权的方案或用例草稿，项目代码与测试此时只读。各给 `version, detail, source, sha256`。缺获准原件时先补齐，不编路径或摘要。用例另给 `gaps` 和 `cases` 数组。阻塞验收的缺口列 `gaps`，已确认的范围外事项及理由列可选文字数组 `excluded`。每个用例的 `expected` 必须包含该条 `expectations` 的全部关键字段、类型和值，可补充观察项。`cases` 每项含 `id, rule, precondition, steps, expected, risk`，其中 `rule` 对应验收条款，`expected` 使用[可核对字段](atlas.md#怎样记录预期和实测)，如 `申请状态：已撤回；通知次数：1` |
 | `cases` 全新测试工程师 | 只读审核用例，提交结论，不执行。退回或人工要求修改后用 `revise T01 cases --round 1 --generation 1` 再做 `design` 与 `cases`。修改方案用 `revise T01 plan --round 1 --generation 1` 后重做 `plan`。从当前轮次的 `generation.design` 或 `generation.plan` 取被退回的稿次。省略只对应首稿。重试保持原稿次，不会撤回后来的新稿 |
 | `develop` 开发 | `candidate, before, after, methods, interface, data, choices` 各填非空字符串，`files` 填数组，每项含 `source, sha256`。保留模板中已有的 `tdd` 数组。由指定人汇总各端版本、接口约定与责任范围 |
-| `pre`、`post` 代码审核员 | 联调前后分别用全新会话提交独立结论。前者核接口和权限等，后者核实际交互与改动。单端可只做 `pre` |
-| `integration` 开发、`test` 全新测试工程师 | 提交结论和 `observations` 数组。每条含 `case, scope, environment, input, expected, actual, at, verdict, mode, source, sha256`。按 `acceptanceScope` 核对每条用例的适用端。联调与后审使用派单给出的 `integrationCases`（用例号、端）。混合任务只要求跨端用例的适用端。明确要求独立联调且没有跨端用例时仍核实原约定。实测始终覆盖完整用例和适用端。历史轮次按原范围执行。`mode` 区分 `actual`、`mock`，未执行用 `untested`。实测另有 `readback, assertion`，联调还须 `request, response, write, feedback`。测试有部署或业务验收依据时，另列 `milestones`，每项含 `kind`（`deployment` 或 `acceptance`）、`candidateKey, environment, actual, at, verdict, source, sha256` |
+| `pre`、`post` 代码审核员 | 联调前后分别用全新会话提交独立结论。前者核接口和权限并可执行隔离探针，后者核集成证据与新增差异。通过时须列 `risks`。交稿后再核 `verification`，修复后总要复审 |
+| `integration` 开发、`test` 全新测试工程师 | 提交结论和 `observationFiles` 原件索引，也兼容完整 `observations` 数组。回读后每条含 `case, scope, environment, input, expected, actual, at, verdict, mode, source, sha256`。按 `acceptanceScope` 核对每条用例的适用端。联调与后审使用派单给出的 `integrationCases`（用例号、端）。混合任务只要求跨端用例的适用端。明确要求独立联调且没有跨端用例时仍核实原约定。实测始终覆盖完整用例和适用端。历史轮次按原范围执行。`mode` 区分 `actual`、`mock`，未执行用 `untested`。实测另有 `readback, assertion`，联调还须 `request, response, write, feedback`。测试有部署或业务验收依据时，另列 `milestones`，每项含 `kind`（`deployment` 或 `acceptance`）、`candidateKey, environment, actual, at, verdict, source, sha256` |
 | `fix` 修复工程师 | 给出开发回执所需信息，另含 `rootCause, fixedAt`。修后待独立复验 |
 | `archive-prd`、`archive-ui`、`archive-requirement` | 主会话另派独立需求审核员，按选中对象及证据分别给出两项结论，格式同 `requirements` |
 
 派单带 `linkedOperations` 时，覆盖多端的每条用例还要逐端记录 `operation`。用实际关联号，例如脱敏的请求链 ID，将一次操作的证据关联起来。联调各端使用相同的 `operation`、业务 `input` 和脱敏后的实际 `request`，端内的返回、写入、回读和界面反馈分开记录。每次操作都要覆盖该例的全部适用端。独立实测另跑一遍，各端共享该次新操作标识和业务输入，不能复用联调记录。仅单端适用的条款沿用原记录。找不到关联证据时标明缺口，不编编号。旧轮次按原协议只读核对。
 
+**前审与风险。** 对照运行入口和实际差异，在隔离临时副本或 `run-pre/` 运行只读复核探针。业务代码和正式数据保持原样。发现违约即交 `verdict=fail` 及缺陷证据，探针记录可列为 `probes`（每项含 `source, sha256, verdict`）。确需联调或下游环境验证时，在 `risks` 登记唯一 `id`、授权 `case, scope`、所需环境 `requires`（`integration` 或 `downstream`）、受阻原因 `reason`、精确输入 `input` 和业务预期 `expected`。无待验项填空数组，禁止用 `basis` 备注代替。修复后仍需核对未关闭风险。
+
+**分两次核收。** 出现 `blindTemplate` 时，给独验者只读业务副本，排除控制目录、评审材料和探针。首轮只交原话、授权、`packet` 和该模板。独验者先独立实测，按模板保存 `phase="blind"`，提交带 `exploration` 和 `exploratory=true` 的 `report.observationFiles` 原件索引。表外变体不充抵规定用例。若已复现失败，直接交失败回执。登记执行者后由主会话用原单 `--action blind` 或 `collect` 回查原始答复。禁止代写、预览解锁或提前发送风险。收到 `effect=verify-risks` 后，才把 `risks, unlock, template` 交回指定的同一独验会话，重新逐项实测。每项新观察带 `riskId, unlock`，严格按风险中的用例、端、输入和预期真实执行并回读。最终回执含所有原盲探索引、完整规定用例及风险关闭索引。校验两轮原件、发送次序、实测和读回，不齐全不能交付。
+
+**复跑。** 测试脚本只用本单的 `packet`。在控制端用 `lw_project replay T01 --request test1 --candidate-key "$candidate" --contract-key "$contract"` 回读同一份 JSON，两个参数分别取自 `packet.candidateKey` 和 `packet.contractKey`。核收前后相同命令返回相同输入。实测原件须带顶层 `contractKey`，不能比较 `model.json` 的项目修订号，也不能覆盖原始证据。另在新副本运行原样脚本，比较业务断言和回读。回读输入本身不代表实测成功。
+
 每次观察各留一份项目内的 JSON 原件。其 `task, round, stage, version` 取本次派单模板，`dispatch` 取模板的 `request`，`candidate` 是实际实现的候选版本，`candidateKey` 取本次开单输出，`baseline` 是本轮基线数组。`observation` 保存本条观察除 `source, sha256` 以外的全部字段，写好原件后把路径与字节摘要填回对应观察。时间须在本次派单后、原件收讫前，修复前的实测不能替代复测。
 
-每条观察原样沿用对应审核用例的 `expected`。`expected, actual, readback` 各用一段字段文本或 JSON 对象文本，分别与 `assertion` 中相应字段逐项核对。联调的 `write, feedback` 分别列实际写入和反馈对应的字段，可各取 `actual` 的一部分。`response` 仅含请求结果时保留为上下文，包含业务结果时按同样规则核对。详见[示例](atlas.md#怎样记录预期和实测)。例如 `"assertion":{"expected":{"status":"withdrawn"},"actual":{"status":"withdrawn"},"readback":{"status":"withdrawn"}}`。三组字段一致且值相符才支持通过。预期甲收到通知，实测无人收到时，预期写 `{"recipients":["甲"]}`，实际与回读各写 `{"recipients":[]}`，按失败登记。单凭操作成功、退出码或 HTTP 状态不能证明业务结果，模拟或未执行不得作为实测。若已审核的静默校验命令明确约定 0 表示输入合法、1 表示不合法，保留原始进程结果和约定，用正反输入核验调用方实际得到的判定，如 `{"business":{"inputValid":false}}`。回读由调用方重新取得并对照结果，另核对无输出与无写入。缺业务约定、环境报错或进程异常时不得把失败码改写成业务判定。
+**回执只交原件索引即可。** `report.observationFiles` 填非空数组，每项仅 `source` 和 `sha256`，与 `observations` 二选一。工具校验实际会话的原回复、逐条读取原件并保存完整观察。缺失、重复、换版、原件被改或阶段不符，均不能用摘要放行。
+
+**独立探索与复验。** 开单有 `exploration: true` 的测试须按下列方式留证。
+
+- 先从原话推演容易遗漏的输入与失败时点。至少一条实际 `observation` 用 `exploration` 非空文字说明验证了什么风险。恰好覆盖规定用例时可共用同一份实测。再逐条补齐规定用例。回归范围与结果写 `report.regression`，有待复验缺陷时另列 `retested`。通过时 `report.untested` 用文字数组列明范围外未测项，无则 `[]`。必测项缺失不能转列范围外。
+- 额外输入验证同一规则时，仍填适用的 `case` 和 `scope`，另在原件写 `exploratory: true` 和 `exploration`。写清真实输入、原规则导出的预期和实际断言。它不抵扣规定用例。失败按原单登记，修后保留该标记、用例、端、原输入及原预期，适用联调也要重跑。需要新增规则时用 `kind=rule` 退回。
+- 例如在规定的写入报错外，另让提交本身失败。保留新操作及回读，检查原连接、复用后状态与新连接可见结果。已更新但没提交的数据也可能在下一次操作被错误提交。
+
+每条规定观察原样沿用对应验收用例的 `expected`。`expected, actual, readback` 各用一段字段文本或 JSON 对象文本，分别与 `assertion` 中相应字段逐项核对。联调的 `write, feedback` 分别列实际写入和反馈对应的字段，可各取 `actual` 的一部分。`response` 仅含请求结果时保留为上下文，包含业务结果时按同样规则核对。详见[示例](atlas.md#怎样记录预期和实测)。例如 `"assertion":{"expected":{"status":"withdrawn"},"actual":{"status":"withdrawn"},"readback":{"status":"withdrawn"}}`。三组字段一致且值相符才支持通过。预期甲收到通知，实测无人收到时，预期写 `{"recipients":["甲"]}`，实际与回读各写 `{"recipients":[]}`，按失败登记。单凭操作成功、退出码或 HTTP 状态不能证明业务结果，模拟或未执行不得作为实测。若已审核的静默校验命令明确约定 0 表示输入合法、1 表示不合法，保留原始进程结果和约定，用正反输入核验调用方实际得到的判定，如 `{"business":{"inputValid":false}}`。回读由调用方重新取得并对照结果，另核对无输出与无写入。缺业务约定、环境报错或进程异常时不得把失败码改写成业务判定。
 
 部署和业务验收各留一份 JSON 原件，沿用本次测试的上述顶层字段，将 `observation` 换成 `milestone`，保存本条记录除 `source, sha256` 以外的全部字段。记录内的 `candidateKey` 与顶层相同。发生时间 `at` 可早于测试派单，须在当前候选登记后、测试回执收讫前。未部署或未验收时省略相应记录。模拟环境、测试桩、只写请求成功的记录不能证明已经部署或通过业务验收。前轮部署日志仅供追溯。
 
@@ -190,19 +241,31 @@ lw_project dispatch T01 requirements --round 1 --request req-1 --action collect 
 
 ## 核对用例、实施步骤与开工范围
 
-方案及用例均准备好，主会话核对独审原件、覆盖、风险、预期、阻塞与前置交付。仅做方案时，若指定用例人审，先执行 `lw_project approve T01 cases --round 1 --preview`，取得本人决定后去掉 `--preview` 核收。用例可单独采用，不能据此开工。`resume` 分开核实用例和实施步骤，`gate.status=planned` 表示两者齐备，交付即停。获准开发后仅变更 `stop` 时核对 `continuedRound`，重新验证目标、方案、用例、前置和原件，已采用用例不重复询问。
+方案及用例均准备好，主会话核对本人确认或独审的原件、覆盖、风险、预期、阻塞与前置交付。仅做方案时，若指定用例人审，先执行 `lw_project approve T01 cases --round 1 --preview`，取得本人决定后去掉 `--preview` 核收。用例可单独采用，不能据此开工。`resume` 分开核实用例和实施步骤，`gate.status=planned` 表示两者齐备，交付即停。获准开发后仅变更 `stop` 时核对 `continuedRound`，重新验证目标、方案、用例、前置和原件，已采用用例不重复询问。
 
 ```bash
 lw_project approve T01 both --round 1 --preview
 ```
 
-`both` 同时核验 `cases` 与 `start`。新版默认 `decisions` 为空，去掉 `--preview` 执行，按本轮原件生成 `checks`。仅当返回确认句时核实相应人审。旧任务仍返回两句。缺少任意依据不派发。修改用例须重新独审，更新实施步骤须核对阻塞与适用方案。技术变更在原授权内不新增人审。逐步执行 `develop`、`pre`、适用的 `integration` 与 `post`、全新会话 `test`。每阶段重查原件和授权。
+`both` 同时核验 `cases` 与 `start`。新版默认 `decisions` 为空，去掉 `--preview` 执行，按本轮原件生成 `checks`。仅当返回确认句时核实相应人审。旧任务仍返回两句。缺少任意依据不派发。修改用例按 `planning` 重新核对适用审核，更新实施步骤须核对阻塞与适用方案。技术变更在原授权内不新增人审。负责人 `submit` 或核收 `develop` 后按 `verification` 顺序执行，`test` 始终交全新会话。每阶段重查原件和授权。
 
 同一需求延期后接着做，首次批准新一期开工前要核对上期文件。已列出本轮文件时，核对重合部分。没有列出时，须核实上期交付文件，遇到尚未确认的改动先暂停并查明来源。另一项工作还在改动时，可以先完成那项工作，或明确划分互不重叠的文件后按新范围重新确认。当前确认后允许在授权范围内继续改动。
 
+### 负责人交稿
+
+接上面的 Q01。确认原决定已落盘后，先固定本轮范围和核验输入。
+
+```bash
+lw_project prepare Q01 --round 1 --data '{"scope":["电脑"],"baseline":["排班 1.2"],"reason":"按原时间规则查询","environment":"本地隔离","integration":"single","files":["app.py"],"inputs":["desk.py","tests/test_hours.py"],"steps":"在 app.py 增加交集筛选，重跑班次与客服查询，失败时撤回筛选"}'
+lw_project approve Q01 both --round 1 --preview
+```
+
+按预览核验并正式执行 `approve`，成功才动手。仅独立 `lw-pm-review` 核实 `goal.impact=query` 且候选实际差异可证安全时才免首次前审。本人直引的查询仍有前审。当前自动豁免只接受有干净 Git 基线、无其他调用和依赖、只改变纯 Python 列表筛选区间开闭的单文件候选。其他语言、写入、鉴权、状态、契约变化或无法证明安全时保留前审。主会话承担实施时，`steps`、`files`、预期和开工核验必须齐全。按 `develop` 的交稿字段写实际报告，`files` 逐一列齐文件和最新摘要，另给 `selfTest` 对象，含项目内自测原件 `source`、`sha256`。用 `lw_project submit Q01 --round 1 --data - < notes/q01-result.json` 提交。程序记录主会话身份、版本和自测，无开发子会话回执。未委派的作者不填虚构的角色或线程。
+
+有 `pre` 时由负责人发起 `dispatch … pre`，省略专业发起人参数。每次按 `verification` 逐项核原件，独测必派新会话。验收后先查 `resume`，核实 `gate.deliveryVerified=true`。只有 `gate.status=verified` 时不能宣称已交付。对比实际待交付范围，发现关联改动漏列时先开新轮复验。
 ### 分端开发
 
-单端或一人双端仍直接开一张 `develop` 单。多人并行时，按已确认范围在 `prepare` 中明确各端及全部获准文件，先约定接口，再给同一任务、同一轮的各位 `lw-developer` 独立派单。同仓优先按[并行集成](../../lite-workflow/references/parallel.md)为各项分配 worktree。例如本轮批准前端、后端及下列两个文件，前端负责汇总。
+另派单人开发才开一张 `develop` 单，同轮不可混用 `submit`。多人并行时，按已确认范围在 `prepare` 中明确各端及全部获准文件，先约定接口，再给同一任务、同一轮的各位 `lw-developer` 独立派单。同仓优先按[并行集成](../../lite-workflow/references/parallel.md)为各项分配 worktree。例如本轮批准前端、后端及下列两个文件，前端负责汇总。
 
 ```bash
 lw_project dispatch T01 develop --round 1 --request web-1 --action open --data '{
@@ -226,9 +289,12 @@ lw_project dispatch T01 develop --round 1 --request web-1 --action summarize --d
 
 ### 修复与复验
 
-`foundAt` 和 `fixedAt` 使用实际时间，必须落在对应派单与收讫之间。分端修复只改本批获准的端，回执仍列出所有候选文件及摘要。`batch.files` 登记本批变动，`batch.candidateFiles` 记录完整候选。复验以对应端的实际观察时间为准，另记收讫时间。
+`foundAt` 和 `fixedAt` 使用实际时间，委派时必须落在对应派单与收讫之间。分端修复只改本批获准的端，回执仍列出所有候选文件及摘要。`batch.files` 登记本批变动，`batch.candidateFiles` 记录完整候选。复验以对应端的实际观察时间为准，另记收讫时间。
 
-`pre`、`integration`、`post` 或 `test` 发现代码缺陷，原结论加 `bugs` 数组。每项给 `id, title, scope, foundAt, source, sha256`，负责人 `owner` 未分配时记“未指定”。每个实测失败的端都要对应缺陷记录，同一端同一缺陷沿用标识。主会话核对权限、待修范围和原始证据后，`dispatch T01 fix --action open` 增加 `--bug B1` 等本批标识。先写批次，再核实执行者和原单关联，才放行改动。修复不限制轮数。每次派发前均须核实本批缺陷及当前授权，代派和会话切换保留原单。
+`pre`、`integration`、`post` 或 `test` 发现代码缺陷，原结论加 `bugs` 数组。每项给 `id, title, scope, foundAt, source, sha256`，负责人 `owner` 未分配时记“未指定”。每个实测失败的端都要对应缺陷记录，同一端同一缺陷沿用标识。主会话先核对授权、范围和原始证据。
+
+- 负责人通过 `submit` 交稿的 `query` 或 `local`，原 `pre` 或 `test` 已登记首次单个简单代码缺陷、无在途工作且可在原范围内解决时，由原主会话修复。仍交完整实现报告，新增 `rootCause, fixedAt` 和新的 `selfTest` 原件。用 `submit Q01 --round 1 --bug B1 --data -` 交回。修复时间须在原失败收讫与本次提交之间。此批以原失败单定位，只能进入待复验。
+- 复杂、反复失败、已派修复单或需另人定位时，`dispatch T01 fix --action open` 增加 `--bug B1` 等本批标识。先写批次，再核实执行者和原单关联，才放行改动。修复不限制轮数。每次派发前均须核实本批缺陷及当前授权，代派和会话切换保留原单。
 
 修复者提交真实变化后仍待复验。重做独立 `pre`、受影响的联调及 `post`，再让新的测试执行者做 `test`，含 `retested` 缺陷号数组和 `regression` 回归依据。最后一次复测覆盖所有未决修复。例如首批修复 B1 后复审发现 B2，第二批修 B2，最终须复测 B1、B2。前批失败记录保留，两个缺陷均关联最终复测。派单在途或缺陷仍待修时先查原单，不能换轮绕过。环境故障恢复后新开交付轮次，须带上仍待复验的缺陷及其适用端、条款、用例标识、前置条件、步骤和原预期，保留必要联调与独立复审。复测须逐条重现原失败输入及预期业务字段，联调发现的失败还须在新联调中复核。跨店撤回被拒与同店已审核被拒是两个场景，应分别记录。无进展、环境不可用或授权不足时保留原始问题、现场和下一步。
 

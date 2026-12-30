@@ -79,7 +79,7 @@ def details(title, lines):
     return "<details><summary>" + escape(title) + "</summary>" + "".join(lines) + "</details>"
 
 
-def reviews(rows, *, plan=None, blockers=()):
+def reviews(rows, *, plan=None, blockers=(), exploration=False):
     parts = []
     mark_plans = blockers or any(r["stage"] == "plan" and r["report"].get("blockers") for r in rows)
     current = workflow()["latest"](rows, "plan") if plan and mark_plans else None
@@ -111,6 +111,14 @@ def reviews(rows, *, plan=None, blockers=()):
             body.append("<p>" + ("通过" if workflow()["assessment"](report) else "未通过") + " · "
                         + escape(report["basis"]) + "</p>")
             body.extend("<p>待解决 · " + escape(issue) + "</p>" for issue in report["issues"])
+            if row["stage"] in ("pre", "post"):
+                for risk in report.get("risks", []):
+                    body.append("<p>交独验核实 · " + escape(risk["id"] + " · " + risk["reason"]) + "</p>")
+            if row["stage"] == "test":
+                for obs in report.get("observations", []):
+                    if obs.get("riskId"):
+                        body.append("<p>风险实测 · " + escape(obs["riskId"] + " · " + obs["verdict"] +
+                                                            " · " + obs["source"]) + "</p>")
         for key, label in (("detail", "内容"), ("before", "改动前"), ("after", "改动后"), ("choices", "取舍"),
                            ("methods", "关键方法"), ("interface", "接口"), ("data", "数据"), ("rootCause", "根因")):
             if isinstance(report.get(key), str):
@@ -128,7 +136,14 @@ def reviews(rows, *, plan=None, blockers=()):
             label = "部署" if milestone["kind"] == "deployment" else "业务验收"
             body.append("<p>" + label + " · " + escape(milestone["environment"]) + " · "
                         + escape(milestone["actual"]) + " · " + escape(milestone["at"]) + "</p>")
+        if exploration and row["stage"] == "test" and isinstance(report.get("untested"), list):
+            if isinstance(report.get("regression"), str):
+                body.append("<p>回归 · " + escape(report["regression"]) + "</p>")
+            body.append("<p>未测 · " + escape("、".join(map(str, report["untested"])) or "无") + "</p>")
         for o in report.get("observations", []):
+            if exploration and o.get("exploration"):
+                label = "表外探索" if o.get("exploratory") else "自主探索与规定用例"
+                body.append("<p>" + label + " · " + escape(str(o["exploration"])) + "</p>")
             body.append("<p>" + " · ".join(escape(str(o.get(k, ""))) for k in
                         ("case", "scope", "environment", "input", "expected", "actual", "verdict", "mode")) + "</p>")
         parts.append(details(STAGES[row["stage"]] + " · " + row["request"], body))
@@ -213,7 +228,12 @@ def lifecycle(item, key, model, offline_notice, legacy, task_summary, *, progres
         for k, label in (("prd", "需求说明"), ("ui", "原型")):
             if k in draft:
                 parts.append("<p>" + label + " · " + escape(draft[k]["version"]) + "</p>")
-        if not draft["reviews"]:
+        if "confirmed" in draft:
+            parts.append('<p>直接引用本人决定 · 未另派产品审核</p>')
+            original = workflow()["get"](model["receipts"], draft["confirmed"])["result"]["terms"]
+            for rule in draft["acceptance"]:
+                parts.append("<p>" + escape(rule + " → " + original["expectations"][rule] if "expectations" in original else rule) + "</p>")
+        elif not draft["reviews"]:
             parts.append('<p>暂停执行 · 需分别核对状态机和前后端逻辑闭环。</p>')
         parts.append(reviews(draft["reviews"]) + '</section>')
     for rd in reversed(item.get("rounds", [])):
@@ -227,7 +247,22 @@ def lifecycle(item, key, model, offline_notice, legacy, task_summary, *, progres
         lines = ['<p>' + escape(rd["reason"]) + " · " + escape(rd["environment"]) + '</p>',
                  '<p>基线 · ' + escape("、".join(rd["baseline"])) + '</p>',
                  related("依赖", [jump("task-" + dep, dep) for dep in rd["dependencies"]]),
-                 reviews(rd["reviews"], plan=plan, blockers=workflow()["plan_blockers"](item, rd))]
+                 reviews(rd["reviews"], plan=plan, blockers=workflow()["plan_blockers"](item, rd),
+                         exploration=rd.get("exploration"))]
+        if "steps" in rd:
+            lines.append("<p>合并实施步骤 · " + escape(rd["steps"]) + "</p>")
+        if "rollback" in rd:
+            lines.append("<p>回退方式 · " + escape(rd["rollback"]) + "</p>")
+        if rd.get("impact") in ("query", "local"):
+            original = workflow()["get"](model["receipts"], rd["intent"])["result"]["terms"]
+            choices = "DIRECT" if "expectations" in original and "confirmed" in item["drafts"][rd["revision"] - 1] else "IMPACTS"
+            if "proofVersion" not in rd:
+                choices = "LEGACY_" + choices
+            lines.append("<p>工程范围 · " + escape(workflow()["intents"]()[choices][rd["impact"]]) + "</p>")
+        if "implementation" in rd:
+            lines.append("<p>负责人交稿与自测 · " + escape(rd["implementation"]["report"]["candidate"]) + "</p>")
+        if rd.get("inputs"):
+            lines.append("<p>随版本核验 · " + escape("、".join(f["source"] for f in rd["inputs"])) + "</p>")
         if rd.get("checks"):
             passed = [name for k, name in (("cases", "用例"), ("start", "开工依据")) if k in rd["checks"]]
             lines.append('<p>工程核验 · ' + "、".join(passed) + '</p>')
@@ -311,6 +346,9 @@ def related(title, links):
 def published_pages(model):
     yield render(model)
     if model["schema"] == "project-panorama/2":
+        if any(rd.get("impact") == "query" and "proofVersion" not in rd
+               for task in model["tasks"] for rd in task.get("rounds", [])):
+            yield render(model, old_query=True)
         yield render(model, old_repairs=True)
         yield render(model, previous_release=True)
     # Existing handbooks used the same stable link with a different label.
@@ -330,7 +368,7 @@ def published_pages(model):
 
 
 def render(model, *, offline_notice=True, legacy=False, old_feature_label=False, old_repairs=False,
-           previous_release=False):
+           previous_release=False, old_query=False):
     """Call after model validation. Return deterministic HTML without third-party assets."""
     names = {kind: {item["id"]: item for item in model[group]}
              for group, kind in (("requirements", "requirement"), ("features", "feature"))}
@@ -349,6 +387,11 @@ def render(model, *, offline_notice=True, legacy=False, old_feature_label=False,
         if task["id"] not in summaries:
             status = workflow()["summary"](model, task, legacy=legacy,
                                            previous_release=previous_release or bool(legacy) or old_feature_label or old_repairs)
+            if old_query and task.get("rounds"):
+                rd = task["rounds"][-1]
+                if ("proofVersion" not in rd and rd.get("impact") == "query"
+                        and status["next"] == "请独立代码审核"):
+                    status["next"] = "请独立测试"
             if old_repairs or legacy or old_feature_label:
                 status = workflow()["historical_repair_summary"](task, status)
             summaries[task["id"]] = status

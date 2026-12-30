@@ -1016,6 +1016,9 @@ def _receipt_key(payload):
         if (set(payload) == {"request", "received"} and isinstance(payload["received"], str)
                 and re.fullmatch("[0-9a-f]{64}", payload["received"])):
             return request, "ack"
+        if (payload.get("phase") == "blind" and payload.get("stage") == "test"
+                and payload.get("role") == "lw-tester" and isinstance(payload.get("report"), dict)):
+            return request, "blind"
         return request, "result"
     if set(payload) == {"reviewer", "result"} and isinstance(payload["result"], dict):
         request = payload["result"].get("request")

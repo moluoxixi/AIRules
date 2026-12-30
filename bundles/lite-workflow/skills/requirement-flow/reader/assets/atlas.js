@@ -809,6 +809,8 @@
     )
   }
   function auditSummary(r) {
+    if (r.confirmed)
+      return '按本人确认的正反例验收，未另派产品审核'
     return Object.keys(auditNames)
       .map(k => `${auditNames[k]} ${auditStatus[r[k]]}`)
       .join(' · ')

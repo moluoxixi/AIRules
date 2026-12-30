@@ -345,7 +345,7 @@ it.concurrent('checks compatibility of legacy projections for the LW entry and C
     const assets = [
       'SKILL.md',
       path.join('scripts', 'evidence.py'),
-      ...['atlas.py', 'atlas_assertion.py', 'atlas_facts.py', 'atlas_sources.py', 'cli_output.py', 'codex_host.py', 'dispatch.py', 'intent.py', 'lifecycle.py', 'ponytail_source.py', 'project.py', 'project_view.py', 'solutions.py', 'feature_scan.py', 'task_dispatch.py'].map(name => path.join('scripts', name)),
+      ...['atlas.py', 'atlas_assertion.py', 'atlas_facts.py', 'atlas_sources.py', 'cli_output.py', 'codex_host.py', 'dispatch.py', 'intent.py', 'lifecycle.py', 'ponytail_source.py', 'project.py', 'project_view.py', 'solutions.py', 'feature_scan.py', 'task_dispatch.py', 'verification.py'].map(name => path.join('scripts', name)),
       path.join('scripts', 'panorama.py'),
       path.join('scripts', 'panorama.html'),
       path.join('scripts', 'ponytail.py'),
@@ -372,7 +372,7 @@ it.concurrent('checks compatibility of legacy projections for the LW entry and C
     // An older source cannot drop requirements declared by the locally installed bootstrap.
     delete upstream.installation.distribution.required_skill_files
     writeFileSync(upstreamManifest, stringify(upstream))
-    for (const name of ['scripts/project.py', 'scripts/solutions.py', 'references/solutions.md', 'scripts/cli_output.py', 'scripts/panorama.html', 'reader/assets/vendor/parse5.cjs']) {
+    for (const name of ['scripts/project.py', 'scripts/solutions.py', 'scripts/verification.py', 'references/solutions.md', 'scripts/cli_output.py', 'scripts/panorama.html', 'reader/assets/vendor/parse5.cjs']) {
       const entry = path.join(checkout, 'skills', flowSkill, name)
       const original = readFileSync(entry)
       rmSync(entry)

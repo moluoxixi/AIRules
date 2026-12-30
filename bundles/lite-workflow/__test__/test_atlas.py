@@ -1730,6 +1730,92 @@ class AtlasTest(unittest.TestCase):
         self.assertIn("现有产品稿漏掉本人撤回的入口", req["conflict"])
         self.assertEqual(data["tasks"][0]["status"], "blocked")
 
+    def test_main_development_is_not_a_product_review_and_still_needs_test_evidence(self):
+        case = self.project_case()
+        case.file("desk.py", "from T1 import withdraw")
+        from test_lifecycle import PASS
+        case.owner_query()
+        case.stage("pre", PASS)
+        case.stage("test", case.query_report())
+        scope = {"model": ".requirements/panorama/model.json", "product": "spec.md", "code": "T1.py",
+                 "caller": "desk.py", "selftest": "evidence.log"}
+        self.proofs(case, scope)
+        def task(files):
+            return atlas.Atlas(case.root.resolve(), files, {}).data["tasks"][0]
+        shown = task(scope)
+        self.assertEqual(shown["stages"]["status"], "delivered")
+        self.assertTrue(shown["rounds"][0]["verified"])
+        self.assertFalse(shown["goal"]["reviews"])
+        self.assertNotEqual(shown["goal"]["logic"], "pass")
+        for missing in ("caller", "selftest", "proof", "product"):
+            with self.subTest(missing=missing):
+                self.assertFalse(task({k: v for k, v in scope.items() if k != missing})["rounds"][0]["verified"])
+
+    def test_owner_correction_still_needs_original_failure_and_both_self_tests(self):
+        from test_lifecycle import PASS
+        case = self.project_case()
+        corrected = case.owner_failure()
+        case.cmd("submit", "T1", "--round", 1, "--bug", "B1", data=corrected)
+        case.stage("pre", PASS)
+        case.stage("test", dict(case.query_report(), regression="相邻日期", retested=["B1"]))
+        scope = {"model": ".requirements/panorama/model.json", "product": "spec.md", "code": "T1.py",
+                 "failure": "evidence-T1-2-0.json", "first": "evidence.log", "after": "after.log"}
+        self.proofs(case, scope)
+        def verified(files):
+            return atlas.Atlas(case.root.resolve(), files, {}).data["tasks"][0]["rounds"][0]["verified"]
+        self.assertTrue(verified(scope))
+        for key in ("failure", "first", "after", "proof"):
+            with self.subTest(missing=key):
+                self.assertFalse(verified({k: v for k, v in scope.items() if k != key}))
+
+    def test_confirmed_query_uses_signed_criteria_and_originals_without_plan_files(self):
+        case = self.project_case()
+        case.register()
+        case.read_only_goal("query", "query", "--requirement", "R17@0")
+        case.cmd("prepare", "T1", "--round", 1, data=dict(case.params, steps="按天过滤，复查边界"))
+        case.cmd("approve", "T1", "both", "--round", 1)
+        case.stage("develop", case.code())
+        from test_lifecycle import PASS
+        case.stage("pre", PASS)
+        report = case.query_report()
+        report["observations"].append(dict(report["observations"][0], input="零点后一分钟", exploratory=True))
+        case.stage("test", report)
+        scope = {"model": ".requirements/panorama/model.json", "product": "spec.md", "code": "T1.py"}
+        self.proofs(case, scope)
+        def progress():
+            return atlas.Atlas(case.root.resolve(), scope, {}).data["requirementProgress"]["R17"]
+        self.assertEqual(progress(), "已交付")
+        scope.pop("proof")
+        self.assertEqual(progress(), "进行中")
+        extra = dict(target="PC", valid=True, exploratory=True, status="pass")
+        self.assertEqual(atlas_facts.evidence_status(["PC"], [extra])[0], "未验证")
+        self.assertEqual(atlas_facts.evidence_status(["PC"], [dict(extra, status="fail")])[0], "存在缺口")
+
+    def test_retest_of_query_in_a_new_round_checks_the_original_criteria(self):
+        from test_lifecycle import AT, PASS, outcome
+        case = self.project_case()
+        case.register()
+        case.read_only_goal("query", "query", "--requirement", "R17@0")
+        case.cmd("prepare", "T1", "--round", 1, data=dict(case.params, steps="按日过滤"))
+        case.cmd("approve", "T1", "both", "--round", 1)
+        case.stage("develop", case.code())
+        case.stage("pre", PASS)
+        failure = dict(case.query_report()["observations"][0], verdict="fail", **outcome({"数量": 1}, {"数量": 0}))
+        case.stage("test", dict(case.defect("B1"), observations=[failure]))
+        case.stage("fix", lambda: dict(case.code(value="fixed"), rootCause="跨夜", fixedAt=AT),
+                   more=("--bug", "B1", "--owner", "t" + str(case.n), "--owner-role", "lw-tester"))
+        case.round = 2
+        case.design["cases"] = case.model()["tasks"][0]["rounds"][0]["cases"]["cases"]
+        case.plan_round()
+        case.stage("develop", case.code(value="fixed"))
+        case.stage("pre", PASS)
+        case.stage("test", dict(case.query_report(), retested=["B1"], regression="再次验证跨夜"))
+        self.assertEqual(case.cmd("resume", "T1")["gate"]["testing"], "已通过")
+        scope = {"model": ".requirements/panorama/model.json", "product": "spec.md",
+                 "code": "T1.py", "plan": "plan.md", "cases": "cases.md"}
+        self.proofs(case, scope)
+        self.assertEqual(atlas.Atlas(case.root.resolve(), scope, {}).data["requirementProgress"]["R17"], "已交付")
+
     def test_intent_delivery_and_historical_release_keep_distinct_proofs(self):
         from test_lifecycle import DUAL
         case = self.project_case()
