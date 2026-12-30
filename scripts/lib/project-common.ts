@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { hindsightStatus } from './project-hindsight.js'
 import { readConfig } from './project-mcp.js'
 import { requireRoleName } from './role-assets.js'
 import { compareSemver } from './semver.js'
@@ -78,30 +79,6 @@ function detect(command: string) {
   return run(command, ['--version'])?.match(/\bv?(\d+\.\d+\.\d+(?:\.\d+)?)\b/u)?.[1]
 }
 
-function checkHindsight(tool: CommonTool): ToolCheck {
-  const source = 'http://localhost:8888/mcp/'
-  if (tool.url !== source)
-    return { ready: false, source: tool.url ?? tool.source, message: '请在宿主中核对自定义端点和授权' }
-  // No workspace data, credentials or user-configured URL is sent by this probe.
-  const status = run(process.execPath, ['-e', `fetch("${source}", {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(1500),
-    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize",
-      params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "airules", version: "1.0.0" } } })
-  }).then(async r => {
-    if (!r.ok) return console.log(r.status)
-    const text = await r.text()
-    const data = text.split("\\n").find(line => line.startsWith("data:"))
-    const reply = JSON.parse(data ? data.slice(5) : text)
-    if (reply.id === 1 && reply.result?.serverInfo) {
-      const version = String(reply.result.serverInfo.version)
-      console.log(/^v?[0-9.]+$/.test(version) ? "ok " + version : "ok")
-    }
-  }).catch(() => process.exit(1))`])
-  const [result, version] = (status ?? '').split(' ')
-  return { source, version, ready: result === 'ok', message: result === 'ok' ? 'MCP 已响应，需宿主授权' : `服务未就绪或未授权 (${status || 'localhost:8888'})` }
-}
-
 export function registeredMemory(root: string) {
   const identity = `airules-${createHash('sha256').update(root).digest('hex').slice(0, 16)}`
   for (const dir of ['.airules/memory-superpowers', '.airules/local/basic-memory']) {
@@ -133,7 +110,7 @@ interface ToolCheck {
 function checkTool(id: string, tool: CommonTool, root: string): ToolCheck {
   // Only probe known executables. Project records are data, never commands to execute.
   if (id === 'hindsight')
-    return checkHindsight(tool)
+    return { ready: false, source: tool.source, message: '由官方 Coding Agents 在用户级管理，使用 verify 核对' }
   const command = ({ 'codegraph': 'codegraph', 'context-mode': 'context-mode', 'context7': 'context7-mcp', 'ast-grep': 'ast-grep', 'ego-browser': 'ego-browser', 'basic-memory': 'uv' } as Record<string, string>)[id]
   if (!command || command !== tool.command)
     throw new Error(`Unexpected tool: ${id}`)
@@ -187,8 +164,9 @@ export function commonServers(record: CommonRecord) {
   return servers
 }
 
-export function reportTools(record: CommonRecord, checks = record.checks) {
-  for (const [id, check] of Object.entries(checks)) {
+export function reportTools(record: CommonRecord, root: string, home: string, checks = checkTools(record, root)) {
+  for (const [id, saved] of Object.entries(checks)) {
+    const check: ToolCheck = id === 'hindsight' ? hindsightStatus(home, root, record.hosts) : saved
     const tool = record.tools[id]
     const version = check.version ? `${tool.command === 'uv' ? 'uv ' : ''}${check.version}` : `${tool.version} (target)`
     console.log(`  ${check.ready ? '✓' : '!'} ${id}  ${version}  ${check.source}  ${check.message}`)

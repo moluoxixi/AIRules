@@ -146,7 +146,7 @@ describe('matt role', () => {
     for (const name of fixtureSkills)
       expect(fs.statSync(path.join(inventory.project, '.agents/skills', name, 'SKILL.md')).isFile()).toBe(true)
     expect(fs.existsSync(path.join(rootDir, 'matt.json'))).toBe(true)
-    expect(Object.keys(inventory.servers ?? {}).sort()).toEqual(['codegraph', 'context-mode', 'context7', 'hindsight'])
+    expect(Object.keys(inventory.servers ?? {}).sort()).toEqual(['codegraph', 'context-mode', 'context7'])
   })
 })
 

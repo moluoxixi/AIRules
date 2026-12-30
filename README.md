@@ -26,11 +26,13 @@ airules uninstall matt
 
 ### 记忆与工具
 
-首次安装默认使用 Hindsight。个人项目可以从任意工作流开始，例如 `airules install trellis --memory basic-memory`。后续安装沿用项目选择。用 `airules common update --memory hindsight` 或 `--memory basic-memory` 显式切换。每次只接入一个服务，切换和卸载保留原有数据，不自动迁移、上传或删除笔记。
+Common 默认携带 Hindsight 配套资料。**只有显式传入 `--memory hindsight` 才向用户白名单登记工作区及其子目录。** 例如 `airules install matt --memory hindsight`。已有项目使用 `airules common update --memory hindsight`。官方插件可能回填 Git 历史、调研代码并写回对话，请先确认授权范围和服务地址。
+
+每个宿主只需按[安装与多实例说明](capabilities/hindsight/README.md)运行一次 `npx @vectorize-io/hindsight-coding-agents install codex` 或 `install claude-code`。普通更新会清理旧版受管 HTTP MCP 和自建记忆技能。后续安装沿用选择。用 `--memory basic-memory` 选用个人模式。切换或最后一次卸载只撤销本项目未改动的受管映射，保留已有库与笔记。
 
 | 公共能力 | 接入和就绪条件 |
 | --- | --- |
-| Hindsight 或 Basic Memory | [Hindsight](capabilities/hindsight/README.md) 默认连接 `http://localhost:8888/mcp/`。个人模式按需用 uv 和 Python 3.12 在本地登记 [Markdown 记忆库](capabilities/basic-memory/skills/basic-memory/SKILL.md) |
+| Hindsight 或 Basic Memory | [Hindsight](capabilities/hindsight/README.md) 在用户级注册 Hooks、stdio MCP 和伴随技能，默认连接 `http://localhost:8888`。个人模式按需用 uv 和 Python 3.12 在本地登记 [Markdown 记忆库](capabilities/basic-memory/skills/basic-memory/SKILL.md) |
 | CodeGraph | MCP 分析调用关系。在项目根目录执行 `codegraph init` 后校验索引 |
 | Context Mode | MCP 处理大段输出，提供上下文压缩与检索 |
 | Context7 | MCP 查询库、框架和 API 文档，按服务要求提供凭据 |
@@ -46,7 +48,7 @@ airules uninstall matt
 | 基础 | `create-skill`、`spec-organization` |
 | 开发 | `grilling`、`teach`、`to-questionnaire`、`wait-what`、`writing-for-agents`、`frontend-design` |
 | 测试 | `ego-browser` |
-| 记忆 | 默认 `hindsight-memory`、`hindsight-docs`，个人模式仅 `basic-memory` |
+| 记忆 | 默认 `hindsight-deployment`、`hindsight-docs`，个人模式仅 `basic-memory` |
 
 默认 Common 有 11 个技能，装 Matt 后共 29 个，单装 LW 共 45 个。Matt 的 18 个工程技能和 LW 的 34 个专属技能共享 `tdd`、`codebase-design`，两套共存时有 **61 个不同技能**。统计不含手动命令、可选扩展和初始化生成的入口。
 
@@ -416,7 +418,7 @@ pnpm pack:project --out-dir /path/to/dist
 
 ### 远程 CLI
 
-以下命令只将 CLI 安装到全局，所有工作流和 MCP 配置都写入指定项目。可用 `npx --package moluoxixi-ai-rules airules` 按需运行 CLI。远程安装根据工作流清单获取匹配的资产，首次使用需要 Git 和网络。更新公共层前会检查所有已装工作流声明的兼容范围。
+以下命令全局安装 CLI。工作流写入指定项目，Hindsight 宿主插件与白名单由当前用户管理。可用 `npx --package moluoxixi-ai-rules airules` 按需运行 CLI。远程安装根据工作流清单获取匹配的资产，首次使用需要 Git 和网络。更新公共层前会检查所有已装工作流声明的兼容范围。
 
 ```bash
 npm install --global moluoxixi-ai-rules

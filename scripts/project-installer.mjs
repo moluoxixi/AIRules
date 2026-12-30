@@ -43,7 +43,7 @@ export function inputPath(dir, target) {
 }
 
 function argumentsForProject(args) {
-  const usage = 'node .agents/<role>/install.mjs [install|update|common update|verify|uninstall|list] [--host codex|claude|all] [--memory hindsight|basic-memory] [--extensions]'
+  const usage = 'node .agents/<role>/install.mjs [install|update|common update|verify|uninstall|list] [--host codex|claude|all] [--memory hindsight|basic-memory] [--extensions]\n--memory hindsight opts this workspace and its subdirectories into the user-level Coding Agents plugin.'
   const common = args[0] === 'common'
   if (common)
     args.shift()

@@ -26,11 +26,13 @@ To upgrade Common, use an installer with the target Common manifest and run `air
 
 ### Memory and tools
 
-Hindsight is the default. For a personal workspace, start with any bundle, for example `airules install trellis --memory basic-memory`. Further installations inherit the project choice. Switch with `airules common update --memory hindsight` or `--memory basic-memory`. AIRules connects one provider at a time. Switching or removing a provider leaves existing data in place without migrating or uploading notes.
+Common ships Hindsight deployment guidance by default. **Only an explicit `--memory hindsight` registers the workspace and its descendants in the user allowlist.** Run `airules install matt --memory hindsight` or `airules common update --memory hindsight` on an existing installation. Confirm the server and project scope first. The official plugin can ingest Git history, survey code and save conversations.
+
+Once per host, run `npx @vectorize-io/hindsight-coding-agents install codex` or `install claude-code`. See the [setup and multi-instance guide](capabilities/hindsight/README.md). Updates retire the managed HTTP server and old memory skill. Later installs reuse the current choice. Switching to `--memory basic-memory` or removing the last owner withdraws only the unchanged mapping created for this project. Existing notes and banks remain intact.
 
 | Capability | Connection and prerequisites |
 | --- | --- |
-| Hindsight or Basic Memory | [Hindsight](capabilities/hindsight/README.md) uses `http://localhost:8888/mcp/` by default. [Basic Memory](capabilities/basic-memory/skills/basic-memory/SKILL.md) uses uv and Python 3.12 to register a local Markdown library on first use |
+| Hindsight or Basic Memory | [Hindsight](capabilities/hindsight/README.md) uses user-level hooks, stdio MCP and companion skills with `http://localhost:8888` by default. [Basic Memory](capabilities/basic-memory/skills/basic-memory/SKILL.md) uses uv and Python 3.12 to register a local Markdown library on first use |
 | CodeGraph | Use the MCP server to explore call graphs. Run `codegraph init` in the project to create the index |
 | Context Mode | Use MCP to process large outputs and retrieve context |
 | Context7 | Look up library and API documentation with MCP. Supply credentials if required |
@@ -46,7 +48,7 @@ The [Common manifest](common/manifest.yaml) groups skills as follows.
 | Base | `create-skill`, `spec-organization` |
 | Development | `grilling`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents`, `frontend-design` |
 | Testing | `ego-browser` |
-| Memory | `hindsight-memory` and `hindsight-docs` by default, or just `basic-memory` |
+| Memory | `hindsight-deployment` and `hindsight-docs` by default, or just `basic-memory` |
 
 Default totals are 11 with Common, 29 with Matt and 45 with LW. Matt's 18 skills and LW's 34 share `tdd` and `codebase-design`. Together with Common they provide **61 unique skills**. Counts exclude manual commands, extensions and entries added by separate initialization.
 
@@ -267,7 +269,7 @@ Turn this proposal into a spec, then use to-tickets to split the work.
 Implement this behavior with tdd, then run code-review.
 ```
 
-A typical extended chain is `setup-matt-pocock-skills -> to-spec -> to-tickets -> implement -> code-review`; isolated problems can invoke one skill directly. The host, repository documents, or issue tracker owns task state. Confirmed reusable decisions can be retained with `hindsight-memory`.
+A typical extended chain is `setup-matt-pocock-skills -> to-spec -> to-tickets -> implement -> code-review`; isolated problems can invoke one skill directly. The host, repository documents, or issue tracker owns task state. Confirmed reusable decisions can be retained with the selected memory service.
 
 Bundle source: [`bundles/matt`](bundles/matt).
 
@@ -409,7 +411,7 @@ Identical assets remain until the last owner uninstalls. Conflicting content at 
 
 ### Remote CLI
 
-The optional global installation below installs the CLI. Workflows and MCP settings stay in the specified project. Use `npx --package moluoxixi-ai-rules airules` for an on-demand CLI. The remote installer requires Git and network access. Before upgrading Common, it checks every installed workflow's supported range.
+The optional global installation below installs the CLI. Workflows stay in the specified project. The Hindsight plugin and allowlist are user-scoped. Use `npx --package moluoxixi-ai-rules airules` for an on-demand CLI. The remote installer requires Git and network access. Before upgrading Common, it checks every installed workflow's supported range.
 
 ```bash
 npm install --global moluoxixi-ai-rules

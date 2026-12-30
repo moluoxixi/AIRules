@@ -53,7 +53,7 @@ function printHelp() {
   airules common install development [--host codex|claude|all] [--memory hindsight|basic-memory]
   airules common update [--memory hindsight|basic-memory]
   airules common uninstall [--host codex|claude|all]
-  airules update <role> [--project <dir>]
+  airules update <role> [--project <dir>] [--memory hindsight|basic-memory]
   airules list [--project <dir>]
   airules verify [--project <dir>]
   airules verify <role> [--project <dir>] [--host <codex|claude|all>]
@@ -76,6 +76,7 @@ Bundles: matt, lite-workflow, trellis, moluoxixi, superpowers.
 Install accepts exactly one role. Built-in bundles default to the current project and Codex.
 Use --project <existing directory> to choose another project. Existing hosts are retained.
 Use --host all for both platforms. Claude Code also accepts --host claude-code.
+--memory hindsight opts the selected project and its subdirectories into the user-level Coding Agents plugin.
 `)
 }
 
@@ -248,7 +249,7 @@ async function runVerifyOrUninstall(command: 'verify' | 'uninstall', args: strin
   if (values.memory !== undefined || (values.extensions && command !== 'verify'))
     throw new Error(`Unexpected option for ${command}`)
   if (command === 'verify' && !positionals.length && values.role === undefined) {
-    projectReport(values.project ?? process.cwd(), true, values.host ? resolveHostTargets(values.host) : [])
+    projectReport(values.project ?? process.cwd(), true, values.host ? resolveHostTargets(values.host) : [], values['user-home'])
     return
   }
   const role = requireCommandRole(command, positionals, values.role)

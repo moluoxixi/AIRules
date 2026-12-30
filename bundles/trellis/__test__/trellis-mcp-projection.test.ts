@@ -21,10 +21,13 @@ it.each(['hindsight', 'basic-memory'] as const)('binds Common and %s to this pro
   const json = JSON.parse(claude.edit!.after!).mcpServers
   const toml = parse(codex.edit!.after!).mcp_servers as Record<string, unknown>
   for (const result of [json, toml]) {
-    expect(Object.keys(result).sort()).toEqual(['codegraph', 'context-mode', 'context7', memory].sort())
+    const names = ['codegraph', 'context-mode', 'context7']
+    if (memory === 'basic-memory')
+      names.push(memory)
+    expect(Object.keys(result).sort()).toEqual(names.sort())
     expect(result.codegraph.args.slice(-4)).toEqual(['serve', '--mcp', '--path', root])
     if (memory === 'hindsight')
-      expect(result.hindsight.url).toBe('http://localhost:8888/mcp/')
+      expect(result).not.toHaveProperty('hindsight')
     else
       expect(result[memory].args).toContain(root)
   }

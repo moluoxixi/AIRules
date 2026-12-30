@@ -1,9 +1,9 @@
 schema_version: 1
 capability_id: hindsight
 tool:
-  source: https://hindsight.vectorize.io
-  version: 0.10.2
-  url: http://localhost:8888/mcp/
+  source: '@vectorize-io/hindsight-coding-agents'
+  version: 0.10.1
+  command: hindsight-coding-agents
 role_projections:
   - kind: namespace
     source_dir: skills

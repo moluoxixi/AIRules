@@ -87,6 +87,11 @@ export function readConfig(root: string, relative: string): string | undefined {
   return fs.readFileSync(file, 'utf8')
 }
 
+export function hasProjectServer(root: string, host: ProjectHost, name: string) {
+  const text = readConfig(root, host.mcp.path)
+  return !!text && Object.hasOwn(decode(host, text).servers, name)
+}
+
 function marker(name: string) {
   return { start: `\n# AIRules MCP ${name} begin\n`, end: `# AIRules MCP ${name} end\n` }
 }
