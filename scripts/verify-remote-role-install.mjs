@@ -61,12 +61,12 @@ try {
     }
     console.log(`Remote vendor verified: ${name}@${vendor.revision}`)
   }
-  for (const skill of ['hindsight-memory', 'hindsight-docs', 'grilling', 'frontend-design', 'ego-browser'])
+  for (const skill of ['hindsight-deployment', 'hindsight-docs', 'grilling', 'frontend-design', 'ego-browser'])
     assert.equal(expected.has(skill), true, `Missing real upstream skill: ${skill}`)
   assertInstalledHosts(sandbox, [...expected.keys()], [])
   for (const [name, source] of expected)
     assert.deepEqual(fs.readFileSync(path.join(sandbox.home, 'vendor', 'skills', name, 'SKILL.md')), fs.readFileSync(source))
-  const visualization = path.join('skills', 'hindsight-memory', 'assets', 'compose.yaml')
+  const visualization = path.join('skills', 'hindsight-deployment', 'assets', 'compose.yaml')
   assert.deepEqual(
     fs.readFileSync(path.join(sandbox.home, 'vendor', visualization)),
     fs.readFileSync(path.join(sandbox.home, 'vendor', 'repos', 'diamond-role', 'capabilities', 'hindsight', visualization)),
@@ -81,17 +81,23 @@ try {
   workflow.common.hindsight.vendors['airules-common'].revision = revision
   const { runProject } = await import(pathToFileURL(path.join(sandbox.runtime, 'dist/scripts/lib/project-install.js')).href)
   const paths = { role: 'matt', userHome: sandbox.userHome, moluoHome: sandbox.home }
-  const operation = action => runProject(action, workflow, paths, ['codex', 'claude'], project, false, true)
+  const operation = action => runProject(action, workflow, paths, ['codex', 'claude'], project, false, true, action === 'install' ? { memory: 'hindsight' } : {})
+  const settings = () => JSON.parse(fs.readFileSync(path.join(sandbox.userHome, '.hindsight/coding-agent.json'), 'utf8'))
   operation('install')
   operation('verify')
+  assert.equal(settings().optInOnly, true)
+  assert.equal(settings().mapPathToBank[fs.realpathSync(project)], 'coding-agent::project')
+  assert.doesNotMatch(fs.readFileSync(path.join(project, '.codex/config.toml'), 'utf8'), /mcp_servers\.hindsight/u)
   for (const host of ['.agents', '.claude']) {
     const skills = fs.readdirSync(path.join(project, host, 'skills'))
     assert.equal(skills.length, 29)
     assert.ok(skills.includes('ego-browser') && skills.includes('grilling'))
+    assert.ok(skills.includes('hindsight-deployment') && !skills.includes('hindsight-memory'))
   }
   const mcp = JSON.parse(fs.readFileSync(path.join(project, '.mcp.json'), 'utf8'))
-  assert.deepEqual(Object.keys(mcp.mcpServers).sort(), ['codegraph', 'context-mode', 'context7', 'hindsight'])
+  assert.deepEqual(Object.keys(mcp.mcpServers).sort(), ['codegraph', 'context-mode', 'context7'])
   operation('uninstall')
+  assert.deepEqual(settings().mapPathToBank, {})
   assert.deepEqual(fs.readdirSync(project), [])
   console.log(`Remote diamond installation verified: ${expected.size} real skills, memory visualization and two hosts.`)
 }

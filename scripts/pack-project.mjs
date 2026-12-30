@@ -91,7 +91,8 @@ function projectGuide(role, manifest, scope) {
     ...(manifest.project.common
       ? [
           '',
-          '首次使用 Hindsight。个人模式加 `--memory basic-memory`。其他套装沿用本项目的记忆服务。显式切换不会迁移或删除笔记。',
+          '默认带 Hindsight 指引。显式加 `--memory hindsight` 授权当前目录及其子仓，允许官方插件回填 Git 和保存对话。个人模式加 `--memory basic-memory`。切换保留数据。',
+          '宿主只需全局安装一次 `npx @vectorize-io/hindsight-coding-agents install codex` 或 `install claude-code`。多实例和服务部署见 `hindsight-deployment`。',
           'Common 随包固定版本。用 `update` 更新这套工作流，`common update` 单独更新公共层。工具状态与宿主授权请分别核对。',
         ]
       : []),

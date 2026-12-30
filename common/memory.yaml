@@ -1,4 +1,4 @@
 default: hindsight
 services:
-  hindsight: [hindsight-memory, hindsight-docs]
+  hindsight: [hindsight-deployment, hindsight-docs]
   basic-memory: [basic-memory]

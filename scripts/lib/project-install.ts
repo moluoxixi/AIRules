@@ -12,6 +12,7 @@ import { parse } from 'yaml'
 import { isPathInside } from './canonical-path.js'
 import { checkTools, commonConfig, commonServers, memoryName, registeredMemory, reportTools, requireCommonVersion, validateCommon } from './project-common.js'
 import { composeFiles, compositionBase, compositionDiff, stageComposition, validateLocalOwnership } from './project-composition.js'
+import { setHindsightProject } from './project-hindsight.js'
 import { declaredAssets, projectParents as parents, projectHost, projectSources, projectTargets, stageHost, stagePackages } from './project-hosts.js'
 import { installedCommonPlan, layerEntries, layerPath, stageLayer } from './project-layers.js'
 import { normalizeStandalone } from './project-legacy.js'
@@ -66,7 +67,7 @@ function projectRoot(directory: string | undefined, role: string, userHome: stri
     throw new Error(`Project directory does not exist: ${directory}`)
   const root = fs.realpathSync(directory)
   const homes = [os.homedir(), userHome]
-  const hostPaths = ['.agents', '.codex', '.claude', '.moluoxixi', '.local/share/airules']
+  const hostPaths = ['.hindsight', '.agents', '.codex', '.claude', '.moluoxixi', '.local/share/airules']
   const protectedDirs = [moluoHome, process.env.CODEX_HOME, process.env.CLAUDE_CONFIG_DIR, ...homes.flatMap(home => hostPaths.map(name => path.join(home, name)))]
   if (root === path.parse(root).root || homes.some(home => isPathInside(root, home))
     || protectedDirs.some(dir => dir && (isPathInside(dir, root)
@@ -433,14 +434,14 @@ interface Transaction {
   undo: (() => void)[]
 }
 
-function transaction(root: string, apply: (tx: Transaction) => void) {
+function transaction<T>(root: string, apply: (tx: Transaction) => T): T {
   const work = path.join(root, lockName)
   const undo: (() => void)[] = []
   let cleanup = true
   assertProjectionDirectory(root)
   fs.mkdirSync(work, { mode: 0o700 })
   try {
-    apply({ work, undo })
+    return apply({ work, undo })
   }
   catch (error) {
     const failures: unknown[] = []
@@ -786,8 +787,7 @@ function reconcileCommon(
     requireCommonVersion(spec.version, peer.assets.layer ?? '^1.0.0', peer.role)
   const checks = checkTools(spec, root)
   if (!prepared && old && old.hosts.join() === needed.join() && old.explicitHosts.join() === explicitHosts.join()) {
-    reportTools(old, checks)
-    return
+    return { record: old, checks }
   }
   const record: CommonRecord = { ...spec, hosts: needed, explicitHosts, checks: prepared ? checks : old!.checks }
   const assets = prepared?.assets ?? installedCommonPlan(root, old!).assets
@@ -798,7 +798,7 @@ function reconcileCommon(
     roleVendorId: 'airules-common',
     assets,
   }, { installed: old ? commonManifest(old) : manifest })
-  reportTools(record, checks)
+  return { record, checks }
 }
 
 function verifyCommon(current: ReturnType<typeof readCommon>, role: string, hosts: string[], range?: string) {
@@ -876,7 +876,9 @@ export function runPreparedProject(
     ? 'basic-memory'
     : 'hindsight'
   const memory = memoryName(options.memory ?? current?.record.memory ?? previousMemory)
-  const loadMemory = range && (!current || memory !== current.record.memory || (onlyCommon && options.update))
+  const legacyHindsight = current?.record.memory === 'hindsight'
+    && (current.record.tools.hindsight.url || current.record.groups.memory.includes('hindsight-memory'))
+  const loadMemory = range && action === 'install' && (!current || legacyHindsight || memory !== current.record.memory || (onlyCommon && options.update))
     ? memory
     : undefined
   const explicit = union(current?.record.explicitHosts ?? [], aliases.filter(item => item.role !== 'memory-superpowers').flatMap(item => item.hosts))
@@ -899,20 +901,33 @@ export function runPreparedProject(
       commit(tx, root, state.role, contract, state, [])
     }
   }
+  function updateProject(apply: (tx: Transaction) => ReturnType<typeof reconcileCommon>) {
+    const result = transaction(root, (tx) => {
+      const next = apply(tx)
+      // Publish the user's opt-in last, while project edits can still be rolled back.
+      if (options.memory === 'hindsight' && next?.record.memory === 'hindsight')
+        setHindsightProject(userHome, root, true)
+      else if (current?.record.memory === 'hindsight' && next?.record.memory !== 'hindsight')
+        setHindsightProject(userHome, root, false)
+      return next
+    })
+    if (result)
+      reportTools(result.record, root, userHome, result.checks)
+  }
   if (onlyCommon) {
     if (!current && (action !== 'install' || options.update) && !aliases.length)
       throw new Error('Common is not installed')
     if (action === 'verify') {
       const record = verifyCommon(current, role, all ? [] : targetsForHost)
-      reportTools(record, checkTools(record, root))
+      reportTools(record, root, userHome)
       return root
     }
     const next = action === 'uninstall'
       ? explicit.filter(id => !all && !targetsForHost.includes(id))
       : options.update ? explicit : union(explicit, targetsForHost.length ? targetsForHost : current?.record.hosts ?? ['codex'])
-    const apply = (_plan: VendorStagingPlan, common?: PreparedCommon) => transaction(root, (tx) => {
+    const apply = (_plan: VendorStagingPlan, common?: PreparedCommon) => updateProject((tx) => {
       migrateAliases(tx)
-      reconcileCommon(tx, root, current, common, role, [], range!, next)
+      return reconcileCommon(tx, root, current, common, role, [], range!, next)
     })
     if (loadMemory)
       withPlan(apply, [], loadMemory)
@@ -955,29 +970,29 @@ export function runPreparedProject(
     checkSkillClaims(root, existing.filter(peer => peer.role !== role), role, declared)
     checkDestinations(root, targets(role, hosts, declared), existing)
     const legacy = migrating ? legacyContract(old, effective) : undefined
-    withPlan((plan, common) => transaction(root, (tx) => {
+    withPlan((plan, common) => updateProject((tx) => {
       migrateAliases(tx)
       if (legacy)
         commit(tx, root, role, legacy, old, [])
-      if (range)
-        reconcileCommon(tx, root, current, common, role, hosts, range, explicit)
+      const next = range ? reconcileCommon(tx, root, current, common, role, hosts, range, explicit) : undefined
       commit(tx, root, role, effective, migrating ? undefined : previous, hosts, plan, { installed, distribution: options.distribution })
+      return next
     }), optional, loadMemory)
   }
   else if (action === 'uninstall') {
     const remaining = all ? [] : previous!.hosts.filter(id => !targetsForHost.includes(id))
     if (previous?.[legacyEntries] && remaining.length)
       throw new Error('Run install to migrate the legacy distribution before removing one host.')
-    transaction(root, (tx) => {
+    updateProject((tx) => {
       commit(tx, root, role, effective, previous, remaining)
       if (range)
-        reconcileCommon(tx, root, current, undefined, role, remaining, range, explicit)
+        return reconcileCommon(tx, root, current, undefined, role, remaining, range, explicit)
     })
   }
   else {
     if (range) {
       const record = verifyCommon(current, role, previous!.hosts, range)
-      reportTools(record, checkTools(record, root))
+      reportTools(record, root, userHome)
     }
     if (selected.project.orchestration) {
       const composed = composeFiles(root, compositionBase(root, role, effective), previous!.hosts)
@@ -1031,8 +1046,8 @@ export function composeProject(directory: string, role: string, action: '--previ
 }
 
 /** Offline inventory. Only validated project receipts can contribute to totals. */
-export function projectReport(directory: string, verify = false, filter: string[] = []) {
-  const root = projectRoot(directory, 'AIRules', os.homedir(), path.join(os.homedir(), '.moluoxixi'))
+export function projectReport(directory: string, verify = false, filter: string[] = [], userHome = os.homedir()) {
+  const root = projectRoot(directory, 'AIRules', userHome, path.join(userHome, '.moluoxixi'))
   if (exists(path.join(root, lockName)))
     throw new Error('Project installation in progress or interrupted')
   checkParents(root, [receiptPath('common')])
@@ -1050,7 +1065,7 @@ export function projectReport(directory: string, verify = false, filter: string[
     console.log('\nCommon', record.version, record.explicitHosts.length ? '(explicit)' : '(shared)')
     console.log('  Memory', record.memory)
     console.log('  Skills', Object.entries(record.groups).map(([key, names]) => `${key} ${names.length}`).join(' · '))
-    reportTools(record, checkTools(record, root))
+    reportTools(record, root, userHome)
   }
   console.log('\nBundles')
   for (const state of states) {

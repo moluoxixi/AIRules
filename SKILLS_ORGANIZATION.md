@@ -5,8 +5,10 @@
 ```text
 capabilities/common/skills/
 ├── create-skill/
-├── hindsight-memory/
 └── spec-organization/
+
+capabilities/hindsight/skills/
+└── hindsight-deployment/
 
 bundles/<role>/skills/
 └── init-project/

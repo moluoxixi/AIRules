@@ -11,7 +11,7 @@
 | [skills.yaml](../common/skills.yaml) | [通用技能](common/README.md) 和 [Ego Browser 测试指引](ego-browser/skills/ego-browser/SKILL.md) |
 | [development.yaml](../common/development.yaml) | [productivity](productivity/capability.yaml) 五个效率技能和 [frontend-design](frontend/capability.yaml) |
 
-安装器复用符合最低版本的工具，缺失时记录固定的按需启动方式或安装来源。命令检测、项目文件校验与宿主授权分别报告。宿主不会因为安装技能而自动启动浏览器。手动指定记忆服务时只替换项目接入配置与配套技能。部署 Hindsight 或初始化 Basic Memory 由相应服务单独完成。
+安装器复用符合最低版本的工具，缺失时记录固定的按需启动方式或安装来源。命令检测、项目文件校验与宿主授权分别报告。宿主不会因为安装技能而自动启动浏览器。显式 `--memory hindsight` 在用户级白名单登记当前项目。宿主全局安装与部署步骤见 [Hindsight](hindsight/README.md)。Basic Memory 仍在项目内首次使用时登记。
 
 ### 套装组合
 

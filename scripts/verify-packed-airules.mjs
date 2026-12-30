@@ -95,10 +95,11 @@ try {
     'capabilities/agent-orchestration/skills/compose-agents/SKILL.md',
     'dist/scripts/project-runtime.mjs',
     'dist/scripts/lib/agent-rules.mjs',
-    'capabilities/hindsight/skills/hindsight-memory/SKILL.md',
-    'capabilities/hindsight/skills/hindsight-memory/references/visualization.md',
-    'capabilities/hindsight/skills/hindsight-memory/assets/compose.yaml',
-    'capabilities/hindsight/skills/hindsight-memory/assets/hindsight.env.example',
+    'capabilities/hindsight/skills/hindsight-deployment/SKILL.md',
+    'capabilities/hindsight/skills/hindsight-deployment/scripts/link-codex-hooks.mjs',
+    'capabilities/hindsight/skills/hindsight-deployment/references/visualization.md',
+    'capabilities/hindsight/skills/hindsight-deployment/assets/compose.yaml',
+    'capabilities/hindsight/skills/hindsight-deployment/assets/hindsight.env.example',
   ]) {
     if (!fs.existsSync(path.join(installedPackageRoot, relativePath)))
       throw new Error(`Packed AIRules is missing a capability asset: ${relativePath}`)
@@ -130,7 +131,10 @@ try {
     if (!loaded.project?.common || !loaded.vendors[roleContract.roleVendor?.name])
       throw new Error(`Missing Common range or workflow source: ${role}`)
     const { hindsight, 'basic-memory': personal } = loaded.common
-    if (hindsight.vendors['anthropic-skills']?.revision !== '3b3fad96af16a10759d930941b4520ba0c40edae'
+    if (hindsight.spec.tools.hindsight.source !== '@vectorize-io/hindsight-coding-agents'
+      || hindsight.spec.tools.hindsight.url || hindsight.spec.tools.hindsight.args
+      || !hindsight.spec.groups.memory.includes('hindsight-deployment')
+      || hindsight.vendors['anthropic-skills']?.revision !== '3b3fad96af16a10759d930941b4520ba0c40edae'
       || hindsight.vendors['hindsight-memory']?.revision !== '9269b88417ed263e5a8350f2e416ca2b322756b1'
       || hindsight.vendors.mattpocock?.revision !== '8b78b531ab965735c5dc74f6f7a219e1e37326df'
       || personal.vendors['hindsight-memory'] || Object.values(hindsight.spec.groups).flat().length !== 11) {
