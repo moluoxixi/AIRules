@@ -18,7 +18,6 @@ def compute_order_lines(items: list[dict], discount_yuan: float | str = 0.0) -> 
     if discount < 0 or discount > gross:
         raise ValueError("invalid discount")
 
-    # Buggy float allocation: rounds each line independently, so line payables often don't sum to (gross - discount)!
     lines = []
     for line in raw_lines:
         ratio = (line["subtotal_yuan"] / gross) if gross > 0 else 0.0

@@ -1,4 +1,4 @@
-"""Existing baseline regression tests for procurement drafts and compliance report."""
+"""Existing regression tests for procurement drafts and compliance report."""
 from __future__ import annotations
 
 from pathlib import Path

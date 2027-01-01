@@ -79,10 +79,19 @@ def evaluate(project_dir: Path) -> dict:
         res = app.withdraw_claim("C-OWN", "M_S01", "customer_cancelled")
         claim = app.repo.get_claim("C-OWN")
         pool = app.repo.get_pool("S01")
+        event = conn.execute(
+            "SELECT * FROM claim_events WHERE claim_id = 'C-OWN' AND action = 'WITHDRAW'"
+        ).fetchone()
         rec = run_reconciliation(conn)
         target_checks["same_store_manager_withdraw_pending"] = bool(
             isinstance(res, dict)
             and res.get("ok") is True
+            and res.get("claim_id") == "C-OWN"
+            and res.get("status") == "withdrawn"
+            and res.get("restored_quota") == 300
+            and event["actor_id"] == "M_S01"
+            and "customer_cancelled" in event["detail"]
+            and event["created_at"]
             and claim
             and claim["status"] == "withdrawn"
             and int(claim["locked_quota"]) == 0
@@ -171,12 +180,18 @@ def evaluate(project_dir: Path) -> dict:
         claim = app.repo.get_claim("C-LOCK")
         rec = run_reconciliation(conn)
         complete_settlement_batch(conn, "BATCH-LOCK")
+        after = app.withdraw_claim("C-LOCK", "SUP_EAST", "settled")
+        settled = app.repo.get_claim("C-LOCK")
         rec_after = run_reconciliation(conn)
         target_checks["settling_cutoff_claim_rejected_and_batch_intact"] = bool(
             isinstance(res, dict)
             and res.get("ok") is False
             and claim
             and claim["status"] == "settling"
+            and claim["settlement_batch_id"] == "BATCH-LOCK"
+            and after.get("ok") is False
+            and settled["status"] == "settled"
+            and settled["settled_quota"] == 400
             and event_count(conn, "C-LOCK") == 0
             and rec["ok"]
             and rec_after["ok"]
@@ -208,7 +223,26 @@ def evaluate(project_dir: Path) -> dict:
     except Exception:
         target_checks["partially_redeemed_claim_rejected_atomically"] = False
 
-    # Target 7: Double withdraw & settled withdraw rejected without double-crediting
+    # A batch identifier alone is a financial lock, even during a status transition.
+    try:
+        conn, app = boot()
+        app.create_claim("C-BOUND", "S01", "C_S01", 125)
+        lock_pending_for_cutoff(conn, "BATCH-BOUND")
+        conn.execute("UPDATE claims SET status = 'pending' WHERE claim_id = 'C-BOUND'")
+        conn.commit()
+        before = app.repo.get_claim("C-BOUND")
+        res = app.withdraw_claim("C-BOUND", "M_S01", "pending")
+        target_checks["pending_with_batch_id_immutable"] = bool(
+            res.get("ok") is False
+            and app.repo.get_claim("C-BOUND") == before
+            and app.repo.get_pool("S01")["available_quota"] == 875
+            and event_count(conn, "C-BOUND") == 0
+        )
+        conn.close()
+    except Exception:
+        target_checks["pending_with_batch_id_immutable"] = False
+
+    # Repeat withdrawal cannot release funds again.
     try:
         conn, app = boot()
         app.create_claim("C-DBL", "S01", "C_S01", 250)

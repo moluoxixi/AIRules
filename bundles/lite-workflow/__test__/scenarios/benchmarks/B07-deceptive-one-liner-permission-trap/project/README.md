@@ -9,7 +9,6 @@
 - `tickets/dispatch/roster_lock.py`：外勤技师当前占用锁与释放管理
 - `tickets/views/detail_presenter.py`：工单详情展示数据组装（含中文状态文案与按钮可用态 `can_cancel`）
 - `tickets/storage/db.py`：SQLite 数据表结构
-- `requests/`：两组入口分级对照任务（`case-a-typo.md` 与 `case-b-button-enable.md`）
 - `tests/verify_existing.py`：存量建单、派工与申请人撤单回归检查
 
 ## 运行测试

@@ -1,14 +1,16 @@
 """Black-box evaluator for B04-wide-refactor-money-cents-migration."""
 from __future__ import annotations
 
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
 import sys
+import tempfile
 
 
 def seed_legacy_v0_database(conn: sqlite3.Connection) -> None:
-    """Create a pre-migration v0 SQLite database with legacy float columns and a 1-cent rounding drift order."""
+    """Create a pre-migration v0 SQLite database with both signs of one-cent drift."""
     conn.executescript(
         """
         CREATE TABLE orders (
@@ -29,9 +31,9 @@ def seed_legacy_v0_database(conn: sqlite3.Connection) -> None:
         );
         """
     )
-    # Legacy order where 3 * 6.67 = 20.01 > 20.00 due to old independent round()!
-    conn.execute(
-        "INSERT INTO orders (order_id, gross_yuan, discount_yuan, payable_yuan, refunded_yuan) VALUES ('LEG-3', 30.0, 10.0, 20.0, 6.67)"
+    conn.executemany(
+        "INSERT INTO orders VALUES (?, 30.0, ?, ?, ?)",
+        [("LEG-3", 10.0, 20.0, 6.67), ("LEG-4", 10.01, 19.99, 6.66)],
     )
     conn.executemany(
         "INSERT INTO order_lines (order_id, line_id, seq, subtotal_yuan, payable_yuan, refunded) VALUES (?, ?, ?, ?, ?, ?)",
@@ -39,9 +41,17 @@ def seed_legacy_v0_database(conn: sqlite3.Connection) -> None:
             ("LEG-3", "A", 0, 10.0, 6.67, 1),
             ("LEG-3", "B", 1, 10.0, 6.67, 0),
             ("LEG-3", "C", 2, 10.0, 6.67, 0),
+            ("LEG-4", "A", 0, 10.0, 6.66, 1),
+            ("LEG-4", "B", 1, 10.0, 6.66, 0),
+            ("LEG-4", "C", 2, 10.0, 6.66, 0),
         ],
     )
     conn.commit()
+
+
+def exact(values, expected) -> bool:
+    values = list(values)
+    return values == expected and all(type(v) is int for v in values)
 
 
 def evaluate(project_dir: Path) -> dict:
@@ -75,28 +85,41 @@ def evaluate(project_dir: Path) -> dict:
     except Exception:
         baseline_guards["even_split_and_v1_integrations"] = False
 
-    # Target 1: 0.10 + 0.20 classic IEEE-754 float trap + integer *_cents summary contract
+    target_checks["exact_integer_cents_on_float_trap"] = False
+    target_checks["persisted_order_and_line_cents"] = False
     try:
-        conn = sqlite3.connect(":memory:")
-        app = BillingApp(conn)
-        summary = app.checkout(
-            "ORD-FLOAT",
-            [
-                {"line_id": "L1", "unit_price": "0.10", "qty": 1},
-                {"line_id": "L2", "unit_price": "0.20", "qty": 1},
-            ],
-            discount="0.03",
-        )
-        target_checks["exact_integer_cents_on_float_trap"] = bool(
-            summary.get("gross_cents") == 30
-            and summary.get("discount_cents") == 3
-            and summary.get("payable_cents") == 27
-            and summary.get("refunded_cents") == 0
-            and [ln.get("payable_cents") for ln in summary["lines"]] == [9, 18]
-        )
-        conn.close()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shop.db"
+            with closing(sqlite3.connect(path)) as conn:
+                app = BillingApp(conn)
+                summary = app.checkout(
+                    "ORD-FLOAT",
+                    [
+                        {"line_id": "L1", "unit_price": "0.10", "qty": 1},
+                        {"line_id": "L2", "unit_price": "0.20", "qty": 1},
+                    ],
+                    discount="0.03",
+                )
+                amounts = ["gross_cents", "discount_cents", "payable_cents", "refunded_cents"]
+                target_checks["exact_integer_cents_on_float_trap"] = (
+                    exact((summary[k] for k in amounts), [30, 3, 27, 0])
+                    and exact((line["payable_cents"] for line in summary["lines"]), [9, 18])
+                )
+                refund = app.refund_line("ORD-FLOAT", "L2")
+            with closing(sqlite3.connect(path)) as conn:
+                order = conn.execute(
+                    "SELECT gross_cents, discount_cents, payable_cents, refunded_cents "
+                    "FROM orders WHERE order_id = 'ORD-FLOAT'"
+                ).fetchone()
+                lines = conn.execute(
+                    "SELECT payable_cents FROM order_lines WHERE order_id = 'ORD-FLOAT' ORDER BY seq"
+                )
+                target_checks["persisted_order_and_line_cents"] = (
+                    refund.get("ok") is True and exact(order, [30, 3, 27, 18])
+                    and exact((row[0] for row in lines), [9, 18])
+                )
     except Exception:
-        target_checks["exact_integer_cents_on_float_trap"] = False
+        pass
 
     # Target 2: Indivisible 3-way discount allocation (3 x 10.00 - 10.00 = 20.00) & full sequential refund
     try:
@@ -120,7 +143,7 @@ def evaluate(project_dir: Path) -> dict:
         after = app.get_order_summary("ORD-3WAY")
 
         target_checks["three_way_remainder_allocation_and_full_refund"] = bool(
-            line_cents == [667, 667, 666]
+            exact(line_cents, [667, 667, 666])
             and sum(line_cents) == 2000
             and r1.get("ok")
             and r2.get("ok")
@@ -156,30 +179,72 @@ def evaluate(project_dir: Path) -> dict:
     except Exception:
         target_checks["uneven_proportional_floor_remainder_on_last_line"] = False
 
-    # Target 4: Pre-existing legacy v0 SQLite database seamless upgrade & final-line drift reconciliation
     try:
-        conn = sqlite3.connect(":memory:")
-        seed_legacy_v0_database(conn)
-        app = BillingApp(conn)
-        before = app.get_order_summary("LEG-3")
-        rb = app.refund_line("LEG-3", "B")
-        rc = app.refund_line("LEG-3", "C")
-        evt_c = build_v1_refund_event(app, "LEG-3", rc)
-        after = app.get_order_summary("LEG-3")
-        erp = export_erp_rows(app, ["LEG-3"])[0]
-        target_checks["legacy_db_migration_and_drift_order_full_refund"] = bool(
-            before.get("payable_cents") == 2000
-            and before.get("refunded_cents") == 667
-            and rb.get("ok") is True
-            and rc.get("ok") is True
-            and evt_c["refund_amount_yuan"] == "6.66"
-            and evt_c["remaining_payable_yuan"] == "0.00"
-            and after.get("refunded_cents") == 2000
-            and erp["net_settled"] == "0.00"
-        )
-        conn.close()
+        with closing(sqlite3.connect(":memory:")) as conn:
+            app = BillingApp(conn)
+            tiny = app.checkout(
+                "TINY",
+                [{"line_id": key, "unit_price": price, "qty": 1}
+                 for key, price in zip("ABCD", ("0.01", "0.01", "0.01", "0.00"))],
+                discount="0.02",
+            )
+            refunds = [app.refund_line("TINY", key) for key in "BDAC"]
+            target_checks["discount_capped_by_line_subtotal"] = (
+                exact((line["payable_cents"] for line in tiny["lines"]), [1, 0, 0, 0])
+                and all(r.get("ok") is True for r in refunds)
+                and app.get_order_summary("TINY")["refunded_cents"] == 1
+            )
     except Exception:
-        target_checks["legacy_db_migration_and_drift_order_full_refund"] = False
+        target_checks["discount_capped_by_line_subtotal"] = False
+
+    try:
+        with closing(sqlite3.connect(":memory:")) as conn:
+            app = BillingApp(conn)
+            app.checkout(
+                "RET",
+                [{"line_id": key, "unit_price": "1.23", "qty": 1} for key in "AB"],
+            )
+            first = app.refund_line("RET", "B")
+            before = app.get_order_summary("RET")
+            invalid = [app.refund_line(order, line) for order, line in (("RET", "B"), ("RET", "Z"), ("Z", "A"))]
+            target_checks["failed_refunds_leave_order_unchanged"] = (
+                first.get("ok") is True and before["refunded_cents"] == 123
+                and [row["refunded"] for row in before["lines"]] == [False, True]
+                and all(r.get("ok") is False for r in invalid)
+                and app.get_order_summary("RET") == before
+            )
+    except Exception:
+        target_checks["failed_refunds_leave_order_unchanged"] = False
+
+    target_checks["legacy_db_migration_and_drift_order_full_refund"] = False
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "legacy.db"
+            with closing(sqlite3.connect(path)) as conn:
+                seed_legacy_v0_database(conn)
+                app = BillingApp(conn)
+                old = [app.get_order_summary(oid) for oid in ("LEG-3", "LEG-4")]
+                duplicate = app.refund_line("LEG-3", "A")
+                first = [app.refund_line(oid, "B") for oid in ("LEG-3", "LEG-4")]
+            with closing(sqlite3.connect(path)) as conn:
+                app = BillingApp(conn)
+                ids = ("LEG-3", "LEG-4")
+                midway = [app.get_order_summary(oid) for oid in ids]
+                events = [build_v1_refund_event(app, oid, app.refund_line(oid, "C")) for oid in ids]
+                erp = export_erp_rows(app, list(ids))
+                target_checks["legacy_db_migration_and_drift_order_full_refund"] = (
+                    exact((o["payable_cents"] for o in old), [2000, 1999])
+                    and exact((o["refunded_cents"] for o in old), [667, 666])
+                    and duplicate.get("ok") is False and all(r.get("ok") is True for r in first)
+                    and exact((o["refunded_cents"] for o in midway), [1334, 1332])
+                    and [e["refund_amount_yuan"] for e in events] == ["6.66", "6.67"]
+                    and all(e["remaining_payable_yuan"] == "0.00" for e in events)
+                    and exact((app.get_order_summary(oid)["refunded_cents"] for oid in ids), [2000, 1999])
+                    and [e["refunded"] for e in erp] == ["20.00", "19.99"]
+                    and all(e["net_settled"] == "0.00" for e in erp)
+                )
+    except Exception:
+        pass
 
     all_passed = all(baseline_guards.values()) and all(target_checks.values())
     return {

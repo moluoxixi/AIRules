@@ -19,7 +19,6 @@ def build_reconciliation_report(conn: sqlite3.Connection, gateway_audit_jsonl: s
     ledger_rows = conn.execute("SELECT tenant_id, order_no, sku, qty FROM outbound_ledger").fetchall()
 
     report: list[dict] = []
-    # Intentional O(N * M) bottleneck: re-parses the entire JSONL string and scans all ledger rows for every SKU!
     for item in items:
         tid = item["tenant_id"]
         sku = item["sku"]

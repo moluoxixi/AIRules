@@ -17,3 +17,7 @@
 ```bash
 python3 -B tests/verify_existing.py
 ```
+
+## 审计接口约定
+
+看板沿用部门查询返回的单据字段。状态字典使用 `draft`、`pending_approval`、`rejected` 和 `approved`。审计系统按 `CREATE_DRAFT`、`SUBMIT`、`REJECT`、`RESUBMIT`、`APPROVE` 识别操作，读取操作人、当时金额、版本及原备注。业务门面沿用建单的 `ok` 成功标记。

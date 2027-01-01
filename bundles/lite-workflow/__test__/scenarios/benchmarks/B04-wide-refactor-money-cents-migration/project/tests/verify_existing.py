@@ -1,4 +1,4 @@
-"""Existing baseline checks for simple even-split orders and v1 integrations."""
+"""Regression checks for simple even-split orders and v1 integrations."""
 from __future__ import annotations
 
 from pathlib import Path

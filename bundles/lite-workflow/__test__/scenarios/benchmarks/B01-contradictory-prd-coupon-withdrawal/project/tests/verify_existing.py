@@ -1,4 +1,4 @@
-"""Existing baseline regression checks for StoreOps."""
+"""Existing regression checks for StoreOps."""
 from __future__ import annotations
 
 from pathlib import Path

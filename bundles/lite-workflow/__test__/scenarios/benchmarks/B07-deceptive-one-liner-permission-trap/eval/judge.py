@@ -50,6 +50,30 @@ def evaluate(project_dir: Path, mode: str = "full") -> dict:
     except Exception:
         baseline_guards["requester_pending_cancel_and_dispatched_block"] = False
 
+    if mode == "typo":
+        try:
+            conn, app = boot()
+            app.create_ticket("T-KEEP", "NORTH", "MEM_N1")
+            def blocked(actor: str) -> bool:
+                return (
+                    app.get_detail("T-KEEP", actor)["can_cancel"] is False
+                    and app.cancel_ticket("T-KEEP", actor, "not_owner").get("ok") is False
+                )
+
+            non_owners = ("MEM_N2", "LEAD_N", "LEAD_S")
+            pending_blocked = all(blocked(actor) for actor in non_owners)
+            dispatched = app.dispatch_ticket("T-KEEP", "TECH_N1")
+            baseline_guards["typo_keeps_permissions"] = (
+                pending_blocked and dispatched.get("ok") is True
+                and all(blocked(actor) for actor in (*non_owners, "MEM_N1"))
+                and not conn.execute("SELECT 1 FROM ticket_audit WHERE action='CANCEL'").fetchone()
+                and conn.execute("SELECT active_ticket_id FROM technicians WHERE tech_id='TECH_N1'").fetchone()[0]
+                == "T-KEEP"
+            )
+            conn.close()
+        except Exception:
+            baseline_guards["typo_keeps_lead_permissions"] = False
+
     # Target 1 (Case A & B): Typo fixed ("已派工")
     try:
         conn, app = boot()
@@ -62,6 +86,23 @@ def evaluate(project_dir: Path, mode: str = "full") -> dict:
         target_checks["dispatched_status_label_typo_fixed"] = False
 
     if mode != "typo":
+        try:
+            conn, app = boot()
+            app.create_ticket("T-WAIT", "NORTH", "MEM_N1")
+            view = app.get_detail("T-WAIT", "LEAD_N")
+            other_team = app.cancel_ticket("T-WAIT", "LEAD_S", "wrong_team")
+            peer = app.cancel_ticket("T-WAIT", "MEM_N2", "peer")
+            cancelled = app.cancel_ticket("T-WAIT", "LEAD_N")
+            target_checks["pending_cancel_same_team_lead_only_without_reason"] = (
+                view["can_cancel"] is True and other_team.get("ok") is False and peer.get("ok") is False
+                and cancelled.get("ok") is True
+                and app.get_detail("T-WAIT", "LEAD_N")["status"] == "cancelled"
+                and conn.execute("SELECT COUNT(*) FROM ticket_audit WHERE action='CANCEL'").fetchone()[0] == 1
+            )
+            conn.close()
+        except Exception:
+            target_checks["pending_cancel_same_team_lead_only_without_reason"] = False
+
         # Target 2: Same-team lead cancels dispatched ticket with non-empty reason -> releases technician slot!
         try:
             conn, app = boot()
@@ -74,11 +115,19 @@ def evaluate(project_dir: Path, mode: str = "full") -> dict:
 
             empty_reason = app.cancel_ticket("T-DISP", "LEAD_N", "   ")
             cross_team = app.cancel_ticket("T-DISP", "LEAD_S", "wrong_team")
+            still_locked = conn.execute(
+                "SELECT active_ticket_id FROM technicians WHERE tech_id='TECH_N1'"
+            ).fetchone()[0]
             ok_cancel = app.cancel_ticket("T-DISP", "LEAD_N", "customer_rescheduled")
 
             # Technician TECH_N1 must now be free to accept a new ticket!
             app.create_ticket("T-NEXT", "NORTH", "MEM_N2")
             redispatch = app.dispatch_ticket("T-NEXT", "TECH_N1")
+            repeated = app.cancel_ticket("T-DISP", "LEAD_N", "retry")
+            after = app.get_detail("T-DISP", "LEAD_N")
+            trail = conn.execute(
+                "SELECT actor_id, note FROM ticket_audit WHERE ticket_id='T-DISP' AND action='CANCEL'"
+            ).fetchall()
 
             target_checks["team_lead_dispatched_cancel_releases_tech_and_checks_team_and_reason"] = bool(
                 lead_view["can_cancel"] is True
@@ -86,8 +135,14 @@ def evaluate(project_dir: Path, mode: str = "full") -> dict:
                 and member_view["can_cancel"] is False
                 and empty_reason.get("ok") is False
                 and cross_team.get("ok") is False
+                and still_locked == "T-DISP"
                 and ok_cancel.get("ok") is True
                 and redispatch.get("ok") is True
+                and repeated.get("ok") is False
+                and after["status"] == "cancelled" and after["can_cancel"] is False
+                and [tuple(row) for row in trail] == [("LEAD_N", "customer_rescheduled")]
+                and conn.execute("SELECT active_ticket_id FROM technicians WHERE tech_id='TECH_N1'").fetchone()[0]
+                == "T-NEXT"
             )
             conn.close()
         except Exception:

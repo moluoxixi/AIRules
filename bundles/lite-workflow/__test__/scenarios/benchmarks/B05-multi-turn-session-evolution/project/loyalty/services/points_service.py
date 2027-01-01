@@ -1,4 +1,4 @@
-"""Baseline points grant and FIFO non-expiring redemption service."""
+"""Points grant and FIFO non-expiring redemption service."""
 from __future__ import annotations
 
 import sqlite3
