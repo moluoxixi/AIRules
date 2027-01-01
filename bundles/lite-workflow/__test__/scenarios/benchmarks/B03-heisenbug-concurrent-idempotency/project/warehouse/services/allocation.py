@@ -32,8 +32,6 @@ class AllocationService:
         if seen:
             return {"ok": True, "duplicate": True, "order_no": order_no}
 
-        # Buggy sequence: writes ledger row first; if stock check fails below,
-        # raises without rolling back the implicit transaction on self.conn!
         self.conn.execute(
             "INSERT INTO webhook_deliveries (delivery_id, tenant_id, order_no, received_at) VALUES (?, ?, ?, ?)",
             (delivery_id, tenant_id, order_no, datetime.now(timezone.utc).isoformat()),

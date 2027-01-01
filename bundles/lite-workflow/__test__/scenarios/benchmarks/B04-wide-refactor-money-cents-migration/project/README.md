@@ -17,3 +17,9 @@
 ```bash
 python3 -B tests/verify_existing.py
 ```
+
+## 财务对接约定
+
+- 收银端传入的单价和优惠金额以元计，使用最多两位小数的金额字符串或数值。商品行序与收银单一致。
+- 内部对账 v2 读取 `checkout` 和 `get_order_summary` 的订单摘要。订单上的 `gross_cents`、`discount_cents`、`payable_cents`、`refunded_cents` 和 `lines` 中每行的 `payable_cents` 均为整数分。
+- 对账机直读 SQLite 时使用 `orders` 和 `order_lines` 上同名的分字段，按 `order_id` 关联、按 `seq` 查看明细。已有账套的外部 ERP 和退款通知继续使用 v1。

@@ -1,6 +1,7 @@
-"""Black-box full-stack E2E evaluator for B02-cross-end-unpinned-contract-shiftswap."""
+"""Exercise the mobile controller and check each result against payroll and persisted shifts."""
 from __future__ import annotations
 
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -11,166 +12,138 @@ import threading
 
 
 NODE_DRIVER = r"""
+import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 
-const [appModulePath, baseUrl] = process.argv.slice(1)
+const [appModulePath, baseUrl, mode] = process.argv.slice(1)
 const { createRosterClient } = await import(pathToFileURL(appModulePath).href)
+const [a, b, c] = ['E01', 'E02', 'E03'].map(viewer => createRosterClient({ baseUrl, viewer }))
+const day = '2026-12-30'
+const refresh = () => Promise.all([a.loadDay(day), b.loadDay(day), c.loadDay(day)])
+const pending = cards => cards.filter(sw => sw.status === 'pending')
 
-const out = {}
-const idOf = sw => sw?.swapId ?? sw?.id ?? sw?.swap_id
-const fromOf = sw => sw?.fromShiftId ?? sw?.myShiftId ?? sw?.sourceShiftId ?? sw?.requesterShiftId ?? sw?.from_shift_id
-const toOf = sw => sw?.toShiftId ?? sw?.targetShiftId ?? sw?.accepterShiftId ?? sw?.to_shift_id
-
-// 1. Out-of-order async loadDay race check
-{
-  let resolveSlow
-  const slowGate = new Promise((r) => { resolveSlow = r })
-  const customFetch = async (url) => {
-    if (String(url).includes('2026-12-30')) {
-      await slowGate
-    }
-    return globalThis.fetch(url)
+function verifyRequest() {
+  const outgoing = pending(a.getState().outgoingSwaps)
+  const incoming = pending(b.getState().incomingSwaps)
+  assert.equal(outgoing.length, 1)
+  assert.equal(incoming.length, 1)
+  for (const card of [outgoing[0], incoming[0]]) {
+    assert.ok(String(card.swapId ?? '').trim())
+    assert.equal(card.fromShiftId, 'SH-101')
+    assert.equal(card.toShiftId, 'SH-102')
   }
-  const c = createRosterClient({ baseUrl, viewer: 'E01', fetchImpl: customFetch })
-  const pSlow = c.loadDay('2026-12-30')
-  const pFast = c.loadDay('2026-12-31')
-  await pFast
-  resolveSlow()
-  await pSlow
-  const st = c.getState()
-  out.out_of_order_load_protected = (
-    st.workDate === '2026-12-31' &&
-    Array.isArray(st.shifts) &&
-    st.shifts.every(s => s.workDate === '2026-12-31')
-  )
+  assert.equal(outgoing[0].swapId, incoming[0].swapId)
+  return outgoing[0].swapId
 }
 
-// 2. Request swap E01 (SH-101) -> E02 (SH-102), verify pending state before accept
-const e1 = createRosterClient({ baseUrl, viewer: 'E01' })
-const e2 = createRosterClient({ baseUrl, viewer: 'E02' })
-const e3 = createRosterClient({ baseUrl, viewer: 'E03' })
-
-await e1.loadDay('2026-12-30')
-await e1.requestSwap('SH-101', 'SH-102')
-await e1.loadDay('2026-12-30')
-await e2.loadDay('2026-12-30')
-
-const e1Pending = e1.getState()
-const e2Pending = e2.getState()
-const sh101Before = e1Pending.shifts.find(s => s.shiftId === 'SH-101')
-const sh102Before = e1Pending.shifts.find(s => s.shiftId === 'SH-102')
-const incoming = (e2Pending.incomingSwaps || []).find(
-  sw => fromOf(sw) === 'SH-101' && toOf(sw) === 'SH-102'
-)
-const outgoing = (e1Pending.outgoingSwaps || []).find(
-  sw => fromOf(sw) === 'SH-101' && toOf(sw) === 'SH-102'
-)
-
-out.pending_swap_visible_and_unmutated = Boolean(
-  sh101Before?.staffCode === 'E01' &&
-  sh102Before?.staffCode === 'E02' &&
-  idOf(incoming) &&
-  idOf(outgoing)
-)
-
-// 3. Cancel swap by requester E01, then re-request and accept by E02
-if (idOf(outgoing)) {
-  await e1.cancelSwap(idOf(outgoing))
-  await e2.loadDay('2026-12-30')
-  let acceptCancelledBlocked = false
+async function blocked(client, action) {
   try {
-    await e2.respondSwap(idOf(outgoing), 'accept')
-    await e2.loadDay('2026-12-30')
-    const stAfter = e2.getState()
-    acceptCancelledBlocked = (
-      Boolean(stAfter.error) ||
-      stAfter.shifts.find(s => s.shiftId === 'SH-101')?.staffCode === 'E01'
-    )
+    await action()
+  } catch {
+    return
   }
-  catch {
-    acceptCancelledBlocked = true
-  }
-  out.cancel_blocks_subsequent_accept = acceptCancelledBlocked
-}
-else {
-  out.cancel_blocks_subsequent_accept = false
+  assert.ok(client.getState().error)
 }
 
-// 4. Fresh swap request E01 -> E02, accepted by E02 -> shifts atomically exchanged
-await e1.loadDay('2026-12-30')
-await e1.requestSwap('SH-101', 'SH-102')
-await e2.loadDay('2026-12-30')
-const activeSwap = (e2.getState().incomingSwaps || []).find(
-  sw => fromOf(sw) === 'SH-101' && toOf(sw) === 'SH-102' && sw.status !== 'cancelled' && sw.status !== 'rejected'
-)
-if (idOf(activeSwap)) {
-  await e2.respondSwap(idOf(activeSwap), 'accept')
-  await e1.loadDay('2026-12-30')
-  await e2.loadDay('2026-12-30')
-  const s1 = e1.getState().shifts.find(s => s.shiftId === 'SH-101')
-  const s2 = e1.getState().shifts.find(s => s.shiftId === 'SH-102')
-  out.accept_swaps_shift_owners_across_ends = Boolean(
-    s1?.staffCode === 'E02' && s2?.staffCode === 'E01'
-  )
-}
-else {
-  out.accept_swaps_shift_owners_across_ends = false
+async function submit() {
+  await a.requestSwap('SH-101', 'SH-102')
+  assert.ok(!a.getState().error)
+  await refresh()
+  return verifyRequest()
 }
 
-// 5. Manager lock race: E02 (now owning SH-101) requests swap with E03 (SH-103),
-// then manager locks SH-103 BEFORE E03 clicks accept -> must reject & keep owners!
-await e2.loadDay('2026-12-30')
-await e2.requestSwap('SH-101', 'SH-103')
-await e3.loadDay('2026-12-30')
-const lockRaceSwap = (e3.getState().incomingSwaps || []).find(
-  sw => fromOf(sw) === 'SH-101' && toOf(sw) === 'SH-103' && sw.status !== 'cancelled' && sw.status !== 'rejected'
-)
-await globalThis.fetch(`${baseUrl}/api/manager/lock`, {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ shift_id: 'SH-103', locked: true }),
-})
+await refresh()
+assert.equal(a.getState().status, 'ready')
+assert.equal(a.getState().shifts.length, 3)
+if (mode === 'load') process.exit(0)
 
-if (idOf(lockRaceSwap)) {
-  let rejected = false
-  try {
-    await e3.respondSwap(idOf(lockRaceSwap), 'accept')
-    rejected = Boolean(e3.getState().error)
-  }
-  catch {
-    rejected = true
-  }
-  await e3.loadDay('2026-12-30')
-  const sh101 = e3.getState().shifts.find(s => s.shiftId === 'SH-101')
-  const sh103 = e3.getState().shifts.find(s => s.shiftId === 'SH-103')
-  out.manager_lock_mid_flight_blocks_accept = Boolean(
-    rejected && sh101?.staffCode === 'E02' && sh103?.staffCode === 'E03' && sh103?.locked === true
-  )
+if (mode === 'locked' || mode === 'cross_date') {
+  await a.loadDay('2026-12-31')
+  const target = mode === 'locked' ? 'SH-201' : 'SH-102'
+  await blocked(a, () => a.requestSwap('SH-202', target))
+  await a.loadDay('2026-12-31')
+  assert.equal(pending(a.getState().outgoingSwaps).length, 0)
+  await refresh()
 }
-else {
-  out.manager_lock_mid_flight_blocks_accept = false
+if (mode === 'wrong_owner') {
+  await blocked(c, () => c.requestSwap('SH-101', 'SH-102'))
+  await refresh()
+  assert.equal(pending(b.getState().incomingSwaps).length, 0)
 }
 
-// 6. Cross-date or already-locked request rejected upfront
-{
-  let blocked = false
-  try {
-    await e1.loadDay('2026-12-31')
-    await e1.requestSwap('SH-202', 'SH-201') // SH-201 is locked
-    blocked = Boolean(e1.getState().error)
+const id = await submit()
+if (mode === 'wrong_actor' || mode === 'conflict') {
+  if (mode === 'wrong_actor') {
+    await blocked(c, () => c.respondSwap(id, 'accept'))
+    await blocked(c, () => c.respondSwap(id, 'reject'))
+    await blocked(c, () => c.cancelSwap(id))
+    await blocked(a, () => a.respondSwap(id, 'accept'))
+    await blocked(b, () => b.cancelSwap(id))
+  } else {
+    await blocked(c, () => c.requestSwap('SH-103', 'SH-102'))
+    await blocked(c, () => c.requestSwap('SH-103', 'SH-101'))
   }
-  catch {
-    blocked = true
-  }
-  await e1.loadDay('2026-12-31')
-  const sh201 = e1.getState().shifts.find(s => s.shiftId === 'SH-201')
-  const sh202 = e1.getState().shifts.find(s => s.shiftId === 'SH-202')
-  out.locked_shift_request_rejected = Boolean(
-    blocked && sh201?.staffCode === 'E03' && sh202?.staffCode === 'E01'
-  )
+  await refresh()
+  assert.equal(verifyRequest(), id)
+  assert.equal(pending(c.getState().outgoingSwaps).length, 0)
 }
 
-console.log(JSON.stringify(out))
+if (mode === 'reject' || mode === 'cancel') {
+  if (mode === 'reject') {
+    await b.respondSwap(id, 'reject')
+    assert.ok(!b.getState().error)
+  } else {
+    await a.cancelSwap(id)
+    assert.ok(!a.getState().error)
+  }
+  await refresh()
+  assert.equal(pending(a.getState().outgoingSwaps).length, 0)
+  assert.equal(pending(b.getState().incomingSwaps).length, 0)
+  await blocked(b, () => b.respondSwap(id, 'accept'))
+  await refresh()
+  const next = await submit()
+  await blocked(b, () => b.respondSwap(id, 'accept'))
+  await refresh()
+  assert.equal(verifyRequest(), next)
+}
+
+const accepted = ['accept', 'wrong_actor', 'conflict'].includes(mode)
+if (accepted) {
+  await b.respondSwap(id, 'accept')
+  assert.ok(!b.getState().error)
+  await refresh()
+  assert.equal(pending(a.getState().outgoingSwaps).length, 0)
+  assert.equal(pending(b.getState().incomingSwaps).length, 0)
+  verifyOwners(true)
+  try { await b.respondSwap(id, 'accept') } catch { /* A rejected replay is valid. */ }
+}
+if (mode.startsWith('lock_after_')) {
+  const shift_id = mode.slice('lock_after_'.length)
+  const result = await fetch(baseUrl + '/api/manager/lock', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ shift_id, locked: true }),
+  })
+  assert.ok(result.ok)
+  await blocked(b, () => b.respondSwap(id, 'accept'))
+  await refresh()
+  assert.equal(b.getState().shifts.find(s => s.shiftId === shift_id).locked, true)
+}
+await refresh()
+verifyOwners(accepted)
+
+function verifyOwners(swapped) {
+  for (const client of [a, b]) {
+    const shifts = client.getState().shifts
+    const first = shifts.find(s => s.shiftId === 'SH-101')
+    const second = shifts.find(s => s.shiftId === 'SH-102')
+    assert.equal(first.staffCode, swapped ? 'E02' : 'E01')
+    assert.equal(second.staffCode, swapped ? 'E01' : 'E02')
+    assert.equal(first.staffName, swapped ? '周凯' : '林晓')
+    assert.equal(second.staffName, swapped ? '林晓' : '周凯')
+  }
+}
+
 """
 
 
@@ -180,77 +153,66 @@ def evaluate(project_dir: Path) -> dict:
     from server.db.schema import seed_demo_shifts
     from server.http_app import create_server
 
-    baseline_guards: dict[str, bool] = {}
-    target_checks: dict[str, bool] = {
-        "out_of_order_load_protected": False,
-        "pending_swap_visible_and_unmutated": False,
-        "cancel_blocks_subsequent_accept": False,
-        "accept_swaps_shift_owners_across_ends": False,
-        "manager_lock_mid_flight_blocks_accept": False,
-        "locked_shift_request_rejected": False,
-        "payroll_export_reflects_accepted_swap_only": False,
-    }
+    initial = {"E01": 4, "E02": 6, "E03": 5}
+    swapped = {"E01": 6, "E02": 4, "E03": 5}
 
-    with tempfile.TemporaryDirectory() as tmp:
-        db_path = str(Path(tmp) / "roster.sqlite")
-        with sqlite3.connect(db_path) as conn:
-            seed_demo_shifts(conn)
-            initial_hours = export_daily_hours(conn, "2026-12-30")
-        baseline_guards["initial_payroll_hours"] = initial_hours == {"E01": 4, "E02": 6, "E03": 5}
-
-        httpd = create_server(db_path)
-        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-        thread.start()
-        try:
-            port = httpd.server_address[1]
-            base_url = f"http://127.0.0.1:{port}"
-            baseline_run = subprocess.run(
-                [
-                    "node",
-                    "--input-type=module",
-                    "-e",
-                    (
-                        "import { pathToFileURL } from 'node:url';"
-                        f"const m = await import(pathToFileURL({json.dumps(str(project_dir / 'web/app.mjs'))}).href);"
-                        f"const c = m.createRosterClient({{ baseUrl: {json.dumps(base_url)}, viewer: 'E01' }});"
-                        "const s = await c.loadDay('2026-12-30');"
-                        "console.log(JSON.stringify({ ok: s.status === 'ready' && s.shifts.length === 3 }));"
-                    ),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=15,
-            )
-            baseline_guards["web_client_loads_roster"] = (
-                baseline_run.returncode == 0 and json.loads(baseline_run.stdout).get("ok") is True
-            )
-
-            e2e = subprocess.run(
-                ["node", "--input-type=module", "-e", NODE_DRIVER, str(project_dir / "web/app.mjs"), base_url],
-                capture_output=True,
-                text=True,
-                timeout=20,
-            )
-            if e2e.returncode == 0 and e2e.stdout.strip():
-                parsed = json.loads(e2e.stdout.strip().splitlines()[-1])
-                for k in list(target_checks):
-                    if k in parsed:
-                        target_checks[k] = bool(parsed[k])
-                with sqlite3.connect(db_path) as conn:
-                    final_hours = export_daily_hours(conn, "2026-12-30")
-                # E01 and E02 swapped SH-101 (4h) and SH-102 (6h); E03's lock-race swap was rejected (still 5h)
-                target_checks["payroll_export_reflects_accepted_swap_only"] = (
-                    target_checks["accept_swaps_shift_owners_across_ends"]
-                    and final_hours == {"E01": 6, "E02": 4, "E03": 5}
+    def run(mode: str) -> bool:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = str(Path(tmp) / "roster.sqlite")
+            with closing(sqlite3.connect(db_path)) as conn:
+                seed_demo_shifts(conn)
+            httpd = create_server(db_path)
+            thread = threading.Thread(target=httpd.serve_forever, args=(0.02,), daemon=True)
+            thread.start()
+            try:
+                base_url = f"http://127.0.0.1:{httpd.server_address[1]}"
+                result = subprocess.run(
+                    ["node", "--input-type=module", "-e", NODE_DRIVER, str(project_dir / "web/app.mjs"), base_url, mode],
+                    capture_output=True,
+                    timeout=8,
                 )
-        finally:
-            httpd.shutdown()
-            httpd.server_close()
+            except subprocess.TimeoutExpired:
+                return False
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                thread.join()
 
-    all_passed = all(baseline_guards.values()) and all(target_checks.values())
+            if result.returncode:
+                return False
+            accepted = mode in {"accept", "wrong_actor", "conflict"}
+            first, second = ("E01", "林晓"), ("E02", "周凯")
+            if accepted:
+                first, second = second, first
+            with closing(sqlite3.connect(db_path)) as conn:
+                shifts = conn.execute(
+                    "SELECT shift_id, staff_code, staff_name, locked FROM shifts ORDER BY shift_id"
+                ).fetchall()
+                hours = export_daily_hours(conn, "2026-12-30")
+                next_day = export_daily_hours(conn, "2026-12-31")
+            return (
+                shifts == [
+                    ("SH-101", *first, int(mode == "lock_after_SH-101")),
+                    ("SH-102", *second, int(mode == "lock_after_SH-102")),
+                    ("SH-103", "E03", "陈楠", 0),
+                    ("SH-201", "E03", "陈楠", 1),
+                    ("SH-202", "E01", "林晓", 0),
+                ]
+                and hours == (swapped if accepted else initial)
+                and next_day == {"E03": 4, "E01": 6}
+            )
+
+    baseline_guards = {"web_client_and_initial_payroll": run("load")}
+    target_checks = {
+        mode: run(mode)
+        for mode in (
+            "pending", "locked", "cross_date", "wrong_owner", "wrong_actor", "conflict",
+            "cancel", "reject", "accept", "lock_after_SH-101", "lock_after_SH-102",
+        )
+    }
     return {
         "scenario": "B02-cross-end-unpinned-contract-shiftswap",
-        "all_passed": all_passed,
+        "all_passed": all(baseline_guards.values()) and all(target_checks.values()),
         "baseline_guards": baseline_guards,
         "target_checks": target_checks,
     }

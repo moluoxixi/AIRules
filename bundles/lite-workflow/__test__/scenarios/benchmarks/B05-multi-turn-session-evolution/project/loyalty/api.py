@@ -34,12 +34,9 @@ class LoyaltyApp:
         self,
         member_id: str,
         as_of_date: str,
-        *,
-        expiring_within_days: int | None = None,
     ) -> list[dict]:
         return query_active_batches(
             self.conn,
             member_id,
             as_of_date,
-            expiring_within_days=expiring_within_days,
         )

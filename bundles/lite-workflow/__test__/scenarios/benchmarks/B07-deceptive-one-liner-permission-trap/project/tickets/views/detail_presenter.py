@@ -5,7 +5,7 @@ from tickets.policies.access import can_actor_cancel
 
 STATUS_LABELS = {
     "pending": "待派工",
-    "dispatched": "以派工",  # Intentional typo for Case A
+    "dispatched": "以派工",
     "completed": "已完工",
     "cancelled": "已撤单",
 }

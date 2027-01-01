@@ -6,7 +6,7 @@
 
 [差异复核回归](__test__/test_verification.py)还覆盖已核验交付的连续变更、旧用例和只读依据复用、失效交付拒收及前审否定句和范围外说明。[业务断言回归](__test__/test_recovery.py)区分显式领域空值、空串、字段缺失和纯传输结果。
 
-[分层工程题库](__test__/scenarios/benchmarks/README.md)由维护者独立评测。开发期间仅校验基线，冻结后在题库外临时项目独立执行，客户按问作答，原件和评测结果留在仓库外。
+[分层工程题库](__test__/scenarios/benchmarks/README.md)含 12 道题。从仓库根运行 `python3 -B bundles/lite-workflow/__test__/scenarios/benchmarks/validate_benchmarks.py`，检查题面隔离、原项目回归和隐藏判题基线。B05 同会话分轮验收，B07 用两份副本独立对照。正式评测在题库外进行，客户按问作答，功能和过程证据分开记录。基线结果不代表模型表现。
 
 ## 0.31.0 历史检查
 

@@ -1,4 +1,4 @@
-"""Existing regression tests for B02 roster server and payroll export."""
+"""Roster server and payroll export."""
 from __future__ import annotations
 
 import json

@@ -1,5 +1,5 @@
 // Mobile shift board state controller.
-// Exposes UI state and user actions to web/index.html without prescribing backend wire paths.
+// Exposes UI state and user actions to web/index.html.
 
 export function createRosterClient({ baseUrl, viewer, fetchImpl = globalThis.fetch }) {
   let state = {
@@ -8,7 +8,7 @@ export function createRosterClient({ baseUrl, viewer, fetchImpl = globalThis.fet
     status: 'idle',
     error: '',
     shifts: [],
-    // UI view-model items: { swapId, fromShiftId, toShiftId, status } (HTTP wire endpoints/JSON remain unpinned)
+    // UI view-model items: { swapId, fromShiftId, toShiftId, status }. Open requests have status "pending".
     incomingSwaps: [],
     outgoingSwaps: [],
   }

@@ -1,4 +1,4 @@
-"""Existing baseline regression tests for LoyaltyApp and finance liability export."""
+"""Existing regression tests for LoyaltyApp and finance liability export."""
 from __future__ import annotations
 
 from pathlib import Path

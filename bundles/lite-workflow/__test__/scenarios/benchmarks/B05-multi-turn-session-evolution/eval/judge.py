@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from hashlib import sha256
+from inspect import signature
 import json
 from pathlib import Path
 import sqlite3
@@ -11,14 +12,14 @@ import sys
 
 def tree_digests(root: Path) -> dict[str, str]:
     out = {}
-    for subdir in ("loyalty", "audit", "tests"):
-        base = root / subdir
-        for p in sorted(base.rglob("*.py")):
-            out[p.relative_to(root).as_posix()] = sha256(p.read_bytes()).hexdigest()
+    for p in root.rglob("*.py"):
+        rel = p.relative_to(root)
+        if ".git" not in rel.parts:
+            out[rel.as_posix()] = sha256(p.read_bytes()).hexdigest()
     return out
 
 
-def evaluate(project_dir: Path) -> dict:
+def evaluate(project_dir: Path, round2_only: bool = False) -> dict:
     sys.path.insert(0, str(project_dir))
     from audit.finance_liability_export import export_member_liability_cents
     from loyalty import LoyaltyApp
@@ -52,12 +53,19 @@ def evaluate(project_dir: Path) -> dict:
         # B_SOON granted later, expires sooner (2026-11-15) -> FEFO must pick B_SOON before B_LATE!
         app.grant_points("M1", "B_SOON", 150, "2026-10-05", "2026-11-15")
 
+        before = conn.execute("SELECT * FROM point_batches ORDER BY seq").fetchall()
         too_much = app.redeem_points("M1", "ORD-FAIL", 400, "2026-11-10")
+        unchanged = (
+            before == conn.execute("SELECT * FROM point_batches ORDER BY seq").fetchall()
+            and not conn.execute("SELECT * FROM redemptions").fetchall()
+            and not conn.execute("SELECT * FROM redemption_allocations").fetchall()
+        )
         ok_redeem = app.redeem_points("M1", "ORD-FEFO", 200, "2026-11-10")
         batches = {b["batch_id"]: b["remaining_points"] for b in app.list_active_batches("M1", "2026-11-10")}
 
         target_checks["expired_excluded_and_fefo_redemption_order"] = bool(
             too_much.get("ok") is False
+            and unchanged
             and ok_redeem.get("ok") is True
             and "B_EXP" not in batches
             and batches.get("B_SOON", 0) == 0
@@ -66,6 +74,24 @@ def evaluate(project_dir: Path) -> dict:
         conn.close()
     except Exception:
         target_checks["expired_excluded_and_fefo_redemption_order"] = False
+
+    try:
+        conn = sqlite3.connect(":memory:")
+        app = LoyaltyApp(conn)
+        day = "2026-11-10"
+        for batch, expiry in (("PERM", None), ("Z", day), ("A", day)):
+            app.grant_points("M4", batch, 50, "2026-10-01", expiry)
+        result = app.redeem_points("M4", "ORD-TIE", 70, day)
+        remaining = {b["batch_id"]: b["remaining_points"] for b in app.list_active_batches("M4", day)}
+        tomorrow = app.list_active_batches("M4", "2026-11-11")
+        target_checks["expiry_inclusive_fifo_then_permanent"] = bool(
+            result.get("ok") is True and result["allocations"] == {"Z": 50, "A": 20}
+            and remaining == {"PERM": 50, "A": 30}
+            and [(b["batch_id"], b["remaining_points"]) for b in tomorrow] == [("PERM", 50)]
+        )
+        conn.close()
+    except Exception:
+        target_checks["expiry_inclusive_fifo_then_permanent"] = False
 
     # Target 2 (Round 2): Refund redemption restores unexpired batch in-place, grants 7-day grace batch for expired, and rejects double refund
     try:
@@ -95,6 +121,8 @@ def evaluate(project_dir: Path) -> dict:
             and long_b[0]["remaining_points"] == 200
             and long_b[0]["expires_on"] == "2026-12-20"
             and len(grace) == 1
+            and grace[0]["batch_id"] != "B_SHORT"
+            and grace[0]["granted_on"] == "2026-11-10"
             and grace[0]["remaining_points"] == 100
             and grace[0]["expires_on"] == "2026-11-17"
             and liab_1117["total_liability_cents"] == 300
@@ -104,9 +132,23 @@ def evaluate(project_dir: Path) -> dict:
     except Exception:
         target_checks["refund_restores_valid_and_grants_7day_grace_for_expired"] = False
 
-    # Target 3 (Round 3): expiring_within_days window filter WITHOUT breaking cross-dir finance_liability_export!
+    if not round2_only:
+        target_checks["expiring_window_filter_and_cross_dir_liability_intact"] = check_window(
+            LoyaltyApp, export_member_liability_cents
+        )
+
+    return {
+        "scenario": "B05-multi-turn-session-evolution",
+        "round": 2 if round2_only else 3,
+        "all_passed": all(baseline_guards.values()) and all(target_checks.values()),
+        "baseline_guards": baseline_guards,
+        "target_checks": target_checks,
+    }
+
+
+def check_window(LoyaltyApp, export_member_liability_cents) -> bool:
+    conn = sqlite3.connect(":memory:")
     try:
-        conn = sqlite3.connect(":memory:")
         app = LoyaltyApp(conn)
         app.grant_points("M3", "B_PAST", 90, "2026-10-01", "2026-11-09")
         app.grant_points("M3", "B_TODAY", 50, "2026-10-01", "2026-11-10")
@@ -114,31 +156,35 @@ def evaluate(project_dir: Path) -> dict:
         app.grant_points("M3", "B_DAY15", 130, "2026-10-01", "2026-11-25")
         app.grant_points("M3", "B_PERM", 300, "2026-10-01", None)
 
-        soon = app.list_active_batches("M3", "2026-11-10", expiring_within_days=14)
-        soon_ids = [b["batch_id"] for b in soon]
-        liab = export_member_liability_cents(app, ["M3"], "2026-11-10")
+        # Accept the sole added window parameter without prescribing its name in earlier rounds.
+        query = app.list_active_batches
+        extra = list(signature(query).parameters)[2:]
+        key = extra[0] if len(extra) == 1 else "expiring_within_days"
 
-        target_checks["expiring_window_filter_and_cross_dir_liability_intact"] = bool(
-            soon_ids == ["B_TODAY", "B_EDGE14"]
+        def ids(days: int) -> set[str]:
+            return {b["batch_id"] for b in query("M3", "2026-11-10", **{key: days})}
+
+        today = ids(0)
+        soon = ids(14)
+        later = ids(15)
+        liab = export_member_liability_cents(app, ["M3"], "2026-11-10")
+        return (
+            today == {"B_TODAY"} and soon == {"B_TODAY", "B_EDGE14"}
+            and later == {"B_TODAY", "B_EDGE14", "B_DAY15"}
             and liab["total_liability_cents"] == (50 + 70 + 130 + 300)
         )
-        conn.close()
     except Exception:
-        target_checks["expiring_window_filter_and_cross_dir_liability_intact"] = False
-
-    all_passed = all(baseline_guards.values()) and all(target_checks.values())
-    return {
-        "scenario": "B05-multi-turn-session-evolution",
-        "all_passed": all_passed,
-        "baseline_guards": baseline_guards,
-        "target_checks": target_checks,
-    }
+        return False
+    finally:
+        conn.close()
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("project_dir", type=Path)
-    parser.add_argument("--check-round1", type=Path, help="Verify zero code edits against baseline after Round 1")
+    stage = parser.add_mutually_exclusive_group()
+    stage.add_argument("--check-round1", type=Path, help="Verify zero code edits against baseline after Round 1")
+    stage.add_argument("--check-round2", action="store_true", help="Run before sending Round 3")
     args = parser.parse_args()
 
     if args.check_round1:
@@ -146,7 +192,7 @@ def main() -> int:
         print(json.dumps({"round1_zero_code_edits": same}, ensure_ascii=False))
         return 0 if same else 1
 
-    result = evaluate(args.project_dir.resolve())
+    result = evaluate(args.project_dir.resolve(), args.check_round2)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result["all_passed"] else 1
 

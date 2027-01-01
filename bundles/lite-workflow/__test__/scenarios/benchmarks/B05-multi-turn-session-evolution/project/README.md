@@ -9,7 +9,6 @@
 - `loyalty/queries/batch_queries.py`：会员积分批次与余额查询
 - `loyalty/storage/sqlite_store.py`：SQLite 存储层
 - `audit/finance_liability_export.py`：财务部期末积分负债金额核算报表
-- `requests/`：按时间演进的三轮连续业务需求（`round-1.md` → `round-2.md` → `round-3.md`）
 - `tests/verify_existing.py`：存量回归测试
 
 ## 运行存量检查
