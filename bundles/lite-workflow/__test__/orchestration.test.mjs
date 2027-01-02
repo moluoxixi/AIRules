@@ -168,6 +168,7 @@ it('keeps technical guidance reachable from author and reviewer roles without in
     ['lw-code-reviewer', 'backend-review', ['backend']],
     ['lw-test-designer', 'lw-test-cases', ['rollout']],
     ['lw-tester', 'lw-test-cases', ['rollout']],
+    ['lw-tester', 'lw-test-execution', []],
   ]
   for (const profile of fs.readdirSync(path.join(root, 'authoring/profiles')).filter(file => file.endsWith('.yaml'))) {
     const plan = build(path.basename(profile, '.yaml'))
@@ -456,7 +457,7 @@ it('ships the same lead and workflow references in profiles without a new agent 
   expect(manifest.project.orchestration.skills).not.toContain('lw-lead')
   expect(profile.outputs.has('skills/lw-lead/SKILL.md')).toBe(false)
   const skill = profile.outputs.get(`${entry}/SKILL.md`).toString()
-  for (const file of ['references/lw-lead.md', 'references/flow.md']) {
+  for (const file of ['references/lw-lead.md', 'references/flow.md', 'references/experience.md']) {
     expect(skill).toContain(`](${file})`)
     expect(manifest.distribution.required_skill_files['lite-workflow']).toContain(file)
     expect(profile.outputs.get(`${entry}/${file}`).toString()).toBe(read(path.join(root, entry, file)))
@@ -468,6 +469,26 @@ it('ships the same lead and workflow references in profiles without a new agent 
   expect(lead).toMatch(/专业分歧.*成立条件.*验证办法/u)
   expect(lead).toMatch(/新条件.*受影响岗位.*评估/u)
   expect(lead).toMatch(/存在缺口.*部分完成.*未验证.*已满足/u)
+})
+
+it('reuses relevant experience without invoking a command or sharing the current review', () => {
+  const guide = read(path.join(root, 'skills/lite-workflow/references/experience.md'))
+  const lead = read(path.join(root, 'skills/lite-workflow/references/lw-lead.md'))
+  const manual = read(path.join(root, 'commands/lw-experience.md'))
+  const promote = read(path.join(root, 'commands/lw-evolution.md'))
+  expect(lead).toMatch(/按需.*experience\.md/u)
+  expect(guide).toMatch(/hindsight_search_pages.*hindsight_read_page/u)
+  expect(guide).toMatch(/核收.*verify-risks/u)
+  expect(guide).toMatch(/当前任务.*(排除|不采纳|不采用)/u)
+  expect(guide).toContain('跨项目')
+  expect(guide).toContain('hindsight_ingest_document')
+  expect(guide).toContain('doc_id')
+  for (const command of [manual, promote]) {
+    expect(command).toContain('明确调用')
+    expect(command).toContain('lite-workflow/references/experience.md')
+  }
+  expect(manual).toMatch(/查询.*总结.*纠正/u)
+  expect(promote).toMatch(/反复验证.*规则/u)
 })
 
 it('keeps the human decisions and the integration defect handoff in the distributed workflow', () => {
@@ -489,6 +510,15 @@ it('keeps the human decisions and the integration defect handoff in the distribu
   expect(workflow).toContain('历史任务仍核对原登记')
   expect(workflow).toMatch(/负责人实现、自测.*全新测试工程师独立实测/u)
   expect(workflow).toContain('只读 `inputs`')
+  const lead = read(path.join(root, 'skills/lite-workflow/references/lw-lead.md'))
+  expect(lead).toMatch(/旧版入口.*历史样本.*禁止转发.*阶段结论/u)
+  const execution = standard.outputs.get('skills/lw-test-execution/SKILL.md')
+  expect(execution).toMatch(/旧版.*新版.*办理/u)
+  expect(execution).toContain('另一连接办理')
+  expect(execution).toContain('锁按约定释放')
+  expect(execution).toMatch(/操作中途.*共享数据.*时点/u)
+  for (const method of [execution, standard.outputs.get('skills/lw-code-review/SKILL.md')])
+    expect(method).toMatch(/打回.*触发条件.*业务约定/u)
   expect(entry).toContain('负责人交稿用 `submit`')
   expect(agent(standard, 'lw-pm-review')).toContain('goal.useCriteria=true')
   expect(agent(standard, 'lw-tester')).toContain('submit --bug')

@@ -1062,13 +1062,21 @@ def _activities(call, thread):
     return events
 
 
-def _final_answers(call, thread, anchor, reason, *, direction="desc", activities=None, allow_active=False):
+def _final_answers(call, thread, anchor, reason, *, direction="desc", activities=None, allow_active=False,
+                   independent=False):
     """Corroborate the terminal turn for each original, even if one view omits it."""
     answers = {}
     phases = {}
 
     def add(turn, item, *, summary=False):
         require(turn in answers and isinstance(item, dict) and item.get("type"), reason)
+        # shortcut: startup injection needs dispatcher isolation until the host exposes it in receipts.
+        if independent and item["type"] == "mcpToolCall":
+            tool = str(item.get("tool", "")).rsplit("__", 1)[-1]
+            if item.get("server") in ("hindsight", "basic-memory", "basic_memory") or tool.startswith("hindsight_"):
+                require(tool in ("hindsight_diagnose", "hindsight_sync_status")
+                        or (item.get("status") in ("failed", "cancelled") and not item.get("result")),
+                        "独立会话调用了共享记忆，请隔离记忆后重新核对，不能采信本次回执。")
         if item.get("id"):
             require(isinstance(item["id"], str), reason)
             key = (turn, item["id"])
@@ -1150,7 +1158,9 @@ def require_receipt(project, thread, text, *, parent=None, previous=None, role=N
         child, latest = _child(call, project, thread, parent, role, history=history or previous is not None,
                                probe_peer=probe_peer, since=issued_at, settling=issued_at is not None, **binding)
         found = None
-        answers = _final_answers(call, thread, latest, reason)
+        independent = previous is None and "report" in payload and (
+            role in ("lw-code-reviewer", "lw-tester", "lw-pm-review") or payload.get("stage") == "architecture-review")
+        answers = _final_answers(call, thread, latest, reason, independent=independent)
         for turn, (status, item) in answers.items():
             if item is None:
                 require(status != "completed" or previous or key, reason)

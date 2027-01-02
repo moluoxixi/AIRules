@@ -2288,6 +2288,49 @@ class TestDesktop(unittest.TestCase):
         with patch.object(self, "call", partial), self.assertRaises(ValueError):
             host.require_receipt(self.project, "executor", self.final["text"])
 
+    def test_independent_receipt_refuses_direct_memory_in_either_view(self):
+        self.bound_event("lw-tester")
+        text = self.final["text"] = json.dumps(dict(request="q-1", version=self.binding["version"], task="T1",
+                                                     stage="test", role="lw-tester", round=1, phase="blind",
+                                                     report={"observationFiles": []}))
+        original = host.require_receipt(self.project, "executor", text, parent="root")
+        for server, tool in (("hindsight", "hindsight_search_pages"), ("team", "hindsight_recall"),
+                             ("basic-memory", "search_notes")):
+            event = dict(id="memory", type="mcpToolCall", server=server, tool=tool, status="completed")
+            for view in ("summary", "detail"):
+                with self.subTest(server=server, view=view):
+                    items = [self.command, event, self.final] if view == "summary" else [self.final]
+                    detail = self.child_items.copy()
+                    if view == "detail":
+                        detail.insert(1, dict(turnId="review", item=event))
+                    with patch.dict(self.turns[0], items=items), patch.object(self, "child_items", detail):
+                        with self.assertRaisesRegex(ValueError, "记忆"):
+                            host.require_receipt(self.project, "executor", text, parent="root")
+                        with patch.dict(event, server="codegraph", tool="search"):
+                            self.assertEqual(host.require_receipt(self.project, "executor", text, parent="root"), original)
+
+    def test_pre_review_checks_memory_on_first_collection_only(self):
+        self.bound_event("lw-code-reviewer")
+        text = self.final["text"] = json.dumps(dict(request="q-1", version=self.binding["version"], task="T1",
+                                                     stage="pre", role="lw-code-reviewer", round=1, report={}))
+        event = dict(id="probe", type="mcpToolCall", server="hindsight", tool="hindsight_diagnose", status="completed")
+        self.child_items.insert(1, dict(turnId="review", item=event))
+        receipt = host.require_receipt(self.project, "executor", text, parent="root")
+        event.update(tool="hindsight_read_page", status="failed")
+        self.assertEqual(host.require_receipt(self.project, "executor", text, parent="root"), receipt)
+        event.update(status="completed")
+        with self.assertRaisesRegex(ValueError, "记忆"):
+            host.require_receipt(self.project, "executor", text, parent="root", history=True)
+        self.assertEqual(host.require_receipt(self.project, "executor", text, parent="root", previous=receipt), receipt)
+
+    def test_developer_may_consult_project_memory(self):
+        self.bound_event("lw-developer")
+        text = self.final["text"] = json.dumps(dict(request="q-1", version=self.binding["version"], task="T1",
+                                                     stage="develop", role="lw-developer", round=1, report={}))
+        event = dict(id="read", type="mcpToolCall", server="hindsight", tool="hindsight_read_page", status="completed")
+        self.child_items.insert(1, dict(turnId="review", item=event))
+        self.assertEqual(host.require_receipt(self.project, "executor", text, parent="root")["thread"], "executor")
+
     def test_loaded_terminal_and_receipt_resolve_the_same_original_in_either_view(self):
         self.bound_event("lw-pm-review")
         body = dict(request="q-1", version=self.binding["version"], task="T1", stage="requirements",

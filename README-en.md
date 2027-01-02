@@ -90,7 +90,7 @@ Use `$requirement-flow` to open a read-only business map in Codex. Follow a feat
 
 ### Install
 
-LW 0.32.0 is experimental.
+LW 0.33.0 is experimental.
 
 ```bash
 mkdir -p .agents
