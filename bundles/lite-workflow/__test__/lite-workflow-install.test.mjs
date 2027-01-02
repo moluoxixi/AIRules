@@ -64,6 +64,8 @@ it('installs the complete detached workflow, preserves extensions and protects c
     assert.equal(run(project, 'verify', '--extensions').status, 1)
     assert.equal(run(project, '--host', 'all').status, 0)
     for (const host of ['.agents/skills', '.claude/skills']) {
+      const guide = 'lite-workflow/references/experience.md'
+      assert.equal(fs.readFileSync(path.join(project, host, guide), 'utf8'), fs.readFileSync(path.join(bundle, 'skills', guide), 'utf8'))
       for (const skill of ['lite-workflow', 'lw-glossary', 'lw-rephrase', 'requirement-flow', 'requirement-task', 'compose-agents', 'retro', 'lw-requirements-review', 'lw-test-execution', 'tdd'])
         assert.ok(fs.existsSync(path.join(project, host, `${skill}/SKILL.md`)))
       for (const extension of ['code-review', 'test-design'])
@@ -147,7 +149,8 @@ it('installs the complete detached workflow, preserves extensions and protects c
         fs.existsSync(path.join(project, `.agents/skills/${name}.md`)),
         false,
       )
-      assert.ok(fs.existsSync(path.join(project, `.agents/skills/${name}/SKILL.md`)))
+      for (const file of [`.agents/skills/${name}/SKILL.md`, `.claude/commands/${name}.md`])
+        assert.ok(fs.readFileSync(path.join(project, file), 'utf8').includes('lite-workflow/references/experience.md'))
       assert.equal(
         fs.readFileSync(path.join(project, `.agents/skills/${name}/agents/openai.yaml`), 'utf8').includes('allow_implicit_invocation: false'),
         true,

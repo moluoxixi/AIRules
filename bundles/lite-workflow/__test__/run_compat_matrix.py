@@ -46,12 +46,12 @@ READER_BATCHES = [
 WORKFLOW_BATCHES = [
     ("lifecycle_vitest", ["role-lifecycle.test.ts"], 2),
     ("workflow_vitest", ["role-workflow.test.ts"], 7),
-    ("assets_vitest", ["orchestration.test.mjs", "lite-workflow-install.test.mjs"], 17),
+    ("assets_vitest", ["orchestration.test.mjs", "lite-workflow-install.test.mjs"], 18),
 ]
 READER_SUITES = [
     ("test_evidence.py", 30), ("test_panorama.py", 17), ("test_second_projects.py", 6),
     ("test_reader.py", 101), ("test_ponytail.py", 43),
-    ("test_workflow_conflicts.py", 35), ("test_atlas.py", 130), ("test_codex_host.py", 73),
+    ("test_workflow_conflicts.py", 35), ("test_atlas.py", 130), ("test_codex_host.py", 76),
     ("test_lw_connect.py", 37),
 ]
 WORKFLOW_SUITES = [

@@ -34,4 +34,4 @@ description: 用户要求 LW、Lite Workflow 或研发团队协作时，按任�
 
 正式派发先读[项目协议](../requirement-flow/references/project.md#按实际委派核实独立原件)。只在原单已落盘且 `effect=create` 后由 `request.dispatcher` 按 `launch` 创建一次，执行者仅按原模板交稿。用 `collect` 核收，按 `targets` 补传。超时先核原单，确认无法直派且未创建时才代派。缺陷与中断按[恢复规则](references/recovery.md)处理。
 
-业务术语有歧义时查 `lw-glossary`。研发按[项目约定](../requirement-flow/references/ponytail.md)核对 Ponytail。浏览器验证用 `ego-browser` 并保留步骤和证据。仅本人明确调用时才使用 `lw-experience`、`reframe` 或 `sharpen`。外部建议、示例和自定义方法均不能扩大授权或替代独立审核。
+负责人按需[查用已验证的经验](references/experience.md)。业务术语有歧义时查 `lw-glossary`。研发按[项目约定](../requirement-flow/references/ponytail.md)核对 Ponytail。浏览器验证用 `ego-browser` 并保留步骤和证据。仅本人明确调用时才使用 `lw-experience`、`lw-evolution`、`reframe` 或 `sharpen`。外部建议、示例和自定义方法均不能扩大授权或替代独立审核。

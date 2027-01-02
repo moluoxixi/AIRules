@@ -502,7 +502,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
         vitest = [calls.pop(name) for name in (
             "existing_vitest", "atlas_vitest", "lifecycle_vitest", "workflow_vitest", "assets_vitest",
         )]
-        self.assertEqual([c.kwargs["minimum"] for c in vitest], [320, 2, 2, 7, 17])
+        self.assertEqual([c.kwargs["minimum"] for c in vitest], [320, 2, 2, 7, 18])
         files = [p.name for p in matrix.ORIGINAL.glob("*.test.*") if p.is_file()]
         selected = [Path(arg).name for c in vitest for arg in c.args[1] if ".test." in Path(arg).name]
         self.assertCountEqual(selected, files)
@@ -526,7 +526,7 @@ class PythonSuiteDeadlineTest(unittest.TestCase):
                                if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"))
                 declared_total += declared
                 self.assertEqual(minimum, declared)
-        self.assertEqual(declared_total, 927)
+        self.assertEqual(declared_total, 930)
 
     def test_groups_partition_every_file_and_keep_every_deadline(self):
         self.runner.args.python_only = False
